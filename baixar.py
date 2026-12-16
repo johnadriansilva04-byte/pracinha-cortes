@@ -35,22 +35,39 @@ def _ytdlp(url: str, destino: Path) -> Path:
         )
         import yt_dlp
 
-    opcoes = {
-        "outtmpl": str(destino),
-        "format": "bv*[height<=1080]+ba/b[height<=1080]/b",
-        "merge_output_format": "mp4",
-        "quiet": True,
-        "no_warnings": True,
-        "noplaylist": True,
-    }
-    with yt_dlp.YoutubeDL(opcoes) as baixador:
-        baixador.download([url])
-    if not destino.exists():
+    # O YouTube recusa IP de servidor em um cliente e entrega em outro: vale tentar os três.
+    tentativas = (
+        {"format": "bv*[height<=1080]+ba/b[height<=1080]/b"},
+        {"format": "b[height<=720]/b", "extractor_args": {"youtube": {"player_client": ["tv_simply", "android_vr"]}}},
+        {"format": "b", "extractor_args": {"youtube": {"player_client": ["ios", "web_embedded"]}}},
+    )
+    erro = ""
+    for extra in tentativas:
+        opcoes = {
+            "outtmpl": str(destino),
+            "merge_output_format": "mp4",
+            "quiet": True,
+            "no_warnings": True,
+            "noplaylist": True,
+            **extra,
+        }
+        try:
+            with yt_dlp.YoutubeDL(opcoes) as baixador:
+                baixador.download([url])
+        except Exception as exc:
+            erro = str(exc)[:200]
+            continue
+        if destino.exists() and destino.stat().st_size > 0:
+            return destino
         achados = sorted(destino.parent.glob(destino.stem + ".*"))
-        if not achados:
-            raise RuntimeError("o vídeo não chegou")
-        return achados[0]
-    return destino
+        if achados and achados[0].stat().st_size > 0:
+            return achados[0]
+    if "403" in erro or "Forbidden" in erro:
+        raise RuntimeError(
+            "o YouTube bloqueou o download deste servidor (403). "
+            "Sobe o arquivo .mp4 no painel, em Meus vídeos, ou manda um link direto do arquivo."
+        )
+    raise RuntimeError(erro or "o vídeo não chegou")
 
 
 def _direto(url: str, destino: Path) -> Path:
