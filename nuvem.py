@@ -120,3 +120,67 @@ def abrir_espaco(mb: float = 0, cofre: str = COFRE, protegidos: set[str] | None 
             usado = round(usado - tamanho, 2)
             print(f"[nuvem] apagado {item['name']} ({tamanho:.1f} MB)", flush=True)
     return usado
+
+
+PEDACO_MB = 6  # o Supabase resumível pede múltiplos de 6 MB
+
+
+def subir_grande(caminho, cofre: str = "autor", nome: str = "") -> str:
+    """Sobe arquivo grande em pedaços, sem carregar tudo na memória do Render.
+
+    O upload comum lê o vídeo inteiro de uma vez; com 512 MB de RAM isso derruba o
+    serviço. Aqui o arquivo vai em blocos e a memória fica em poucos MB.
+    """
+    from pathlib import Path
+
+    url, chave = _chave()
+    if not (url and chave):
+        raise RuntimeError("Supabase não configurado")
+    arquivo = Path(caminho)
+    if not arquivo.exists():
+        raise FileNotFoundError(f"não achei o arquivo: {caminho}")
+    tamanho = arquivo.stat().st_size
+    objeto = nome or f"{uuid.uuid4().hex[:8]}-{arquivo.name}"
+    cabecalhos = {
+        "apikey": chave,
+        "Authorization": f"Bearer {chave}",
+        "x-upsert": "true",
+        "tus-resumable": "1.0.0",
+        "upload-length": str(tamanho),
+        "upload-metadata": f"bucketName {_b64(cofre)},objectName {_b64(objeto)},contentType {_b64('video/mp4')}",
+    }
+    inicio = httpx.post(f"{url}/storage/v1/upload/resumable", headers=cabecalhos, timeout=60)
+    if inicio.status_code >= 300:
+        raise RuntimeError(f"o Supabase recusou o envio: {inicio.status_code} {inicio.text[:200]}")
+    endereco = inicio.headers.get("location") or inicio.headers.get("Location")
+    if not endereco:
+        raise RuntimeError("o Supabase não devolveu o endereço do envio")
+    if endereco.startswith("/"):
+        endereco = f"{url}{endereco}"
+    pedaco = PEDACO_MB * 1024 * 1024
+    with arquivo.open("rb") as entrada:
+        deslocamento = 0
+        while deslocamento < tamanho:
+            bloco = entrada.read(pedaco)
+            if not bloco:
+                break
+            envio = httpx.patch(
+                endereco,
+                headers={
+                    "tus-resumable": "1.0.0",
+                    "upload-offset": str(deslocamento),
+                    "Content-Type": "application/offset+octet-stream",
+                },
+                content=bloco,
+                timeout=180,
+            )
+            if envio.status_code >= 300:
+                raise RuntimeError(f"pedaço recusado em {deslocamento}: {envio.status_code} {envio.text[:150]}")
+            deslocamento += len(bloco)
+    return f"{url}/storage/v1/object/public/{cofre}/{objeto}"
+
+
+def _b64(texto: str) -> str:
+    import base64
+
+    return base64.b64encode(texto.encode()).decode()

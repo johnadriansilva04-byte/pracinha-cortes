@@ -49,7 +49,6 @@ def enviar(caminho: str, titulo: str = "", descricao: str = "", tags=None,
         raise FileNotFoundError(f"não achei o arquivo: {caminho}")
     if arquivo.suffix.lower() not in EXTENSOES:
         raise ValueError(f"extensão não aceita: {arquivo.suffix}")
-    conteudo = arquivo.read_bytes()
     tipo = mimetypes.guess_type(arquivo.name)[0] or "application/octet-stream"
     nome = f"{datetime.now():%Y%m%d}-{uuid.uuid4().hex[:8]}{arquivo.suffix.lower()}"
     item = {
@@ -63,7 +62,15 @@ def enviar(caminho: str, titulo: str = "", descricao: str = "", tags=None,
         "criado_em": datetime.now().isoformat(timespec="seconds"),
     }
     url, chave = _cfg()
+    if url and chave and arquivo.stat().st_size > 20 * 1024 * 1024:
+        # arquivo grande vai em pedaços: o Render tem 512 MB e não aguenta o vídeo inteiro
+        import nuvem
+
+        item["url"] = nuvem.subir_grande(arquivo, COFRE, nome)
+        _registrar(item)
+        return item
     if url and chave:
+        conteudo = arquivo.read_bytes()
         subida = httpx.post(
             f"{url}/storage/v1/object/{COFRE}/{nome}",
             headers={"apikey": chave, "Authorization": f"Bearer {chave}",
@@ -74,18 +81,29 @@ def enviar(caminho: str, titulo: str = "", descricao: str = "", tags=None,
         if subida.status_code >= 300:
             raise RuntimeError(f"storage recusou: {subida.status_code} {subida.text[:200]}")
         item["url"] = f"{url}/storage/v1/object/{COFRE}/{nome}"
-        linha = httpx.post(
-            f"{url}/rest/v1/{TABELA}", headers=_cab(chave, escrita=True), json=item, timeout=30
-        )
-        if linha.status_code < 300:
-            dados = linha.json()
-            return dados[0] if isinstance(dados, list) and dados else item
+        registrado = _registrar(item)
+        if registrado:
+            return registrado
     try:
         with open(ARQUIVO, "a", encoding="utf-8") as lista:
             lista.write(json.dumps(item, ensure_ascii=False) + "\n")
     except Exception:
         pass
     return item
+
+
+def _registrar(item: dict) -> dict | None:
+    """Guarda a linha na tabela; devolve o que o Supabase confirmou."""
+    url, chave = _cfg()
+    if not (url and chave):
+        return None
+    linha = httpx.post(
+        f"{url}/rest/v1/{TABELA}", headers=_cab(chave, escrita=True), json=item, timeout=30
+    )
+    if linha.status_code < 300:
+        dados = linha.json()
+        return dados[0] if isinstance(dados, list) and dados else item
+    return None
 
 
 def listar(limite: int = 50) -> list[dict]:
