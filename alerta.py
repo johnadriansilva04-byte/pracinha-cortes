@@ -12,7 +12,13 @@ SILENCIADO = "silenciado"  # aviso repetido dentro da espera: não saiu, mas tam
 
 
 def numero() -> str:
-    return "".join(c for c in (os.environ.get("ALERTA_WHATSAPP") or NUMERO_PADRAO) if c.isdigit())
+    bruto = "".join(c for c in (os.environ.get("ALERTA_WHATSAPP") or NUMERO_PADRAO) if c.isdigit())
+    # celular brasileiro: 55 + DDD + 8 ou 9 dígitos. Env torto já mandou aviso pro vazio
+    # e o CallMeBot respondeu "queued" do mesmo jeito, então o erro passava calado.
+    if not (bruto.startswith("55") and 12 <= len(bruto) <= 13):
+        print(f"[alerta] ALERTA_WHATSAPP inválido ({bruto}); usando {NUMERO_PADRAO}", flush=True)
+        return NUMERO_PADRAO
+    return bruto
 
 
 def _texto(titulo: str, detalhe: str, dica: str) -> str:
@@ -43,7 +49,7 @@ async def _callmebot(texto: str) -> tuple[bool, str]:
     corpo = (resposta.text or "").strip()[:200]
     alto = corpo.upper()
     if resposta.status_code >= 300 or any(palavra in alto for palavra in RECUSAS_DO_CALLMEBOT):
-        print(f"[alerta] callmebot recusou: {resposta.status_code} {corpo}", flush=True)
+        print(f"[alerta] callmebot recusou para +{numero()}: {resposta.status_code} {corpo}", flush=True)
         return False, corpo
     return True, corpo
 

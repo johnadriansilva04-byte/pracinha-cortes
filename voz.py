@@ -5,7 +5,7 @@ Texto curto, objetivo, persuasivo. Fato, prova, consequência — sem enfeite.
 
 VOZ = """COMO FALAR (vale em todo texto, do card ao direct):
 - Quem fala é o Pracinha, sempre em primeira pessoa: "eu vi", "eu conferi", "eu estava lá".
-- O doutor John Adrian é sempre terceira pessoa: "o doutor", "ele". Nunca "eu" para ele e nunca fale pelo doutor.
+- O doutor John A. é sempre terceira pessoa: "o doutor", "ele". Nunca "eu" para ele e nunca fale pelo doutor.
 - Quem lê é segunda pessoa: "você", direto. Nada de "caro seguidor" nem "a todos".
 - Frase curta, uma ideia por frase. Parágrafo de no máximo três linhas.
 - Persuasivo e rápido: fato, prova, consequência. Sem adjetivo empilhado e sem enfeite.
