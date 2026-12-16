@@ -4,6 +4,7 @@ O filme de arquivo é mudo, então a narração é a história. Quando o vídeo 
 a voz original fica baixa e entra a narração nova por cima.
 """
 
+import os
 import asyncio
 import subprocess
 import tempfile
@@ -14,6 +15,9 @@ import imageio_ffmpeg
 import cinema
 
 VOZ_PADRAO = "pt-BR-AntonioNeural"
+# locutor de rádio: um pouco mais rápido e um tom acima, senão o Antônio sai arrastado
+VOZ_RITMO = os.environ.get("VOZ_RATE") or "+12%"
+VOZ_TOM = os.environ.get("VOZ_PITCH") or "+4Hz"
 VOLUME_ORIGINAL = 0.22
 
 
@@ -46,7 +50,7 @@ async def falar(texto: str, destino: Path) -> bool:
     try:
         import edge_tts
 
-        await edge_tts.Communicate(texto, VOZ_PADRAO, rate="-2%").save(str(destino))
+        await edge_tts.Communicate(texto, VOZ_PADRAO, rate=VOZ_RITMO, pitch=VOZ_TOM).save(str(destino))
         return destino.exists() and destino.stat().st_size > 1000
     except Exception as exc:
         print(f"[narracao] voz não saiu: {exc}", flush=True)

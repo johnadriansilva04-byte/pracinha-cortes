@@ -248,3 +248,85 @@ def plano(duracao: float, tamanhos: tuple[int, ...] = (30, 15)) -> list[dict]:
         inicio += tamanho
         volta += 1
     return plano
+
+
+def capa_animada(frase: str, destino, segundos: float = 3.0, cor: str = "") -> "object":
+    """Capa que se mexe: cada palavra entra crescendo, uma de cada vez.
+
+    A capa é chamada, não repetição do que a voz fala: entra letra por letra e
+    segura a atenção nos três primeiros segundos.
+    """
+    import subprocess
+    from pathlib import Path
+
+    from PIL import Image, ImageDraw
+
+    FPS = 25
+    L, A = LARGURA, ALTURA
+    acento = cor or DESTAQUE
+    palavras = [p for p in (frase or "SALVE!").split() if p]
+    fonte_base = questao._fonte("DejaVuSans-Bold.ttf", 96)
+
+    # distribui as palavras em linhas que caibam na largura
+    medida = ImageDraw.Draw(Image.new("RGB", (10, 10)))
+    linhas, atual = [], []
+    for palavra in palavras:
+        teste = " ".join(atual + [palavra])
+        if medida.textlength(teste, font=fonte_base) > L - 160 and atual:
+            linhas.append(atual)
+            atual = [palavra]
+        else:
+            atual.append(palavra)
+    if atual:
+        linhas.append(atual)
+
+    total = len(palavras)
+    quadros = int(segundos * FPS)
+    comando = [
+        "ffmpeg", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{L}x{A}",
+        "-r", str(FPS), "-i", "-", "-an", "-c:v", "libx264", "-preset", "veryfast",
+        "-crf", "20", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(destino),
+    ]
+    processo = subprocess.Popen(comando, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL)
+    indice = 0
+    for quadro in range(quadros):
+        t = quadro / FPS
+        imagem = Image.new("RGB", (L, A), FUNDO)
+        desenho = ImageDraw.Draw(imagem)
+        for y in range(A):
+            longe = abs(y - A / 2) / (A / 2)
+            tom = int(10 + 22 * (1 - longe) ** 2)
+            desenho.line([(0, y), (L, y)], fill=(tom, tom + 2, tom + 6))
+        # zoom lento no fundo inteiro, pra capa nunca ficar parada
+        desenho.rectangle([30, 30, L - 30, A - 30], outline=acento, width=3)
+
+        altura_linha = fonte_base.size * 1.35
+        topo = A / 2 - altura_linha * len(linhas) / 2
+        for n_linha, linha in enumerate(linhas):
+            texto_linha = " ".join(linha)
+            largura_linha = medida.textlength(texto_linha, font=fonte_base)
+            x = (L - largura_linha) / 2
+            for palavra in linha:
+                inicio = 0.15 + indice * 0.22
+                avanco = min(1.0, max(0.0, (t - inicio) / 0.30))
+                if avanco <= 0:
+                    indice += 1
+                    continue
+                escala = 1.0 + 0.55 * (1 - avanco) ** 3
+                fonte = questao._fonte("DejaVuSans-Bold.ttf", int(fonte_base.size * escala))
+                largura = medida.textlength(palavra, font=fonte)
+                cor_da_palavra = acento if indice == 0 else TITULO
+                desenho.text((x + (medida.textlength(palavra, font=fonte_base) - largura) / 2,
+                              topo + n_linha * altura_linha - (fonte.size - fonte_base.size) / 2),
+                             palavra, font=fonte, fill=cor_da_palavra)
+                x += medida.textlength(palavra + " ", font=fonte_base)
+                indice += 1
+        # barra de acento que cresce: dá o movimento de "locução"
+        largura_barra = int((L - 120) * min(1.0, t / (segundos * 0.8)))
+        desenho.rectangle([60, A - 220, 60 + largura_barra, A - 208], fill=acento)
+        processo.stdin.write(imagem.tobytes())
+        indice = 0
+    processo.stdin.close()
+    processo.wait()
+    return Path(destino)
