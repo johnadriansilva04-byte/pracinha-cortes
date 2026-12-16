@@ -60,7 +60,11 @@ def _duracao(arquivo: Path) -> float:
 
 
 def cortar_em_vertical(
-    origem: Path | str, destino: Path, segundos: int = 45, inicio: float | None = None
+    origem: Path | str,
+    destino: Path,
+    segundos: int = 45,
+    inicio: float | None = None,
+    com_som: bool = False,
 ) -> Path:
     """Tira um pedaço do meio do filme e entrega em 9:16, sem tarja preta.
 
@@ -79,7 +83,9 @@ def cortar_em_vertical(
         [
             "ffmpeg", "-y", "-ss", f"{inicio:.1f}", "-i", str(origem), "-t", str(segundos),
             "-vf", filtro, "-c:v", "libx264", "-preset", "veryfast", "-crf", "26",
-            "-an", "-movflags", "+faststart", str(destino),
+            *([] if com_som else ["-an"]),
+            *(["-c:a", "aac", "-b:a", "96k"] if com_som else []),
+            "-movflags", "+faststart", str(destino),
         ]
     )
     return destino
@@ -192,6 +198,61 @@ async def reel(request: Request) -> dict:
         return {"ok": False, "erro": str(exc)[:300]}
     print(f"[reel] pronto: {endereco}", flush=True)
     return {"ok": True, "video": endereco}
+
+
+def _cortar_vitrine(url: str, categoria: str, dados: dict) -> dict:
+    """Baixa o vídeo de fora e devolve os cortes com capa e chamada."""
+    import baixar
+    import inventario
+    import montagem
+    import vitrine
+
+    with tempfile.TemporaryDirectory() as pasta:
+        fonte = baixar.de_url(url, Path(pasta) / "fonte.mp4")
+        duracao = _duracao(fonte)
+        if duracao < 20:
+            raise RuntimeError("vídeo curto demais para cortar")
+        plano = vitrine.plano(duracao, tuple(int(t) for t in dados.get("tamanhos") or (30, 15)))
+        limite = int(dados.get("limite") or 0)
+        if limite > 0:
+            plano = plano[:limite]
+        pecas = []
+        for numero, corte in enumerate(plano, 1):
+            bruto = cortar_em_vertical(
+                fonte, Path(pasta) / f"bruto-{numero}.mp4", corte["segundos"], corte["inicio"], com_som=True
+            )
+            final = montagem.montar_corte(
+                bruto, categoria, corte["segundos"], Path(pasta) / f"corte-{numero}.mp4"
+            )
+            endereco = questao._subir(final.read_bytes(), "mp4", "video/mp4")
+            peca = inventario.registrar("presente", f"{url}#{numero}", endereco, corte["segundos"])
+            inventario.marcar(peca["numero"], "cortado")
+            pecas.append(
+                {
+                    "numero": peca["numero"],
+                    "video": endereco,
+                    "segundos": corte["segundos"],
+                    "legenda": vitrine.legenda(categoria),
+                }
+            )
+            print(f"[vitrine] {peca['numero']} pronto: {endereco}", flush=True)
+        return {"ok": True, "total": len(pecas), "cortes": pecas}
+
+
+@app.post("/vitrine")
+async def vitrine_do_video(request: Request) -> dict:
+    """Recebe o endereço do vídeo longo e devolve os cortes numerados."""
+    dados = await request.json()
+    if not _chave_ok(str(dados.get("chave") or "")):
+        raise HTTPException(status_code=403, detail="chave invalida")
+    url = str(dados.get("url") or "").strip()
+    if not url.startswith("http"):
+        raise HTTPException(status_code=422, detail="sem endereço do vídeo")
+    try:
+        return await asyncio.to_thread(_cortar_vitrine, url, str(dados.get("categoria") or ""), dados)
+    except Exception as exc:
+        print(f"[vitrine] falhou: {exc}", flush=True)
+        return {"ok": False, "erro": str(exc)[:300]}
 
 
 @app.get("/trabalhar")
