@@ -522,6 +522,27 @@ def resposta(serie: str, link: str = "") -> str:
     return (limpo + ".") if limpo else SEM_LINK
 
 
+def numero(serie: str) -> int:
+    """A série pelo número, que é como o doutor chama: série 1, série 2..."""
+    try:
+        return list(ORDEM).index(serie) + 1
+    except ValueError:
+        return 0
+
+
+def por_numero(numero_ou_nome: str) -> str:
+    """Aceita '1', 'série 3' ou o nome interno e devolve o nome interno."""
+    texto = str(numero_ou_nome or "").strip().lower()
+    if texto in ORDEM:
+        return texto
+    digitos = "".join(c for c in texto if c.isdigit())
+    if digitos:
+        posicao = int(digitos) - 1
+        if 0 <= posicao < len(ORDEM):
+            return ORDEM[posicao]
+    return ""
+
+
 def palavra(serie: str) -> str:
     """A palavra que o post pede para comentar."""
     return (SERIES.get(serie) or {}).get("palavra") or ""

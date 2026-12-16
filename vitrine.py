@@ -8,6 +8,7 @@ categoria e nunca de item, preço ou desconto.
 import io
 import json
 import os
+import re
 
 from PIL import Image, ImageDraw
 
@@ -90,19 +91,38 @@ def chamada(indice: int = 0, categoria: str = "") -> str:
     return CHAMADAS[int(indice) % len(CHAMADAS)].format(palavra=item["palavra"], loja=item["loja"])
 
 
-def roteiro(segundos: int = 30, indice: int = 0, categoria: str = "") -> str:
-    """O que o Pracinha narra no corte. 15 s não cabe a apresentação inteira."""
+def frases(ideia: str) -> list[str]:
+    """A ideia do doutor em pedaços: um pedaço por corte, na ordem que ele escreveu."""
+    limpo = " ".join(str(ideia or "").split())
+    if not limpo:
+        return []
+    pedacos = [p.strip() for p in re.split(r"(?<=[.!?])\s+|\s*[;|]\s*", limpo) if p.strip()]
+    return pedacos or [limpo]
+
+
+def roteiro(segundos: int = 30, indice: int = 0, categoria: str = "", ideia: str = "") -> str:
+    """O que o Pracinha narra no corte. A ideia do doutor manda; sem ela, o texto padrão."""
+    corpo = ""
+    pedacos = frases(ideia)
+    if pedacos:
+        corpo = pedacos[indice % len(pedacos)]
     if segundos < 25:
+        if corpo:
+            return f"Aqui é o Pracinha, gerente da loja de afiliados. {corpo} {chamada(indice, categoria)}"
         return f"Aqui é o Pracinha, gerente da loja de afiliados. {chamada(indice, categoria)}"
+    if corpo:
+        return f"{ABERTURA} {corpo} {chamada(indice, categoria)}"
     return f"{ABERTURA} {CORPO} {chamada(indice, categoria)}"
 
 
-def legenda(categoria: str = "") -> str:
+def legenda(categoria: str = "", ideia: str = "", indice: int = 0) -> str:
     """Texto do post. Sem preço e sem nome de produto: o que está na vitrine muda."""
     item = escolher(categoria)
     tema = categoria or "moda"
+    pedacos = frases(ideia)
+    abertura = pedacos[indice % len(pedacos)] if pedacos else f"Olha o que apareceu na loja: {tema}."
     linhas = [
-        f"Olha o que apareceu na loja: {tema}.",
+        abertura,
         "",
         ABERTURA,
         f"{CORPO} Comenta {item['palavra']} que eu te mando o link da {item['loja']}.",

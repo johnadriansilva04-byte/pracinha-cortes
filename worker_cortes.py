@@ -207,6 +207,7 @@ def _cortar_vitrine(url: str, categoria: str, dados: dict) -> dict:
     import montagem
     import vitrine
 
+    ideia = str(dados.get("ideia") or "").strip()
     with tempfile.TemporaryDirectory() as pasta:
         fonte = baixar.de_url(url, Path(pasta) / "fonte.mp4")
         duracao = _duracao(fonte)
@@ -222,7 +223,12 @@ def _cortar_vitrine(url: str, categoria: str, dados: dict) -> dict:
                 fonte, Path(pasta) / f"bruto-{numero}.mp4", corte["segundos"], corte["inicio"], com_som=True
             )
             final = montagem.montar_corte(
-                bruto, categoria, corte["segundos"], Path(pasta) / f"corte-{numero}.mp4"
+                bruto,
+                categoria,
+                corte["segundos"],
+                Path(pasta) / f"corte-{numero}.mp4",
+                ideia,
+                numero - 1,
             )
             endereco = questao._subir(final.read_bytes(), "mp4", "video/mp4")
             peca = inventario.registrar("presente", f"{url}#{numero}", endereco, corte["segundos"])
@@ -232,7 +238,7 @@ def _cortar_vitrine(url: str, categoria: str, dados: dict) -> dict:
                     "numero": peca["numero"],
                     "video": endereco,
                     "segundos": corte["segundos"],
-                    "legenda": vitrine.legenda(categoria),
+                    "legenda": vitrine.legenda(categoria, ideia, numero - 1),
                 }
             )
             print(f"[vitrine] {peca['numero']} pronto: {endereco}", flush=True)
