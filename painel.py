@@ -187,6 +187,7 @@ async def resumo() -> dict:
             receita += float(linha.get("valor") or 0)
         except (TypeError, ValueError):
             continue
+    inscritos = len(await _linhas("leads", {"select": "contato", "motivo": "eq.inscricao", "limit": "1000"}) or [])
     respostas = await raio_x()
     return {
         "bot": "pausado" if pausado() else "ativo",
@@ -197,6 +198,7 @@ async def resumo() -> dict:
         "pessoas": len(lista),
         "ultima": lista[0]["quando"] if lista else "",
         "leads": leads,
+        "inscritos": inscritos,
         "compras": compras,
         "receita": round(receita, 2),
         "conversao": round(100 * compras / leads) if leads and compras else 0,
@@ -248,6 +250,14 @@ input:focus{outline:none;border-color:var(--accent)}
 button{width:100%;margin-top:14px;background:var(--accent);border:none;color:#04120a;font:700 14px/1 ui-sans-serif;
 padding:13px;border-radius:10px;cursor:pointer}
 .erro{color:var(--danger);font-size:12px;margin:10px 0 0}
+@media (max-width:760px){
+  nav#abas button:not([data-aba="simples"]){display:none}
+  .so-pc{display:none}
+}
+.botao-grande{width:100%;padding:26px 18px;border-radius:20px;border:1px solid #f0616d;background:#1a0d10;
+  color:#ff6b77;font:700 20px/1.2 ui-sans-serif,system-ui;letter-spacing:-.01em}
+.botao-grande.calmo{border-color:#2f6b4d;background:#0c1613;color:#35d07f}
+.botao-grande small{display:block;font:400 12px/1.4 ui-sans-serif;color:#8ba19b;margin-top:8px}
 </style></head>
 <body><div class="entrar"><form class="cartao" method="post" action="/entrar">
 <h1>Painel do Pracinha</h1>
@@ -265,6 +275,10 @@ PAGINA = """<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#080c0d">
 <title>Painel do Pracinha</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Pracinha">
 <style>
 :root{
   color-scheme: dark;
@@ -276,6 +290,11 @@ PAGINA = """<!doctype html>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;background:var(--bg);color:var(--text)}
 body{font:15px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;padding-bottom:env(safe-area-inset-bottom)}
+/* A cara é do painel: fica enorme e apagada atrás de tudo, como marca do lugar. */
+body::before{content:"";position:fixed;inset:0;z-index:0;pointer-events:none;opacity:.06;
+  background-repeat:no-repeat;background-position:center calc(100% + 6%);background-size:min(78vw,78vh) auto;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 420 440'%3E%3Cg fill='none' stroke='%2335d07f' stroke-width='10' stroke-linecap='round'%3E%3Crect x='10' y='10' width='400' height='310' rx='40'/%3E%3Crect x='150' y='320' width='120' height='60'/%3E%3Crect x='90' y='380' width='240' height='20' rx='10' fill='%2335d07f' stroke='none'/%3E%3Crect x='110' y='96' width='70' height='54' rx='14' fill='%2335d07f' stroke='none'/%3E%3Crect x='240' y='96' width='70' height='54' rx='14' fill='%2335d07f' stroke='none'/%3E%3Crect x='116' y='160' width='58' height='54' rx='10' fill='%2335d07f' stroke='none'/%3E%3Crect x='246' y='160' width='58' height='54' rx='10' fill='%2335d07f' stroke='none'/%3E%3Cpath d='M100 72 L180 96 M320 72 L240 96'/%3E%3Cpath d='M150 250 A60 60 0 0 0 270 250'/%3E%3C/g%3E%3C/svg%3E")}
+header,main{position:relative;z-index:1}
 a{color:var(--accent);text-decoration:none}
 header{position:sticky;top:0;z-index:20;background:linear-gradient(180deg,rgba(8,12,13,.98),rgba(8,12,13,.86));
   backdrop-filter:blur(10px);border-bottom:1px solid var(--line);padding:14px 16px 0}
@@ -295,11 +314,41 @@ h1{margin:0;font-size:16px;letter-spacing:-.01em}
 #pausar{margin-left:auto;flex:0 0 auto;border:1px solid var(--line);background:var(--surface);
   color:var(--text);font:600 12px/1 ui-sans-serif;padding:9px 12px;border-radius:10px;cursor:pointer}
 #pausar:hover{border-color:var(--accent);color:var(--accent)}
-nav{display:flex;gap:4px;overflow-x:auto;margin:12px -16px 0;padding:0 16px;scrollbar-width:none}
+nav{display:flex;gap:7px;overflow-x:auto;margin:12px -16px 0;padding:0 16px 12px;scrollbar-width:none;
+  scroll-snap-type:x proximity}
 nav::-webkit-scrollbar{display:none}
-nav button{flex:0 0 auto;background:none;border:none;color:var(--muted);font:600 13px/1 ui-sans-serif;
-  padding:11px 12px;border-bottom:2px solid transparent;cursor:pointer}
-nav button[aria-selected="true"]{color:var(--text);border-bottom-color:var(--accent)}
+nav button{flex:0 0 auto;display:inline-flex;align-items:center;gap:7px;scroll-snap-align:start;
+  background:var(--surface);border:1px solid var(--line);color:var(--muted);font:600 12.5px/1 ui-sans-serif;
+  padding:9px 13px;border-radius:999px;cursor:pointer;transition:color .15s,border-color .15s,background .15s}
+nav button svg{width:15px;height:15px;flex:0 0 auto}
+nav button:hover{color:var(--text);border-color:rgba(53,208,127,.4)}
+nav button[aria-selected="true"]{color:#08120d;background:var(--accent);border-color:var(--accent);
+  box-shadow:0 8px 20px -12px rgba(53,208,127,.9)}
+
+.dock{display:grid;gap:12px;grid-template-columns:repeat(2,minmax(0,1fr))}
+@media(min-width:620px){.dock{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(min-width:900px){.dock{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.atalho{position:relative;display:block;padding:14px 15px;border-radius:15px;min-height:100px;
+  border:1px solid var(--line);color:var(--text);text-decoration:none;overflow:hidden;
+  background:radial-gradient(120% 90% at 0% 0%,rgba(53,208,127,.09),transparent 62%),var(--surface);
+  transition:transform .18s ease,border-color .18s ease,box-shadow .18s ease}
+.atalho:hover{transform:translateY(-3px);border-color:rgba(53,208,127,.5);
+  box-shadow:0 18px 34px -22px rgba(53,208,127,.65)}
+.atalho:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.atalho .topo{display:flex;align-items:center;gap:10px}
+.atalho .ico{width:33px;height:33px;border-radius:10px;display:grid;place-items:center;flex:0 0 auto;
+  background:var(--accent-soft);border:1px solid rgba(53,208,127,.28);color:var(--accent)}
+.atalho .ico svg{width:17px;height:17px}
+.atalho b{font:600 13.5px/1.2 ui-sans-serif}
+.atalho span.txt{display:block;margin-top:9px;font-size:11.5px;color:var(--muted);line-height:1.4}
+.atalho .seta{position:absolute;top:13px;right:13px;font-size:12px;color:var(--muted);opacity:.5;
+  transition:opacity .18s,transform .18s,color .18s}
+.atalho:hover .seta{opacity:1;color:var(--accent);transform:translate(1px,-1px)}
+.atalho.alerta{background:radial-gradient(120% 90% at 0% 0%,rgba(240,97,109,.16),transparent 62%),var(--surface);
+  border-color:rgba(240,97,109,.35)}
+.atalho.alerta .ico{background:rgba(240,97,109,.16);border-color:rgba(240,97,109,.42);color:#ffd7db}
+.atalho.alerta:hover{border-color:rgba(240,97,109,.7);box-shadow:0 18px 34px -22px rgba(240,97,109,.7)}
+@media(prefers-reduced-motion:reduce){.atalho{transition:none}.atalho:hover{transform:none}}
 main{padding:18px 16px 40px;max-width:1080px;margin:0 auto}
 h2{font-size:12px;text-transform:uppercase;letter-spacing:.09em;color:var(--muted);margin:26px 0 10px;font-weight:600}
 h2:first-child{margin-top:4px}
@@ -407,13 +456,35 @@ h2:first-child{margin-top:4px}
 .esqueleto{height:64px;border-radius:var(--radius);background:linear-gradient(90deg,var(--surface),var(--surface-2),var(--surface));
   background-size:200% 100%;animation:pulso 1.2s infinite}
 @keyframes pulso{0%{background-position:0 0}100%{background-position:-200% 0}}
+#cara{background:transparent;border:0;width:34px;height:34px;overflow:hidden}
+#cara svg{width:34px;height:34px;display:block}
+#cara.tenso svg{animation:respira 1.6s ease-in-out infinite}
+#cara.fervendo svg{animation:respira .9s ease-in-out infinite}
+@keyframes respira{0%,100%{transform:scale(1)}50%{transform:scale(1.09)}}
+.instalar{display:flex;gap:12px;align-items:center;background:linear-gradient(135deg,rgba(53,208,127,.10),rgba(53,208,127,.03));
+  border:1px solid rgba(53,208,127,.35);border-radius:16px;padding:14px;margin:0 0 16px}
+.instalar .fala{flex:1;min-width:0}
+.instalar b{display:block;font-size:14px;margin:0 0 4px}
+.instalar span{display:block;font-size:12.5px;color:var(--muted);line-height:1.45}
+.instalar .acoes{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+.instalar button{border-radius:10px;border:1px solid var(--line);background:var(--surface-2);color:var(--text);
+  font:600 12.5px/1 ui-sans-serif;padding:9px 12px;cursor:pointer}
+.instalar button.forte{background:var(--accent);border-color:var(--accent);color:#04120a}
 footer{color:var(--muted);font-size:11px;text-align:center;padding:26px 16px 34px}
+@media (max-width:760px){
+  nav#abas button:not([data-aba="simples"]){display:none}
+  .so-pc{display:none}
+}
+.botao-grande{width:100%;padding:26px 18px;border-radius:20px;border:1px solid #f0616d;background:#1a0d10;
+  color:#ff6b77;font:700 20px/1.2 ui-sans-serif,system-ui;letter-spacing:-.01em}
+.botao-grande.calmo{border-color:#2f6b4d;background:#0c1613;color:#35d07f}
+.botao-grande small{display:block;font:400 12px/1.4 ui-sans-serif;color:#8ba19b;margin-top:8px}
 </style>
 </head>
 <body>
 <header>
   <div class="linha-topo">
-    <div class="marca">P</div>
+    <div class="marca" id="cara" title="como o Pracinha está agora"></div>
     <div>
       <h1>Painel do Pracinha</h1>
       <p class="sub" id="subtitulo">carregando…</p>
@@ -423,19 +494,172 @@ footer{color:var(--muted);font-size:11px;text-align:center;padding:26px 16px 34p
   </div>
   <div class="chips" id="chips"></div>
   <nav id="abas" role="tablist">
-    <button role="tab" data-aba="resumo" aria-selected="true">Resumo</button>
+    <button role="tab" data-aba="simples" aria-selected="true">Botão</button>
+    <button role="tab" data-aba="central" aria-selected="false">Comando</button>
+    <button role="tab" data-aba="resumo" aria-selected="false">Resumo</button>
     <button role="tab" data-aba="conversas" aria-selected="false">Conversas</button>
     <button role="tab" data-aba="chamados" aria-selected="false">Me responder</button>
     <button role="tab" data-aba="raiox" aria-selected="false">Raio-x</button>
     <button role="tab" data-aba="laboratorio" aria-selected="false">Laboratório</button>
     <button role="tab" data-aba="posts" aria-selected="false">Posts</button>
+    <button role="tab" data-aba="agenda" aria-selected="false">Agenda</button>
+    <button role="tab" data-aba="guarda" aria-selected="false">Guarda</button>
+    <button role="tab" data-aba="tese" aria-selected="false">Tese</button>
+    <button role="tab" data-aba="arco" aria-selected="false">Arco do dia</button>
+    <button role="tab" data-aba="videos" aria-selected="false">Meus vídeos</button>
+    <button role="tab" data-aba="presenca" aria-selected="false">Presença</button>
+    <button role="tab" data-aba="eugenia" aria-selected="false">Eugenia</button>
+    <button role="tab" data-aba="mais" aria-selected="false">Outros</button>
+    <button role="tab" data-aba="emergencia" aria-selected="false">Emergência</button>
   </nav>
 </header>
 <main id="tela"></main>
 <footer>Pracinha · dados do próprio bot</footer>
 <script>
 const chave = new URLSearchParams(location.search).get('chave') || '';
+if (chave) history.replaceState(null, '', location.pathname + location.hash);
+
+function pedir(caminho, opcoes) {
+  const o = Object.assign({}, opcoes || {});
+  o.headers = Object.assign({}, o.headers || {});
+  if (chave) o.headers['X-Painel-Chave'] = chave;
+  return fetch(caminho, o);
+}
 const tela = document.getElementById('tela');
+
+const ICONE = {
+  simples: '<path d="M12 3.5v3M12 17.5v3M4.5 12h3M16.5 12h3M7 7l2 2M15 15l2 2M17 7l-2 2M9 15l-2 2"/>',
+  central: '<path d="M4 7h16M4 12h10M4 17h7"/><circle cx="18" cy="12" r="2"/><circle cx="14" cy="17" r="2"/>',
+  resumo: '<path d="M4 19V9M10 19V5M16 19v-7M22 19H2"/>',
+  conversas: '<path d="M21 12a8 8 0 1 1-3.2-6.4"/><path d="M3 21l3-3"/><path d="M8 11h8M8 15h5"/>',
+  chamados: '<path d="M12 3a6 6 0 0 0-6 6v4l-2 4h16l-2-4V9a6 6 0 0 0-6-6z"/><path d="M10 21h4"/>',
+  raiox: '<circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/>',
+  laboratorio: '<path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 1.7 3h10.6A2 2 0 0 0 19 18l-5-9V3"/><path d="M7 15h10"/>',
+  posts: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 15l5-5 4 4 3-3 6 6"/>',
+  agenda: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/>',
+  guarda: '<path d="M12 3l7 3v6c0 4.5-3 7.6-7 9-4-1.4-7-4.5-7-9V6z"/><path d="M9 12l2 2 4-4"/>',
+  tese: '<path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 12h6M9 16h4"/>',
+  arco: '<path d="M4 20V8a8 8 0 0 1 16 0v12"/><path d="M4 14h16"/>',
+  videos: '<rect x="3" y="6" width="13" height="12" rx="3"/><path d="M16 11l5-3v8l-5-3z"/>',
+  presenca: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  emergencia: '<path d="M12 3l9 16H3z"/><path d="M12 9v5M12 16.5v.5"/>',
+  eugenia: '<path d="M4 5h7v14H4z"/><path d="M13 5h7v14h-7z"/><path d="M7 9h1M7 13h1M16 9h1M16 13h1"/>',
+  mais: '<circle cx="6" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18" cy="12" r="1.6"/>'
+};
+
+function ico(nome) {
+  const traco = ICONE[nome] || ICONE.resumo;
+  return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" ' +
+    'stroke-linecap="round" stroke-linejoin="round">' + traco + '</svg>';
+}
+
+// [aba, título, linha de contexto, alerta, principal]
+// Principal fica na tela inicial; o resto vive na aba "Outros", cada um na própria aba.
+const ATALHOS = [
+  ['central', 'Comando', 'pausar, retomar, testar', 0, 1],
+  ['conversas', 'Conversas', 'quem falou e o que pediu', 0, 1],
+  ['chamados', 'Me responder', 'gente esperando o doutor', 1, 1],
+  ['presenca', 'Presença', 'conferência e ausência', 0, 1],
+  ['eugenia', 'Eugenia', 'o processo, episódio por episódio', 0, 1],
+  ['emergencia', 'Emergência', 'chaves e aviso público', 1, 1],
+  ['posts', 'Posts', 'o que vai ao ar e quando', 0, 0],
+  ['agenda', 'Agenda', 'horários livres e marcados', 0, 0],
+  ['raiox', 'Raio-x', 'números do dia', 0, 0],
+  ['laboratorio', 'Laboratório', 'testes das peças', 0, 0],
+  ['tese', 'Tese', 'o caso e os relatos', 0, 0],
+  ['arco', 'Arco do dia', 'a história de hoje', 0, 0],
+  ['videos', 'Meus vídeos', 'cortes prontos', 0, 0],
+  ['guarda', 'Guarda', 'chaves e portas', 0, 0]
+];
+
+function cartaoDeAtalho(a) {
+  return '<a class="atalho' + (a[3] ? ' alerta' : '') + '" href="#' + a[0] + '" target="_blank" rel="noopener"' +
+    ' title="' + a[1] + ': ' + a[2] + '">' +
+    '<span class="seta">\u2197</span>' +
+    '<span class="topo"><span class="ico">' + ico(a[0]) + '</span><b>' + a[1] + '</b></span>' +
+    '<span class="txt">' + a[2] + '</span></a>';
+}
+
+function atalhos() {
+  const principais = ATALHOS.filter(function (a) { return a[4]; }).map(cartaoDeAtalho).join('');
+  const outros = '<a class="atalho" href="#mais" title="Ver os outros: todas as outras opções">' +
+    '<span class="seta">\u2197</span>' +
+    '<span class="topo"><span class="ico">' + ico('mais') + '</span><b>Ver os outros</b></span>' +
+    '<span class="txt">todas as outras opções, cada uma na sua aba</span></a>';
+  return principais + outros;
+}
+
+document.querySelectorAll('nav button').forEach(function (b) {
+  b.innerHTML = ico(b.dataset.aba) + '<span>' + b.textContent + '</span>';
+});
+let convite = null;
+window.addEventListener('beforeinstallprompt', function (e) {
+  e.preventDefault();
+  convite = e;
+  if (document.getElementById('instalar-cartao')) document.getElementById('instalar-cartao').style.display = '';
+});
+window.addEventListener('appinstalled', function () {
+  localStorage.setItem('pracinha-instalado', '1');
+  const c = document.getElementById('instalar-cartao');
+  if (c) c.remove();
+});
+
+function ehIphone() {
+  return /iphone|ipad|ipod/i.test(navigator.userAgent) && !window.MSStream;
+}
+function jaInstalado() {
+  return window.matchMedia('(display-mode: standalone)').matches ||
+    navigator.standalone === true || localStorage.getItem('pracinha-instalado') === '1';
+}
+function cartaoDeInstalar() {
+  if (jaInstalado()) return '';
+  const adiado = Number(localStorage.getItem('pracinha-instalar-depois') || 0);
+  if (adiado && Date.now() - adiado < 7 * 24 * 3600 * 1000) return '';
+  const iphone = ehIphone();
+  const dica = iphone
+    ? 'No iPhone: toca em Compartilhar (o quadradinho com a flecha) e escolhe <b>Adicionar à Tela de Início</b>.'
+    : 'Se o botão não aparecer, abre o menu do navegador (os três pontinhos) e toca em <b>Instalar aplicativo</b>.';
+  return '<div class="instalar" id="instalar-cartao">' +
+    '<div class="fala"><b>Mano, deixa eu morar no teu celular?</b>' +
+    '<span>Fico aqui com a minha cara de mau, mas juro que sou bonzinho. Abro em tela cheia, sem barra de endereço, ' +
+    'e não peço senha de novo.</span>' +
+    '<div class="acoes">' +
+    (iphone ? '' : '<button class="forte" id="botao-instalar">instalar agora</button>') +
+    '<button id="botao-depois">depois</button></div>' +
+    (iphone ? '<span style="margin-top:8px">' + dica + '</span>' : '') +
+    '</div></div>';
+}
+
+async function pintarCara() {
+  const alvo = document.getElementById('cara');
+  if (!alvo) return;
+  try {
+    const r = await dados('mascote');
+    alvo.innerHTML = r.svg || '';
+    alvo.className = 'marca ' + (r.mascote.estado || 'calmo');
+    alvo.title = (r.mascote.recado || '') + ' · nível ' + r.mascote.nivel;
+  } catch (e) {
+    alvo.innerHTML = '';
+  }
+}
+
+function ligarInstalar() {
+  const instalar = document.getElementById('botao-instalar');
+  const depois = document.getElementById('botao-depois');
+  if (depois) depois.onclick = function () {
+    localStorage.setItem('pracinha-instalar-depois', String(Date.now()));
+    const c = document.getElementById('instalar-cartao');
+    if (c) c.remove();
+  };
+  if (instalar) instalar.onclick = async function () {
+    if (!convite) { alert('O navegador não deixou eu abrir o convite agora. Usa o menu ⋮ → Instalar aplicativo.'); return; }
+    convite.prompt();
+    const escolha = await convite.userChoice;
+    if (escolha.outcome === 'accepted') localStorage.setItem('pracinha-instalado', '1');
+    convite = null;
+  };
+}
+
 const esc = (t) => String(t ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const hora = (iso) => iso ? String(iso).slice(11,16) : '';
 const dia = (iso) => iso ? String(iso).slice(8,10) + '/' + String(iso).slice(5,7) : '';
@@ -443,8 +667,8 @@ const num = (v) => (v === null || v === undefined) ? '—' : v;
 const reais = (v) => 'R$ ' + Number(v || 0).toFixed(2).replace('.', ',');
 
 async function dados(tipo, extra) {
-  const p = new URLSearchParams(Object.assign({ chave, tipo }, extra || {}));
-  const r = await fetch('/painel/dados?' + p.toString());
+  const p = new URLSearchParams(Object.assign({ tipo }, extra || {}));
+  const r = await pedir('/painel/dados?' + p.toString());
   if (!r.ok) throw new Error('falha ao carregar');
   return r.json();
 }
@@ -543,7 +767,7 @@ async function telaResumo() {
   ligarItens(tela);
   document.getElementById('ver-manual').onclick = async function () {
     this.disabled = true;
-    const r = await fetch('/painel/link-do-manual?chave=' + encodeURIComponent(chave));
+    const r = await pedir('/painel/link-do-manual');
     const j = await r.json();
     this.disabled = false;
     if (j.link) window.open(j.link, '_blank', 'noopener');
@@ -551,7 +775,7 @@ async function telaResumo() {
   document.getElementById('testar-aviso').onclick = async function () {
     this.disabled = true;
     this.textContent = 'mandando…';
-    const r = await fetch('/painel/testar-alerta?chave=' + encodeURIComponent(chave), { method: 'POST' });
+    const r = await pedir('/painel/testar-alerta', { method: 'POST' });
     const j = await r.json();
     this.disabled = false;
     this.textContent = j.ok ? 'enviado' : 'sem canal';
@@ -604,7 +828,7 @@ async function telaChamados() {
   tela.querySelectorAll('button[data-contato]').forEach(function (b) {
     b.onclick = async function () {
       b.disabled = true;
-      await fetch('/painel/chamado?chave=' + encodeURIComponent(chave), {
+      await pedir('/painel/chamado', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ contato: b.dataset.contato, plataforma: b.dataset.plataforma })
       });
@@ -649,7 +873,7 @@ async function telaConversa(pessoa) {
     document.getElementById('atender').onclick = async function () {
       this.disabled = true;
       this.textContent = 'marcando…';
-      await fetch('/painel/atender?chave=' + encodeURIComponent(chave), {
+      await pedir('/painel/atender', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ pessoa: pessoa })
@@ -670,7 +894,7 @@ async function telaConversa(pessoa) {
     status.textContent = 'enviando…';
     this.disabled = true;
     try {
-      const r = await fetch('/painel/responder?chave=' + encodeURIComponent(chave), {
+      const r = await pedir('/painel/responder', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ pessoa: pessoa, texto: texto })
@@ -774,13 +998,13 @@ async function telaPosts() {
         status.textContent = 'subindo a foto…';
         const fd = new FormData();
         fd.append('arquivo', arquivo);
-        const up = await fetch('/painel/posts/imagem?chave=' + encodeURIComponent(chave), { method: 'POST', body: fd });
+        const up = await pedir('/painel/posts/imagem', { method: 'POST', body: fd });
         const uj = await up.json();
         if (!uj.ok) { status.textContent = uj.detail || uj.erro || 'falha no upload'; botao.disabled = false; return; }
         imagem = uj.url;
       }
       status.textContent = 'jogando na fila…';
-      const r = await fetch('/painel/posts?chave=' + encodeURIComponent(chave), {
+      const r = await pedir('/painel/posts', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ imagem: imagem, legenda: legenda, quando: quando || null })
       });
@@ -796,9 +1020,9 @@ async function telaPosts() {
       b.disabled = true;
       b.textContent = 'montando…';
       try {
-        const url = '/painel/questao?chave=' + encodeURIComponent(chave) + '&serie=' + encodeURIComponent(b.dataset.serie) +
+        const url = '/painel/questao?serie=' + encodeURIComponent(b.dataset.serie) +
           (b.dataset.video === '1' ? '&video=1' : '');
-        const r = await fetch(url, { method: 'POST' });
+        const r = await pedir(url, { method: 'POST' });
         const j = await r.json();
         if (!j.ok) { status.textContent = j.erro || 'não deu pra montar'; b.disabled = false; b.textContent = rotulo; return; }
         status.textContent = j.recado || 'entrou na fila';
@@ -815,7 +1039,7 @@ async function telaPosts() {
       b.disabled = true;
       b.textContent = 'montando…';
       try {
-        const r = await fetch('/painel/temporada?chave=' + encodeURIComponent(chave) + '&serie=' + encodeURIComponent(b.dataset.serie), { method: 'POST' });
+        const r = await pedir('/painel/temporada?serie=' + encodeURIComponent(b.dataset.serie), { method: 'POST' });
         const j = await r.json();
         status.textContent = j.ok ? (j.recado || 'temporada na fila') : (j.erro || 'não deu');
         if (j.ok) setTimeout(function () { desenhar(); }, 120000);
@@ -827,7 +1051,7 @@ async function telaPosts() {
   tela.querySelectorAll('.acao').forEach(function (b) {
     b.onclick = async function () {
       this.disabled = true;
-      await fetch('/painel/posts/acao?chave=' + encodeURIComponent(chave), {
+      await pedir('/painel/posts/acao', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id: this.dataset.id, acao: this.dataset.acao })
       });
@@ -836,37 +1060,573 @@ async function telaPosts() {
   });
 }
 
+async function telaCentral() {
+  const c = await dados('central');
+  const st = c.status || {};
+  const uso = c.autonomia.uso || {};
+  const teto = c.autonomia.teto || {};
+  const selo = (ok) => ok ? '<span class="selo on">ativo</span>' : '<span class="selo">parado</span>';
+  const cartaoBloco = (titulo, valor, detalhe, ok) =>
+    '<div class="cartao"><span class="rotulo">' + esc(titulo) + '</span><strong>' + esc(valor) + '</strong>' +
+    '<small>' + esc(detalhe) + '</small>' + (ok === undefined ? '' : ' ' + selo(ok)) + '</div>';
+
+  const placar = (c.votos.placar || []).map(function (v) {
+    return '<div class="item"><span class="corpo"><span class="nome">' + esc(v.serie) + '</span>' +
+      '<span class="previa">' + v.votos + ' voto(s)</span></span><span class="lado"><b>' + v.porcento + '%</b></span></div>';
+  }).join('') || '<p class="vazio">Nenhum voto ainda. O povo comenta o nome da série e o placar sobe.</p>';
+
+  const pesquisas = (c.pesquisas || []).map(function (x) {
+    return '<div class="item"><span class="corpo"><span class="nome">' + esc(x.tema || '') + '</span>' +
+      '<span class="previa">' + esc((x.resumo || '').slice(0, 130)) + '</span></span></div>';
+  }).join('') || '<p class="vazio">O pesquisador ainda não guardou dossiê.</p>';
+
+  const orientacoes = (c.orientacoes || []).map(function (o) {
+    return '<div class="item"><span class="corpo"><span class="nome">' + esc(o.texto) + '</span>' +
+      '<span class="previa">' + dia(new Date(o.quando * 1000).toISOString()) + (o.serie ? ' · ' + esc(o.serie) : '') + '</span></span></div>';
+  }).join('') || '<p class="vazio">Nenhuma orientação dada ainda.</p>';
+
+  tela.innerHTML =
+    '<h2>Situação</h2><div class="grade">' +
+    cartaoBloco('Operação', st.bot === 'pausado' ? 'Pausada' : 'Ativa', st.bot === 'pausado' ? 'nada sai até você mandar' : 'rotina rodando', st.bot !== 'pausado') +
+    cartaoBloco('Pesquisador', c.pesquisador ? 'Ativo' : 'Parado', (c.pesquisador ? 'coleta automática' : 'sem fonte configurada')) +
+    cartaoBloco('Publicações', 'Automáticas', (c.fila || 0) + ' na fila · ' + (c.publicados || 0) + ' publicados') +
+    cartaoBloco('Acervo', 'Preservado', (c.acervo || 0) + ' arquivo(s) guardado(s)') +
+    '</div>' +
+    '<h2>Limites de autonomia</h2><div class="cartao" style="margin-bottom:14px">' +
+    '<p style="margin:0 0 8px;font-size:13px;color:var(--muted)"><b style="color:var(--text)">Missão:</b> ' + esc(c.autonomia.missao) + '</p>' +
+    '<p style="margin:0 0 10px;font-size:13px;color:var(--muted)">Hoje: <b>' + (uso.posts || 0) + '/' + teto.posts + '</b> posts · <b>' +
+    (uso.videos || 0) + '/' + teto.videos + '</b> vídeos</p>' +
+    (c.autonomia.regras || []).map(function (r) { return '<p style="margin:4px 0;font-size:12px;color:var(--muted)">· ' + esc(r) + '</p>'; }).join('') +
+    '</div>' +
+    '<h2>Comandos</h2><div class="cartao" style="margin-bottom:14px">' +
+    '<div class="compor-linha"><button id="cmd-pausar" type="button">' + (st.bot === 'pausado' ? 'retomar operação' : 'pausar operação') + '</button>' +
+    '<button id="cmd-saude" type="button">saúde do servidor</button></div>' +
+    '<div class="compor-linha" style="margin-top:10px"><input id="cmd-recado" placeholder="nova orientação (ex.: falar mais de futuro nas perguntas)" style="flex:1;background:var(--bg);border:1px solid var(--line);border-radius:10px;color:var(--text);font:14px/1 ui-sans-serif;padding:11px 12px">' +
+    '<button id="cmd-enviar" type="button">enviar</button></div>' +
+    '<p id="cmd-status" style="margin:8px 0 0;font-size:12px;color:var(--muted)"></p></div>' +
+    '<h2>Desafios do povo</h2><div class="cartao" style="margin-bottom:14px">' +
+    '<p style="margin:0 0 8px;font-size:13px;color:var(--muted)">Quem contesta ou pede para ser citado entra aqui. ' +
+    'A réplica dá o salve pelo nome, repete a crítica e vai atrás da fonte.</p>' +
+    ((c.desafios.pendentes || []).map(function (d) {
+      return '<div class="item"><span class="corpo"><span class="nome">@' + esc(d.autor) + '</span>' +
+        '<span class="previa">' + esc((d.texto || '').slice(0, 120)) + '</span></span></div>';
+    }).join('') || '<p class="vazio">Nenhum desafio pendente.</p>') +
+    '<div class="compor-linha" style="margin-top:8px"><button id="cmd-replica" type="button">gravar réplica agora</button>' +
+    '<span id="cmd-replica-status" style="font-size:12px;color:var(--muted)"></span></div></div>' +
+    '<h2>Pesquisas guardadas</h2><div class="lista">' + pesquisas + '</div>' +
+    '<h2>Placar das séries</h2><div class="lista">' + placar + '</div>' +
+    '<h2>Suas orientações</h2><div class="lista">' + orientacoes + '</div>';
+
+  const st1 = document.getElementById('cmd-status');
+  const replica = document.getElementById('cmd-replica');
+  if (replica) replica.onclick = async function () {
+    replica.disabled = true;
+    document.getElementById('cmd-replica-status').textContent = 'gravando…';
+    try {
+      const r = await pedir('/painel/replica', { method: 'POST' });
+      const j = await r.json();
+      document.getElementById('cmd-replica-status').textContent = j.ok ? ('na fila: ' + String(j.quando).slice(0, 16)) : (j.erro || 'não deu');
+      if (j.ok) setTimeout(desenhar, 1200);
+    } catch (e) {
+      document.getElementById('cmd-replica-status').textContent = 'falhou: ' + e.message;
+    }
+    replica.disabled = false;
+  };
+  document.getElementById('cmd-pausar').onclick = async function () {
+    await pedir('/painel/pausar', { method: 'POST' });
+    desenhar();
+  };
+  document.getElementById('cmd-saude').onclick = async function () {
+    st1.textContent = 'conferindo…';
+    try {
+      const r = await fetch('/saude');
+      const j = await r.json();
+      st1.textContent = 'servidor ' + (r.ok ? 'respondendo' : 'com problema') + ' · ' + JSON.stringify(j).slice(0, 160);
+    } catch (e) { st1.textContent = 'servidor não respondeu: ' + e.message; }
+  };
+  document.getElementById('cmd-enviar').onclick = async function () {
+    const texto = document.getElementById('cmd-recado').value.trim();
+    if (!texto) { st1.textContent = 'escreve a orientação primeiro'; return; }
+    this.disabled = true;
+    try {
+      const r = await pedir('/painel/orientar', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ texto: texto })
+      });
+      const j = await r.json();
+      st1.textContent = j.ok ? 'orientação guardada; entra na próxima produção' : (j.erro || 'não deu');
+      if (j.ok) setTimeout(desenhar, 900);
+    } catch (e) { st1.textContent = 'falhou: ' + e.message; }
+    this.disabled = false;
+  };
+}
+
+async function telaAgenda() {
+  const a = await dados('agenda');
+  const conf = a.config || {};
+  const nomes = ['seg', 'ter', 'qua', 'qui', 'sex', 'sáb', 'dom'];
+  const diasMarcados = conf.dias || [];
+  const caixas = nomes.map(function (n, i) {
+    return '<label style="display:inline-flex;gap:4px;align-items:center;margin-right:10px;font-size:13px;color:var(--muted)">' +
+      '<input type="checkbox" class="dia-config" value="' + i + '"' + (diasMarcados.indexOf(i) >= 0 ? ' checked' : '') + '>' + n + '</label>';
+  }).join('');
+
+  const linhas = (a.reunioes || []).map(function (r) {
+    const cor = r.status === 'confirmed' ? 'on' : (r.status === 'cancelled' ? '' : '');
+    return '<div class="item"><span class="corpo"><span class="nome">' + esc(r.contact_name) +
+      ' · ' + esc(r.meeting_date) + ' ' + esc(r.start_time) + '</span>' +
+      '<span class="previa">' + esc(r.meeting_subject || '') + ' · ' + esc(r.contact_identifier || '') +
+      (r.notified_at ? ' · avisado' : ' · sem aviso') + '</span></span>' +
+      '<span class="lado"><span class="selo ' + cor + '">' + esc(r.status) + '</span>' +
+      (r.status === 'confirmed' ? '<br><button class="acao" data-agenda="cancelar" data-id="' + esc(r.id) + '">cancelar</button>' +
+        (r.notified_at ? '' : '<button class="acao" data-agenda="avisar" data-id="' + esc(r.id) + '">avisar</button>') : '') +
+      '</span></div>';
+  }).join('') || '<p class="vazio">Nenhuma reunião marcada.</p>';
+
+  const grade = (a.dias || []).map(function (d) {
+    return '<div class="item"><span class="corpo"><span class="nome">' + esc(d.rotulo) + '</span>' +
+      '<span class="previa">livres: ' + (d.livres.length ? esc(d.livres.join(' · ')) : 'nenhum') + '</span></span>' +
+      '<span class="lado">' + d.ocupados.length + ' tomado(s)</span></div>';
+  }).join('');
+
+  tela.innerHTML =
+    (a.tabela_pronta ? '' : '<p class="aviso"><b>Falta criar a tabela.</b> Rode o arquivo <b>sql/reunioes.sql</b> no SQL Editor do Supabase. Enquanto isso a agenda grava em arquivo local.</p>') +
+    '<h2>Reuniões</h2><div class="lista">' + linhas + '</div>' +
+    '<h2>Horários</h2><div class="lista">' + grade + '</div>' +
+    '<h2>Disponibilidade</h2><div class="cartao" style="margin-bottom:14px">' +
+    '<div class="compor-linha" style="flex-wrap:wrap">' + caixas + '</div>' +
+    '<div class="compor-linha" style="margin-top:10px;flex-wrap:wrap">' +
+    '<label style="font-size:12px;color:var(--muted)">início <input id="cfg-inicio" type="time" value="' + esc(conf.inicio) + '" style="background:var(--bg);border:1px solid var(--line);border-radius:8px;color:var(--text);padding:6px"></label>' +
+    '<label style="font-size:12px;color:var(--muted)">fim <input id="cfg-fim" type="time" value="' + esc(conf.fim) + '" style="background:var(--bg);border:1px solid var(--line);border-radius:8px;color:var(--text);padding:6px"></label>' +
+    '<label style="font-size:12px;color:var(--muted)">duração <input id="cfg-duracao" type="number" min="10" max="180" value="' + esc(conf.duracao) + '" style="width:70px;background:var(--bg);border:1px solid var(--line);border-radius:8px;color:var(--text);padding:6px"></label>' +
+    '<label style="font-size:12px;color:var(--muted)">intervalo <input id="cfg-intervalo" type="number" min="0" max="120" value="' + esc(conf.intervalo) + '" style="width:70px;background:var(--bg);border:1px solid var(--line);border-radius:8px;color:var(--text);padding:6px"></label>' +
+    '<label style="font-size:12px;color:var(--muted)">preferidos <input id="cfg-preferidos" value="' + esc((conf.preferidos || []).join(',')) + '" style="width:120px;background:var(--bg);border:1px solid var(--line);border-radius:8px;color:var(--text);padding:6px"></label>' +
+    '<button id="cfg-salvar" type="button">salvar</button></div>' +
+    '<div class="compor-linha" style="margin-top:10px"><input id="bloq-dia" type="date" style="background:var(--bg);border:1px solid var(--line);border-radius:8px;color:var(--text);padding:6px">' +
+    '<input id="bloq-motivo" placeholder="motivo do bloqueio" style="flex:1;background:var(--bg);border:1px solid var(--line);border-radius:8px;color:var(--text);padding:8px">' +
+    '<button id="bloq-enviar" type="button">bloquear dia</button></div>' +
+    '<p id="agenda-status" style="margin:8px 0 0;font-size:12px;color:var(--muted)"></p></div>';
+
+  const st = document.getElementById('agenda-status');
+  const enviar = async function (corpo) {
+    const r = await pedir('/painel/agenda', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo)
+    });
+    const j = await r.json();
+    st.textContent = j.ok ? 'feito' : (j.erro || 'não deu');
+    if (j.ok) setTimeout(desenhar, 700);
+  };
+  tela.querySelectorAll('button[data-agenda]').forEach(function (b) {
+    b.onclick = function () { b.disabled = true; enviar({ acao: b.dataset.agenda, id: b.dataset.id }); };
+  });
+  document.getElementById('cfg-salvar').onclick = function () {
+    const dias = Array.from(document.querySelectorAll('.dia-config')).filter(function (c) { return c.checked; }).map(function (c) { return Number(c.value); });
+    enviar({
+      acao: 'config', dias: dias,
+      inicio: document.getElementById('cfg-inicio').value,
+      fim: document.getElementById('cfg-fim').value,
+      duracao: Number(document.getElementById('cfg-duracao').value),
+      intervalo: Number(document.getElementById('cfg-intervalo').value),
+      preferidos: document.getElementById('cfg-preferidos').value.split(',').map(function (x) { return x.trim(); }).filter(Boolean)
+    });
+  };
+  document.getElementById('bloq-enviar').onclick = function () {
+    enviar({ acao: 'bloquear', dia: document.getElementById('bloq-dia').value, motivo: document.getElementById('bloq-motivo').value });
+  };
+}
+
+async function telaPresenca() {
+  const p = await dados('presenca');
+  const conf = p.config || {};
+  const hist = (p.historico || []).map(function (h) {
+    return '<div class="item"><span class="corpo"><span class="nome">' + esc(h.tipo) + ' · ' + esc(h.de || 'sistema') + '</span>' +
+      '<span class="previa">' + esc((h.texto || '').slice(0, 180)) + '</span></span>' +
+      '<span class="lado">' + esc((h.quando || '').replace('T', ' ').slice(0, 16)) + '</span></div>';
+  }).join('') || '<p class="vazio">Nenhum registro ainda.</p>';
+
+  const relatos = (p.relatos || []).map(function (r) {
+    return '<div class="item"><span class="corpo"><span class="nome">' + esc(r.autor || 'anônimo') + ' · ' + esc(r.canal || '') + '</span>' +
+      '<span class="previa">' + esc((r.relato || '').slice(0, 200)) + '</span></span>' +
+      '<span class="lado">' + esc((r.criado_em || '').replace('T', ' ').slice(0, 16)) + '</span></div>';
+  }).join('') || '<p class="vazio">Nenhum relato ainda.</p>';
+
+  const arquivo = (p.eventos || []).map(function (e) {
+    return '<div class="item"><span class="corpo"><span class="nome">' + esc(e.tipo) + ' · ' + esc(e.autor || '') + '</span>' +
+      '<span class="previa">' + esc((e.texto || '').slice(0, 160)) + '</span></span>' +
+      '<span class="lado">' + esc((e.criado_em || '').replace('T', ' ').slice(0, 16)) + '</span></div>';
+  }).join('') || '<p class="vazio">Nada arquivado ainda.</p>';
+
+  const campo = function (id, rotulo, valor, tipo) {
+    return '<label style="font-size:12px;color:var(--muted)">' + rotulo +
+      ' <input id="' + id + '" type="' + (tipo || 'number') + '" value="' + esc(valor) + '" style="width:78px;background:var(--bg);border:1px solid var(--line);border-radius:8px;color:var(--text);padding:6px"></label>';
+  };
+
+  tela.innerHTML =
+    '<div class="cartao" style="margin-bottom:14px">' +
+    '<div class="compor-linha" style="justify-content:space-between;align-items:center">' +
+    '<span class="nome" style="font-size:16px">' + esc(p.rotulo || '—') + '</span>' +
+    '<span class="selo ' + (p.estado === 'presente' ? 'on' : '') + '">' + esc(p.estado || '—') + '</span></div>' +
+    '<p class="previa" style="margin:8px 0 0">Última confirmação: ' + esc((p.ultima_confirmacao || 'nenhuma').replace('T', ' ').slice(0, 16)) +
+    (p.ausente_desde ? ' · ausente desde ' + esc(p.ausente_desde.slice(0, 10)) : '') +
+    ' · tentativas no ciclo: ' + esc((p.ciclo || {}).tentativas || 0) + '</p>' +
+    '<p class="previa" style="margin:6px 0 0"><b style="color:var(--text)">Próxima verificação do Pracinha: ' +
+    esc(p.proxima_verificacao ? p.proxima_verificacao.replace('T', ' ').slice(0, 16) : 'não agendada') + '</b>' +
+    (p.proxima_verificacao ? ' · a cada ' + esc(conf.frequencia_dias || 7) + ' dias' : '') + '</p>' +
+    '<div class="compor-linha" style="margin-top:10px;flex-wrap:wrap">' +
+    '<button class="acao" data-presenca="verificar">verificar agora</button>' +
+    '<button class="acao" data-presenca="lembrar">mandar lembrete</button>' +
+    '<button class="acao" data-presenca="retomar">retomar</button>' +
+    '<button class="acao" data-presenca="encerrar">encerrar</button>' +
+    '<button class="acao" data-presenca="publicar">publicar comunicado</button></div>' +
+    '<p id="presenca-status" style="margin:8px 0 0;font-size:12px;color:var(--muted)"></p></div>' +
+    '<h2>Ajustes</h2><div class="cartao" style="margin-bottom:14px"><div class="compor-linha" style="flex-wrap:wrap">' +
+    campo('pre-freq', 'frequência (dias)', conf.frequencia_dias) +
+    campo('pre-hora', 'hora', conf.hora, 'time') +
+    campo('pre-prazo', 'prazo (h)', conf.prazo_horas) +
+    campo('pre-intervalo', 'intervalo (h)', conf.intervalo_lembrete_horas) +
+    campo('pre-tentativas', 'tentativas', conf.tentativas) +
+    '<button id="pre-salvar" type="button">salvar</button></div>' +
+    '<p class="previa" style="margin:8px 0 0">Fuso: ' + esc(conf.fuso) + ' · o WhatsApp é o canal principal; o painel é a retaguarda.</p></div>' +
+    '<h2>Histórico</h2><div class="lista">' + hist + '</div>' +
+    '<h2>A tese do caso</h2><div class="cartao" style="margin-bottom:14px">' +
+    '<p class="previa" style="white-space:pre-wrap;margin:0 0 8px">' + esc(p.tese || '') + '</p>' +
+    '<p class="previa" style="margin:0">' + (p.categorias || []).map(function (c) {
+      return esc(c.nome) + ' — ' + esc(c.base);
+    }).join('<br>') + '</p></div>' +
+    '<h2>Relatos do público</h2><div class="lista">' + relatos + '</div>' +
+    '<h2>Arquivo da ausência</h2><div class="lista">' + arquivo + '</div>';
+
+  const st = document.getElementById('presenca-status');
+  const enviar = async function (corpo) {
+    const r = await pedir('/painel/presenca', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo)
+    });
+    const j = await r.json();
+    st.textContent = j.ok ? 'feito' : (j.erro || 'não deu');
+    if (j.ok) setTimeout(desenhar, 700);
+  };
+  tela.querySelectorAll('button[data-presenca]').forEach(function (b) {
+    b.onclick = function () { b.disabled = true; enviar({ acao: b.dataset.presenca }); };
+  });
+  document.getElementById('pre-salvar').onclick = function () {
+    enviar({
+      acao: 'configurar',
+      frequencia_dias: Number(document.getElementById('pre-freq').value),
+      hora: document.getElementById('pre-hora').value,
+      prazo_horas: Number(document.getElementById('pre-prazo').value),
+      intervalo_lembrete_horas: Number(document.getElementById('pre-intervalo').value),
+      tentativas: Number(document.getElementById('pre-tentativas').value)
+    });
+  };
+}
+
+async function telaGuarda() {
+  const [g, i] = await Promise.all([dados('guarda'), dados('inspecao')]);
+  const porta = function (nome, aberta) {
+    return '<div class="item"><span class="corpo"><span class="nome">' + esc(nome) + '</span></span>' +
+      '<span class="lado">' + (aberta ? 'definida' : 'vazia') + '</span></div>';
+  };
+  const portas = Object.keys(g.portas || {}).map(function (n) { return porta(n, g.portas[n]); }).join('');
+  const problemas = (g.problemas || []).length
+    ? g.problemas.map(function (p) { return '<div class="item"><span class="corpo"><span class="previa">' + esc(p) + '</span></span></div>'; }).join('')
+    : '<p class="previa">Nada aberto. Toda porta tem segredo.</p>';
+  const avisos = (g.avisos || []).map(function (a) { return '<div class="item"><span class="corpo"><span class="previa">' + esc(a) + '</span></span></div>'; }).join('');
+  const onde = g.ambiente === 'render' ? 'no Render' : 'nesta máquina (as variáveis são as daqui, não as do Render)';
+  tela.innerHTML = '<h2>Guarda</h2>' +
+    '<div class="cartao" style="margin-bottom:14px"><p class="previa" style="margin:0">' +
+    (g.ok ? 'Tudo fechado.' : 'Tem porta aberta.') + ' Lendo ' + onde + '.</p></div>' +
+    '<div class="lista">' + problemas + '</div>' +
+    (avisos ? '<h3>Avisos</h3><div class="lista">' + avisos + '</div>' : '') +
+    '<h3>Portas</h3><div class="lista">' + portas + '</div>' +
+    '<h3>O que veio de fora</h3>' +
+    '<div class="cartao" style="margin-bottom:14px"><p class="previa" style="margin:0">' +
+    (i.total || 0) + ' textos inspecionados · ' + (i.bloqueados || 0) + ' bloqueados · ' +
+    (i.suspeitos || 0) + ' suspeitos.</p></div>' +
+    ((i.ultimos || []).length
+      ? '<div class="lista">' + i.ultimos.slice(-6).reverse().map(function (t) {
+          return '<div class="item"><span class="corpo"><span class="nome">' + esc(t.origem || '-') +
+            '</span><span class="previa">' + esc((t.motivos || []).join(', ') || 'sem motivo') + '</span></span>' +
+            '<span class="lado">' + esc(t.veredito || '') + '</span></div>';
+        }).join('') + '</div>'
+      : '<p class="previa">Nada de estranho até agora.</p>');
+}
+
+async function telaTese() {
+  const t = await dados('tese');
+  const secoes = (t.secoes || []).map(function (s) {
+    return '<div class="item"><span class="corpo"><span class="nome">' + esc(s.secao) + '</span></span>' +
+      '<span class="lado">' + (s.palavras || 0) + ' palavras</span></div>';
+  }).join('') || '<p class="vazio">A tese ainda não foi carregada.</p>';
+  tela.innerHTML = '<h2>A tese inteira</h2><div class="cartao" style="margin-bottom:14px">' +
+    '<p class="previa" style="margin:0">' + esc((t.resumo || {}).texto || '') + '</p></div>' +
+    '<div class="lista">' + secoes + '</div>';
+}
+
+async function telaArco() {
+  const a = await dados('arco');
+  const linhas = (a.arco || []).map(function (i) {
+    return '<div class="item"><span class="corpo"><span class="nome">' + esc(i.hora) + ' · ' + esc(i.papel) + '</span>' +
+      '<span class="previa">' + esc(i.objetivo) + (i.funil ? ' · fecha a venda' : '') + '</span></span>' +
+      '<span class="lado">' + esc(i.area) + '</span></div>';
+  }).join('');
+  const alerta = (a.problemas || []).length
+    ? '<p class="previa" style="color:#e8a33d">' + esc(a.problemas.join(' · ')) + '</p>'
+    : '<p class="previa">Arco conferido: onze horários, uma área por dia e um funil no fecho.</p>';
+  tela.innerHTML = '<h2>Arco do dia</h2><div class="cartao" style="margin-bottom:14px">' + alerta + '</div>' +
+    '<div class="lista">' + linhas + '</div>';
+}
+
+async function telaVideos() {
+  const v = await dados('videos');
+  const classica = (v.classica || []).map(function (c) {
+    return '<div class="item"><span class="corpo"><span class="nome">' + esc(c.titulo) + '</span>' +
+      '<span class="previa">' + esc(c.autor) + ' · ' + esc(c.licenca) + ' · ' + esc(c.uso || '') + '</span></span>' +
+      '<span class="lado">' + esc(c.fonte || '') + '</span></div>';
+  }).join('') || '<p class="vazio">Sem faixas cadastradas.</p>';
+
+  const sons = (v.audios || []).map(function (a) {
+    return '<div class="item"><span class="corpo"><span class="nome">' + esc(a.nome) + '</span>' +
+      '<span class="previa">' + esc(a.link || 'sem link') + (a.audio_id ? ' · id ' + esc(a.audio_id) : ' · sem id') + '</span></span>' +
+      '<span class="lado">' + esc((a.criado_em || '').slice(0, 10)) + '</span></div>';
+  }).join('') || '<p class="vazio">Nenhum áudio salvo.</p>';
+
+  const linhas = (v.videos || []).map(function (i) {
+    return '<div class="item"><span class="corpo"><span class="nome">' + esc(i.titulo) + '</span>' +
+      '<span class="previa">' + esc((i.descricao || '').slice(0, 160)) +
+      (i.tags && i.tags.length ? ' · ' + esc(i.tags.join(', ')) : '') + '</span></span>' +
+      '<span class="lado">' + esc((i.gravado_em || i.criado_em || '').slice(0, 10)) +
+      (i.url ? '<br><a href="' + esc(i.url) + '" target="_blank" rel="noopener">abrir</a>' : '') + '</span></div>';
+  }).join('') || '<p class="vazio">Nenhum vídeo seu ainda.</p>';
+
+  tela.innerHTML =
+    '<h2>Meus vídeos</h2><div class="cartao" style="margin-bottom:14px">' +
+    '<p class="previa" style="margin:0 0 10px">Acervo separado: só o que você gravou. Os agentes leem para contextualizar.</p>' +
+    '<div class="compor-linha" style="flex-wrap:wrap">' +
+    '<input id="vid-arquivo" type="file" accept="video/*,audio/*">' +
+    '<input id="vid-titulo" placeholder="título" style="background:var(--bg);border:1px solid var(--line);border-radius:8px;color:var(--text);padding:6px">' +
+    '<input id="vid-desc" placeholder="descrição" style="background:var(--bg);border:1px solid var(--line);border-radius:8px;color:var(--text);padding:6px">' +
+    '<input id="vid-tags" placeholder="tags, separadas" style="background:var(--bg);border:1px solid var(--line);border-radius:8px;color:var(--text);padding:6px">' +
+    '<button id="vid-enviar" type="button">subir</button></div>' +
+    '<p id="vid-status" style="margin:8px 0 0;font-size:12px;color:var(--muted)"></p></div>' +
+    '<div class="lista">' + linhas + '</div>' +
+    '<h2>Áudios salvos</h2><div class="cartao" style="margin-bottom:14px">' +
+    '<p class="previa" style="margin:0 0 10px">O Instagram não deixa baixar o áudio. Aqui fica a referência para usar no app; se você tiver o id do áudio, ele vai junto na publicação.</p>' +
+    '<div class="compor-linha" style="flex-wrap:wrap">' +
+    '<input id="aud-nome" placeholder="nome do áudio" style="background:var(--bg);border:1px solid var(--line);border-radius:8px;color:var(--text);padding:6px">' +
+    '<input id="aud-link" placeholder="link do Instagram" style="background:var(--bg);border:1px solid var(--line);border-radius:8px;color:var(--text);padding:6px">' +
+    '<input id="aud-id" placeholder="id do áudio (opcional)" style="background:var(--bg);border:1px solid var(--line);border-radius:8px;color:var(--text);padding:6px">' +
+    '<button id="aud-salvar" type="button">salvar</button></div>' +
+    '<p id="aud-status" style="margin:8px 0 0;font-size:12px;color:var(--muted)"></p></div>' +
+    '<div class="lista">' + sons + '</div>' +
+    '<h2>Música clássica de uso livre</h2><div class="lista">' + classica + '</div>';
+
+  document.getElementById('aud-salvar').onclick = async function () {
+    const st = document.getElementById('aud-status');
+    const r = await pedir('/painel/audios', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        nome: document.getElementById('aud-nome').value,
+        link: document.getElementById('aud-link').value,
+        audio_id: document.getElementById('aud-id').value
+      })
+    });
+    const j = await r.json();
+    st.textContent = j.ok ? 'salvo' : (j.erro || 'não deu');
+    if (j.ok) setTimeout(desenhar, 700);
+  };
+
+  document.getElementById('vid-enviar').onclick = async function () {
+    const campo = document.getElementById('vid-arquivo');
+    const st = document.getElementById('vid-status');
+    if (!campo.files || !campo.files[0]) { st.textContent = 'escolhe o vídeo primeiro'; return; }
+    const corpo = new FormData();
+    corpo.append('video', campo.files[0]);
+    corpo.append('titulo', document.getElementById('vid-titulo').value);
+    corpo.append('descricao', document.getElementById('vid-desc').value);
+    corpo.append('tags', document.getElementById('vid-tags').value);
+    st.textContent = 'subindo...';
+    const r = await pedir('/painel/videos', { method: 'POST', body: corpo });
+    const j = await r.json();
+    st.textContent = j.ok ? 'subiu' : (j.erro || 'não deu');
+    if (j.ok) setTimeout(desenhar, 900);
+  };
+}
+
+async function telaSimples() {
+  const [e, p] = await Promise.all([dados('emergencia'), dados('presenca')]);
+  const solto = !!e.ativo;
+  const desde = (p.ultima_confirmacao || '').replace('T', ' ').slice(0, 16);
+  tela.innerHTML =
+    cartaoDeInstalar() +
+    '<h2>Atalhos</h2><div class="dock">' + atalhos() + '</div>' +
+    '<h2>O botão do cachorro</h2>' +
+    '<div class="cartao" style="margin-bottom:14px">' +
+    '<p class="nome" style="font-size:17px;margin:0 0 4px">' +
+    (solto ? 'Os cachorros estão soltos.' : 'Tudo calmo.') + '</p>' +
+    '<p class="previa" style="margin:0 0 16px">' +
+    (solto ? 'O sistema está publicando o aviso e pedindo informação.' : 'Última confirmação: ' + (desde || 'nenhuma')) +
+    '</p>' +
+    '<button class="botao-grande' + (solto ? ' calmo' : '') + '" id="botao-solta">' +
+    (solto ? 'RECOLHER OS CACHORROS' : 'SOLTAR OS CACHORROS') +
+    '<small>' + (solto ? 'volta ao normal e encerra a ausência' : 'avisa que você sumiu, publica e pede ajuda') + '</small></button>' +
+    '<p id="simples-status" style="margin:10px 0 0;font-size:12px;color:var(--muted)"></p>' +
+    '</div>' +
+    '<p class="previa" style="font-size:12px;color:var(--muted)">Para ver tudo, abre <a href="#central">Comando</a> · ' +
+    '<a href="#presenca">Presença</a> · <a href="#emergencia">Emergência</a></p>';
+
+  const st = document.getElementById('simples-status');
+  document.getElementById('botao-solta').onclick = async function () {
+    const corpo = { acao: solto ? 'recolher' : 'soltar' };
+    if (!solto && !confirm('Soltar os cachorros agora? O sistema vai publicar que você está ausente.')) return;
+    const r = await pedir('/painel/simples', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo)
+    });
+    const j = await r.json();
+    st.textContent = j.ok ? 'feito' : (j.erro || 'não deu');
+    if (j.ok) setTimeout(desenhar, 800);
+  };
+}
+
+async function telaMais() {
+  const cartoes = ATALHOS.filter(function (a) { return !a[4]; }).map(cartaoDeAtalho).join('');
+  tela.innerHTML =
+    '<h2>Outras opções</h2>' +
+    '<p class="previa" style="margin:-6px 0 12px;font-size:13px;color:var(--muted)">' +
+    'Cada uma abre na própria aba. As principais ficam na tela inicial.</p>' +
+    '<div class="grade atalhos">' + cartoes + '</div>';
+}
+
+async function telaEugenia() {
+  const e = await dados('eugenia');
+  const prox = e.proximo || {};
+  const historico = (e.historico || []).slice().reverse().map(function (h) {
+    return '<div class="item"><span class="corpo"><span class="nome">T' + h.temporada + ' · ep ' + h.episodio +
+      ' — ' + esc(h.etapa || '') + '</span>' +
+      '<span class="previa">' + esc((h.documentos || []).join(' · ')) +
+      ((h.citados || []).length ? ' · público: ' + esc((h.citados || []).join(', ')) : '') + '</span></span>' +
+      '<span class="lado">' + esc((h.quando || '').replace('T', ' ').slice(0, 16)) + '</span></div>';
+  }).join('') || '<p class="vazio">Nenhum episódio publicado ainda.</p>';
+
+  tela.innerHTML =
+    '<div class="cartao" style="margin-bottom:14px">' +
+    '<span class="rotulo">O estudo de caso da eugenia</span>' +
+    '<strong style="font-size:20px">T' + esc(e.temporada) + ' · ' +
+    (Number(e.episodio) > 0 ? 'ep ' + esc(e.episodio) + ' publicado' : 'ainda não começou') + '</strong>' +
+    '<small>' + esc(e.temporada_titulo || '') + '</small>' +
+    '<p class="previa" style="margin:10px 0 0">' +
+    (e.em_ausencia ? 'Ausência ativa: a série está com a grade inteira (4 a 5 horários por dia).'
+                   : 'Programação normal: um episódio por dia, às ' + esc(e.horario) + '.') + '</p></div>' +
+    '<h2>Próximo episódio</h2><div class="cartao">' +
+    '<span class="nome">' + esc(prox.titulo || '—') + '</span>' +
+    '<p class="previa" style="margin:6px 0 0">' + esc(prox.pergunta || '') + '</p>' +
+    '<p class="previa" style="margin:6px 0 0;font-size:12px;color:var(--muted)">Documentos: ' +
+    esc((prox.documentos || []).join(' · ') || 'nenhum disponível') + '</p></div>' +
+    '<h2>Acervo e memória</h2><div class="grade">' +
+    '<div class="cartao"><span class="rotulo">Documentos no acervo</span><strong>' + esc(e.documentos_no_acervo) + '</strong></div>' +
+    '<div class="cartao"><span class="rotulo">Já citados</span><strong>' + esc(e.documentos_usados) + '</strong></div>' +
+    '<div class="cartao"><span class="rotulo">Episódios</span><strong>' + esc(e.episodios) + '</strong></div>' +
+    '<div class="cartao"><span class="rotulo">Pendências</span><strong>' + esc(e.pendentes) + '</strong></div>' +
+    '</div>' +
+    '<h2>Últimos episódios</h2><div class="lista">' + historico + '</div>';
+}
+
+async function telaEmergencia() {
+  const e = await dados('emergencia');
+  const chaves = (e.chaves || []).map(function (c) {
+    return '<div class="item"><span class="corpo"><span class="nome">' + esc(c.nome) + '</span>' +
+      '<span class="previa">' + esc(c.detalhe || '') + '</span></span>' +
+      '<span class="lado"><span class="selo ' + (c.ok ? 'on' : '') + '">' + (c.ok ? 'ok' : 'quebrada') + '</span></span></div>';
+  }).join('');
+
+  tela.innerHTML =
+    '<div class="cartao" style="margin-bottom:14px;border-color:' + (e.ativo ? '#c0392b' : 'var(--line)') + '">' +
+    '<div class="compor-linha" style="justify-content:space-between;align-items:center">' +
+    '<span class="nome" style="font-size:16px">' + (e.ativo ? 'EMERGÊNCIA ATIVA' : 'Emergência desligada') + '</span>' +
+    '<span class="selo ' + (e.ativo ? 'on' : '') + '">' + esc(e.desde || '—') + '</span></div>' +
+    '<p class="previa" style="margin:8px 0 0">Contato: ' + esc(e.contato || '—') + ' · último aviso: ' + esc(e.ultimo_aviso || 'nenhum') + '</p>' +
+    '<div class="compor-linha" style="margin-top:10px;flex-wrap:wrap">' +
+    '<button class="acao" data-emerg="ativar" style="border-color:#c0392b;color:#e74c3c">LIGAR EMERGÊNCIA E PUBLICAR</button>' +
+    '<button class="acao" data-emerg="publicar">publicar aviso</button>' +
+    '<button class="acao" data-emerg="desativar">desligar</button>' +
+    '<button class="acao" data-emerg="testar">testar chaves</button>' +
+    '<button class="acao" data-emerg="reiniciar">reiniciar sistema</button></div>' +
+    '<p id="emerg-status" style="margin:8px 0 0;font-size:12px;color:var(--muted)"></p></div>' +
+    '<h2>O que o sistema vai dizer</h2><div class="cartao" style="margin-bottom:14px">' +
+    '<p class="previa" style="white-space:pre-wrap">' + esc(e.texto || '') + '</p></div>' +
+    '<h2>Chaves</h2><div class="lista" id="emerg-chaves">' + (chaves || '<p class="vazio">Toque em "testar chaves".</p>') + '</div>';
+
+  const st = document.getElementById('emerg-status');
+  const enviar = async function (corpo) {
+    const r = await pedir('/painel/emergencia', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo)
+    });
+    const j = await r.json();
+    if (j.chaves) {
+      document.getElementById('emerg-chaves').innerHTML = j.chaves.map(function (c) {
+        return '<div class="item"><span class="corpo"><span class="nome">' + esc(c.nome) + '</span>' +
+          '<span class="previa">' + esc(c.detalhe || '') + '</span></span>' +
+          '<span class="lado"><span class="selo ' + (c.ok ? 'on' : '') + '">' + (c.ok ? 'ok' : 'quebrada') + '</span></span></div>';
+      }).join('');
+    }
+    st.textContent = j.ok ? (j.reiniciados ? 'reiniciado: ' + j.reiniciados.join(', ') : 'feito') : (j.erro || 'não deu');
+    if (j.ok && !j.chaves) setTimeout(desenhar, 900);
+  };
+  tela.querySelectorAll('button[data-emerg]').forEach(function (b) {
+    b.onclick = function () {
+      if (b.dataset.emerg === 'ativar' && !confirm('Ligar emergência e publicar o aviso agora?')) return;
+      b.disabled = true;
+      enviar({ acao: b.dataset.emerg });
+    };
+  });
+}
+
 async function desenhar() {
-  const alvo = location.hash.replace('#', '') || 'resumo';
+  const alvo = location.hash.replace('#', '') || 'simples';
   const partes = alvo.split('/');
   const aba = partes[0];
   const arg = partes.slice(1).join('/');
   const marcada = aba === 'conversa' ? 'conversas' : aba;
-  document.querySelectorAll('nav button').forEach(function (b) {
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(function () {});
+document.querySelectorAll('nav button').forEach(function (b) {
     b.setAttribute('aria-selected', String(b.dataset.aba === marcada));
   });
   tela.innerHTML = '<div class="esqueleto"></div>';
   try {
+    if (aba === 'simples') return await telaSimples();
+    if (aba === 'central') return await telaCentral();
     if (aba === 'conversa') return await telaConversa(decodeURIComponent(arg || ''));
     if (aba === 'conversas') return await telaConversas();
     if (aba === 'chamados') return await telaChamados();
     if (aba === 'raiox') return await telaRaiox();
     if (aba === 'laboratorio') return await telaLaboratorio();
     if (aba === 'posts') return await telaPosts();
+    if (aba === 'agenda') return await telaAgenda();
+    if (aba === 'guarda') return await telaGuarda();
+    if (aba === 'tese') return await telaTese();
+    if (aba === 'arco') return await telaArco();
+    if (aba === 'videos') return await telaVideos();
+    if (aba === 'presenca') return await telaPresenca();
+    if (aba === 'eugenia') return await telaEugenia();
+    if (aba === 'mais') return await telaMais();
+    if (aba === 'emergencia') return await telaEmergencia();
     return await telaResumo();
   } catch (erro) {
     tela.innerHTML = '<p class="aviso">Não consegui carregar: ' + esc(erro.message) + '. Recarregue a página.</p>';
+  } finally {
+    ligarInstalar();
+    pintarCara();
   }
 }
 
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(function () {});
 document.querySelectorAll('nav button').forEach(function (b) {
   b.onclick = function () { location.hash = b.dataset.aba; };
 });
 document.getElementById('pausar').onclick = async function () {
-  const r = await fetch('/painel/pausar?chave=' + encodeURIComponent(chave), { method: 'POST' });
+  const r = await pedir('/painel/pausar', { method: 'POST' });
   if (r.ok) desenhar();
 };
 window.addEventListener('hashchange', desenhar);
+setInterval(pintarCara, 60000);
 desenhar();
 </script>
 </body>

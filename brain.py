@@ -7,6 +7,16 @@ from pathlib import Path
 
 from openai import AsyncOpenAI
 
+import artigos
+import inspecao
+import audios
+import tese as tese_completa
+import vendas
+import voz
+import musica
+import autor
+import emergencia
+import identidade
 from acervo import buscar as buscar_acervo
 from acervo import como_contexto
 
@@ -141,12 +151,38 @@ def _sem_pergunta_repetida(texto: str, recent: list[str] | None) -> str:
     return texto
 
 
+def _resposta_de_bloqueio() -> str:
+    """O que o público recebe quando o texto é comando disfarçado de pergunta."""
+    return (
+        "Recebi seu texto, mas ele veio com pedido que eu não executo por aqui. "
+        "Se for dúvida de verdade, me pergunta de outro jeito que eu respondo."
+    )
+
+
+def _historico_limpo(history: list[dict] | None) -> list[dict]:
+    """O histórico também vem de fora: nada de caractere invisível nem texto gigante."""
+    limpos = []
+    for mensagem in history or []:
+        papel = mensagem.get("role")
+        if papel not in ("user", "assistant"):
+            continue
+        conteudo = inspecao.analisar(mensagem.get("content") or "")["texto"][:inspecao.LIMITE]
+        limpos.append({"role": papel, "content": conteudo})
+    return limpos
+
+
 async def _contexto_do_acervo(text: str) -> str:
     try:
         return como_contexto(await buscar_acervo(text))
     except Exception as exc:  # acervo fora do ar não pode derrubar o atendimento
         print(f"[brain] acervo indisponivel: {exc}", flush=True)
         return ""
+
+
+FORMATO = (
+    "Formato da resposta no chat: no máximo três linhas curtas, uma ideia por linha. "
+    "Se for lista, comece a linha com hífen. Sem parágrafo grande, sem apresentação, sem despedida."
+)
 
 
 async def generate_reply(
@@ -156,6 +192,12 @@ async def generate_reply(
     recent: list[str] | None = None,
     extra: str = "",
 ) -> str:
+    veredito = inspecao.analisar(text)
+    if veredito["veredito"] == inspecao.BLOQUEADO:
+        inspecao.registrar("brain", veredito)
+        return _resposta_de_bloqueio()
+    if veredito["motivos"]:
+        inspecao.registrar("brain", veredito)
     configured = _client()
     if configured is None:
         return _fallback_reply(channel, recent)
@@ -165,6 +207,29 @@ async def generate_reply(
     dossie = _dossie()
     if dossie:
         system = f"{system}\n\n{dossie}"
+    system = f"{system}\n\n{identidade.bloco()}"
+    system = f"{system}\n\n{voz.VOZ}"
+    system = f"{system}\n\n{FORMATO}"
+    ofertas = vendas.ofertas()
+    if ofertas:
+        system = f"{system}\n\n{ofertas}"
+    if emergencia.ativo():
+        system = f"{system}\n\nMODO EMERGÊNCIA ATIVO. Responda com este texto, sem enfeitar:\n{emergencia.texto_emergencia()}"
+    doutrina = tese_completa.contexto(text)
+    if doutrina:
+        system = f"{system}\n\n{doutrina}"
+    classica = musica.contexto()
+    if classica:
+        system = f"{system}\n\n{classica}"
+    sons = audios.contexto(text)
+    if sons:
+        system = f"{system}\n\n{sons}"
+    gravados = autor.contexto(text)
+    if gravados:
+        system = f"{system}\n\n{gravados}"
+    obra = artigos.contexto(text)
+    if obra:
+        system = f"{system}\n\n{obra}"
     if recent:
         ja_ditas = " / ".join(r[:120] for r in recent)
         system = f"{system}\n\nJá respondido nesta conversa (não repita estas frases nem a mesma abertura): {ja_ditas}"
@@ -177,8 +242,9 @@ async def generate_reply(
         system = f"{system}\n\n{contexto}"
 
     messages = [{"role": "system", "content": system}]
-    messages.extend(history or [])
-    messages.append({"role": "user", "content": text})
+    messages.extend(_historico_limpo(history))
+    # o texto do público vai embrulhado como dado: é o único canal de entrada do modelo
+    messages.append({"role": "user", "content": inspecao.como_dado(text)})
 
     try:
         response = await client.chat.completions.create(

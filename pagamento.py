@@ -31,12 +31,12 @@ def _segredo() -> str:
 
 
 def _segredo_kit() -> str:
-    """Chave que assina o link de entrega: separada da chave do Mercado Pago."""
+    """Chave que assina o link de entrega. Sem chave não há link: nada de valor fixo."""
     for chave in ("KIT_SEGREDO", "MP_WEBHOOK_SECRET", "APP_SECRET", "PAINEL_SENHA"):
         valor = (os.environ.get(chave) or "").strip()
         if valor:
             return valor
-    return "sem-segredo"
+    return ""
 
 
 def configurado() -> bool:
@@ -109,6 +109,11 @@ def assinatura_valida(cabecalhos: dict, data_id: str) -> bool:
     v1 = partes.get("v1", "")
     if not ts or not v1:
         return False
+    try:
+        if abs(time.time() - int(ts)) > 600:
+            return False
+    except ValueError:
+        return False
     request_id = cabecalhos.get("x-request-id") or ""
     manifesto = f"id:{data_id};request-id:{request_id};ts:{ts};"
     esperado = hmac.new(segredo.encode(), manifesto.encode(), hashlib.sha256).hexdigest()
@@ -149,12 +154,15 @@ def registrar_compra(referencia: str, payment_id: str, valor: float) -> None:
 
 def _assinatura_entrega(referencia: str, expira: int) -> str:
     segredo = _segredo_kit()
+    if not segredo:
+        return ""
     return hmac.new(segredo.encode(), f"{referencia}:{expira}".encode(), hashlib.sha256).hexdigest()[:32]
 
 
 def token_entrega(referencia: str) -> str:
     expira = int(time.time()) + ENTREGA_VALIDADE
-    return f"{expira}.{_assinatura_entrega(referencia, expira)}"
+    assinatura = _assinatura_entrega(referencia, expira)
+    return f"{expira}.{assinatura}" if assinatura else ""
 
 
 def referencia_do_token(token: str) -> str | None:
@@ -168,6 +176,8 @@ def referencia_do_token(token: str) -> str | None:
 
 
 def token_confere(referencia: str, token: str) -> bool:
+    if not _segredo_kit():
+        return False
     if "." not in token:
         return False
     expira_txt, assinatura = token.split(".", 1)
@@ -177,7 +187,10 @@ def token_confere(referencia: str, token: str) -> bool:
 
 
 def link_entrega(referencia: str) -> str:
-    return f"{_base_url()}/metodo/{token_entrega(referencia)}?ref={referencia}"
+    token = token_entrega(referencia)
+    if not token:
+        return ""
+    return f"{_base_url()}/metodo/{token}?ref={referencia}"
 
 
 def link_do_kit(segundos: int | None = None) -> str | None:

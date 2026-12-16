@@ -25,6 +25,17 @@ app = FastAPI(title="Pracinha — cortes")
 LARGURA, ALTURA = 720, 1280
 
 
+def _avisar_chave_repetida() -> None:
+    """Painel e motor de vídeo com a mesma senha: um vazamento abre os dois."""
+    painel = (os.environ.get("PAINEL_SENHA") or "").strip()
+    motor = (os.environ.get("CORTES_CHAVE") or "").strip()
+    if painel and motor and painel == motor:
+        print("[cortes] PAINEL_SENHA e CORTES_CHAVE são a mesma chave: separe as duas", flush=True)
+
+
+_avisar_chave_repetida()
+
+
 def _chave_ok(pedida: str) -> bool:
     esperada = (os.environ.get("CORTES_CHAVE") or os.environ.get("PAINEL_SENHA") or "").strip()
     return bool(esperada) and pedida == esperada
@@ -48,12 +59,18 @@ def _duracao(arquivo: Path) -> float:
         return 0.0
 
 
-def cortar_em_vertical(origem: Path, destino: Path, segundos: int = 45) -> Path:
-    """Tira um pedaço do meio do filme e entrega em 9:16, sem tarja preta."""
-    total = _duracao(origem)
-    if total < segundos + 5:
-        raise RuntimeError("filme curto demais para cortar")
-    inicio = max(5.0, total * 0.35)
+def cortar_em_vertical(
+    origem: Path | str, destino: Path, segundos: int = 45, inicio: float | None = None
+) -> Path:
+    """Tira um pedaço do meio do filme e entrega em 9:16, sem tarja preta.
+
+    Aceita URL: o ffmpeg busca só o trecho, sem baixar o filme inteiro.
+    """
+    if inicio is None:
+        total = _duracao(origem) if isinstance(origem, Path) else 0.0
+        if total < segundos + 5:
+            raise RuntimeError("filme curto demais para cortar")
+        inicio = max(5.0, total * 0.35)
     filtro = (
         f"scale={LARGURA}:{ALTURA}:force_original_aspect_ratio=increase,"
         f"crop={LARGURA}:{ALTURA},fps=30,format=yuv420p"
@@ -75,10 +92,15 @@ def _processar(pedido: dict) -> dict:
         raise RuntimeError(f"fonte desconhecida: {pedido['fonte']}")
     episodio = int(pedido.get("episodio") or 1)
     with tempfile.TemporaryDirectory() as pasta:
-        origem = Path(pasta) / "filme.mp4"
-        cinema.baixar(filme, origem)
         segundos = int(pedido.get("duracao") or 45)
-        corte = cortar_em_vertical(origem, Path(pasta) / "corte.mp4", segundos)
+        url_filme, duracao = cinema.dados_do_arquivo(filme)
+        inicio = max(5.0, duracao * 0.35) if duracao > segundos + 5 else None
+        try:
+            corte = cortar_em_vertical(url_filme, Path(pasta) / "corte.mp4", segundos, inicio)
+        except RuntimeError:
+            origem = Path(pasta) / "filme.mp4"
+            cinema.baixar(filme, origem)
+            corte = cortar_em_vertical(origem, Path(pasta) / "corte.mp4", segundos)
         narrado = narracao.narrar(
             filme, corte, Path(pasta) / "corte-narrado.mp4", segundos,
             fio=cinema.fio(serie, episodio), fecho=cinema.fecho(serie),
@@ -86,7 +108,11 @@ def _processar(pedido: dict) -> dict:
         final = vinheta.aplicar(narrado, serie, Path(pasta) / "corte-com-vinheta.mp4")
         url = questao._subir(final.read_bytes(), "mp4", "video/mp4")
     fio = cinema.fio(serie, episodio)
-    cortes.concluir(pedido["id"], url, cinema.legenda(filme, episodio, series.dados(serie)["cta"], fio))
+    cortes.concluir(
+        pedido["id"],
+        url,
+        cinema.legenda(filme, episodio, series.dados(serie)["cta"], fio, series.pedido_de_voto(episodio)),
+    )
     cinema.marcar_episodio(episodio, serie)
     return {"ok": True, "corte": pedido["id"], "episodio": episodio, "video": url}
 
@@ -98,7 +124,12 @@ def raiz() -> dict:
 
 @app.get("/saude")
 def saude() -> dict:
-    return {"ok": True, "filmes": len(cinema.FILMES)}
+    return {
+        "ok": True,
+        "filmes": len(cinema.FILMES),
+        "commit": (os.environ.get("RENDER_GIT_COMMIT") or "")[:7],
+        "rotas": sorted(r.path for r in app.routes if getattr(r, "path", "").startswith("/")),
+    }
 
 
 @app.post("/cortar")
@@ -119,12 +150,58 @@ async def cortar(request: Request) -> dict:
     return resultado
 
 
+def _montar_reel(texto: dict, pedido: dict) -> str:
+    """Grava o reel aqui: o Render do bot não tem memória para isso."""
+    import video
+
+    with tempfile.TemporaryDirectory() as pasta:
+        arquivo = Path(pasta) / "reel.mp4"
+        if pedido.get("piloto"):
+            video.montar_piloto(
+                str(pedido.get("serie") or ""), arquivo, bool(pedido.get("voz", True)), int(pedido.get("estilo") or 0)
+            )
+            return questao._subir(arquivo.read_bytes(), "mp4", "video/mp4")
+        video.montar(
+            texto,
+            arquivo,
+            bool(pedido.get("voz", True)),
+            int(pedido.get("estilo") or 0),
+            int(pedido.get("edicao") or 1),
+            str(pedido.get("kicker") or ""),
+            str(pedido.get("bordao") or ""),
+            str(pedido.get("serie") or ""),
+            bool(pedido.get("final")),
+        )
+        return questao._subir(arquivo.read_bytes(), "mp4", "video/mp4")
+
+
+@app.post("/reel")
+async def reel(request: Request) -> dict:
+    """Recebe o texto do episódio e devolve o endereço do reel pronto."""
+    dados = await request.json()
+    if not _chave_ok(str(dados.get("chave") or "")):
+        raise HTTPException(status_code=403, detail="chave invalida")
+    texto = dados.get("texto")
+    if not dados.get("piloto"):
+        if not isinstance(texto, dict) or not str(texto.get("pergunta") or "").strip():
+            raise HTTPException(status_code=422, detail="sem pergunta para gravar")
+    try:
+        endereco = await asyncio.to_thread(_montar_reel, texto, dados)
+    except Exception as exc:
+        print(f"[reel] falhou: {exc}", flush=True)
+        return {"ok": False, "erro": str(exc)[:300]}
+    print(f"[reel] pronto: {endereco}", flush=True)
+    return {"ok": True, "video": endereco}
+
+
+@app.get("/trabalhar")
 @app.post("/trabalhar")
 async def trabalhar(request: Request) -> dict:
     """Pega o pedido mais antigo da fila: serve para o cron acordar o serviço."""
     corpo = await request.body()
     dados = await request.json() if corpo else {}
-    if not _chave_ok(str(dados.get("chave") or "")):
+    chave = dados.get("chave") or request.query_params.get("chave") or request.headers.get("X-Cortes-Chave")
+    if not _chave_ok(str(chave or "")):
         raise HTTPException(status_code=403, detail="chave invalida")
     fila = cortes.pendentes()
     if not fila:

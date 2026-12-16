@@ -16,11 +16,18 @@ import httpx
 import fundo
 from PIL import Image, ImageDraw, ImageFont
 
+import arco
 import brain
+import voz
 import cinema
+import desafios
+import orientacoes
+import pesquisador
 import cortes
 import nuvem
+import inspecao
 import posts
+import rodizio
 import series
 import temporada
 
@@ -45,7 +52,7 @@ COFRE, OBJETO = "docs", "questoes.json"
 KICKER = series.SERIES["questao"]["kicker"]
 # Cada post sai com um visual diferente: o feed não pode parecer cópia do anterior.
 ESTILOS = ("psico", "escuro", "psico-faixa", "papel", "carimbo")
-RODAPE = "Dr. John A. da Silva do Rosário · pracinha.onrender.com"
+RODAPE = "Pracinha"
 LARGURA = ALTURA = 1080
 
 def _chave() -> tuple[str, str]:
@@ -154,18 +161,41 @@ def _olha_pra_frente(pergunta: str) -> bool:
     return bool(_FUTURO.search(pergunta or ""))
 
 
-async def _formular(noticia: dict, serie: str = "questao") -> dict:
+async def _material(tema: str) -> str:
+    """O que o pesquisador achou sobre o tema; se falhar, o post sai sem ele."""
+    import asyncio
+
+    try:
+        return await asyncio.to_thread(pesquisador.contexto, tema)
+    except Exception as exc:
+        print(f"[pesquisador] sem material: {exc}", flush=True)
+        return ""
+
+
+async def _formular(noticia: dict, serie: str = "questao", hora: str = "") -> dict:
     cliente = brain._client()
     if cliente is None:
         raise RuntimeError("sem modelo configurado (CF_API_TOKEN ou MODEL_API_KEY)")
     modelo, nome = cliente
+    # a manchete vem de fora: entra como dado, com invisíveis fora e tamanho limitado
+    fonte_limpa = inspecao.analisar(noticia["titulo"])["texto"][:300]
+    resumo_limpo = inspecao.analisar(noticia["resumo"])["texto"][:400]
     pedido = (
         f"Fonte: {noticia['fonte']}\n"
-        f"Manchete: {noticia['titulo']}\n"
-        f"Resumo: {noticia['resumo']}"
+        f"Manchete: {fonte_limpa}\n"
+        f"Resumo: {resumo_limpo}"
     )
+    material = await _material(noticia["titulo"])
+    recado = orientacoes.ultima(serie)
+    if material:
+        pedido = f"{pedido}\n\n{material}"
+    if recado:
+        pedido = f"{pedido}\n\nORIENTAÇÃO DO DONO PARA ESTA SÉRIE: {recado}"
+    fio = arco.contexto(hora, serie)
+    if fio:
+        pedido = f"{pedido}\n\n{fio}"
     conversa = [
-        {"role": "system", "content": series.dados(serie)["instrucao"]},
+        {"role": "system", "content": series.dados(serie)["instrucao"] + "\n\n" + voz.VOZ},
         {"role": "user", "content": pedido},
     ]
     dados: dict = {}
@@ -339,7 +369,7 @@ def _card_carimbo(pergunta: str, kicker: str, rodape: str = RODAPE) -> bytes:
     desenho.rectangle([56, 56, LARGURA - 56, ALTURA - 56], outline="#f2c14e", width=2)
     desenho.text((92, 110), kicker, font=_fonte_do_titulo(desenho, kicker, LARGURA - 184, 34), fill="#f2c14e")
     _texto_central(desenho, pergunta, "DejaVuSerif-Bold.ttf", 88, "#f7f3e8", 92, 220, ALTURA - 240)
-    desenho.text((92, ALTURA - 130), "ARQUIVO PRACINHA · " + rodape, font=_fonte("DejaVuSans.ttf", 24), fill="#8fa3b5")
+    desenho.text((92, ALTURA - 130), rodape, font=_fonte("DejaVuSans.ttf", 24), fill="#8fa3b5")
     return _png(imagem)
 
 
@@ -354,12 +384,28 @@ def _card_faixa(pergunta: str, kicker: str, rodape: str = RODAPE) -> bytes:
     return _png(imagem)
 
 
+def _midia_da_fila() -> set[str]:
+    """Nomes de arquivo que a fila ainda vai publicar e que a limpeza não pode apagar."""
+    try:
+        import posts
+
+        nomes = set()
+        for item in posts.fila():
+            endereco = (item.get("imagem") or "").split("?")[0].rstrip("/")
+            if endereco:
+                nomes.add(endereco.rsplit("/", 1)[-1])
+        return nomes
+    except Exception:
+        return set()
+
+
 def _subir(png: bytes, extensao: str = "png", tipo: str = "image/png") -> str:
     url, chave = _chave()
     if not (url and chave):
         raise RuntimeError("Supabase não configurado")
-    nuvem.abrir_espaco(len(png) / (1024 * 1024))
-    nome = f"questao-{int(time.time())}.{extensao}"
+    nuvem.abrir_espaco(len(png) / (1024 * 1024), protegidos=_midia_da_fila())
+    # dois uploads no mesmo segundo se sobrescreviam e um post ficava sem mídia
+    nome = f"questao-{int(time.time())}-{uuid.uuid4().hex[:8]}.{extensao}"
     cabecalhos = {"apikey": chave, "Authorization": f"Bearer {chave}", "Content-Type": tipo}
     subida = httpx.post(
         f"{url}/storage/v1/object/posts/{nome}", headers={**cabecalhos, "x-upsert": "true"}, content=png, timeout=60
@@ -369,18 +415,22 @@ def _subir(png: bytes, extensao: str = "png", tipo: str = "image/png") -> str:
     return f"{url}/storage/v1/object/public/posts/{nome}"
 
 
-async def gerar(com_video: bool = False, serie: str = "questao") -> dict:
+async def gerar(com_video: bool = False, serie: str = "questao", hora: str = "") -> dict:
     """Monta um card da série sem agendar: devolve imagem (ou vídeo), pergunta e legenda."""
     noticia = _escolher_noticia()
     if noticia is None:
         raise RuntimeError("nenhuma notícia nova nos feeds")
-    texto = await _formular(noticia, serie)
+    texto = await _formular(noticia, serie, hora)
     estilo = _estilo_do_dia(serie)
     edicao = _edicao(serie)
     kicker = series.dados(serie)["kicker"]
+    url = ""
     if com_video:
-        url = await _video(texto, estilo, edicao, kicker, series.bordao(serie), serie)
-    else:
+        try:
+            url = await _video_no_motor(texto, estilo, edicao, kicker, series.bordao(serie), serie)
+        except Exception as exc:
+            print(f"[video] o motor não gravou o reel: {exc}", flush=True)
+    if not url:
         png = _card(texto["pergunta"], kicker=kicker, estilo=estilo, edicao=edicao)
         url = _subir(png)
     _marcar_usado(noticia["link"])
@@ -398,8 +448,57 @@ async def gerar(com_video: bool = False, serie: str = "questao") -> dict:
     }
 
 
+def _video_so_no_worker() -> bool:
+    """O Render pequeno não aguenta renderizar: quem monta vídeo é o serviço de cortes."""
+    return (os.environ.get("VIDEO_NO_APP") or "").strip() == "1"
+
+
+async def _video_no_motor(
+    texto: dict,
+    estilo: int = 0,
+    edicao: int = 1,
+    kicker: str = KICKER,
+    bordao: str = "",
+    serie: str = "",
+    final: bool = False,
+    piloto: bool = False,
+) -> str:
+    """Quem grava é o serviço de cortes; aqui só se pede e se recebe o endereço."""
+    import httpx
+
+    endereco = (os.environ.get("CORTES_URL") or "").strip().rstrip("/")
+    chave = (os.environ.get("CORTES_CHAVE") or os.environ.get("PAINEL_SENHA") or "").strip()
+    if not (endereco and chave):
+        raise RuntimeError("sem CORTES_URL/CORTES_CHAVE")
+    pedido = {
+        "chave": chave,
+        "texto": texto,
+        "estilo": estilo,
+        "edicao": edicao,
+        "kicker": kicker,
+        "bordao": bordao,
+        "serie": serie,
+        "final": final,
+        "piloto": piloto,
+    }
+    async with httpx.AsyncClient(timeout=600) as http:
+        resposta = await http.post(f"{endereco}/reel", json=pedido)
+    if resposta.status_code >= 300:
+        raise RuntimeError(f"motor recusou: {resposta.status_code} {resposta.text[:120]}")
+    dados = resposta.json()
+    if not dados.get("ok") or not dados.get("video"):
+        raise RuntimeError(dados.get("erro") or "motor não devolveu vídeo")
+    return dados["video"]
+
+
 async def _video(
-    texto: dict, estilo: int = 0, edicao: int = 1, kicker: str = KICKER, bordao: str = "", serie: str = ""
+    texto: dict,
+    estilo: int = 0,
+    edicao: int = 1,
+    kicker: str = KICKER,
+    bordao: str = "",
+    serie: str = "",
+    final: bool = False,
 ) -> str:
     import asyncio
     import tempfile
@@ -410,9 +509,127 @@ async def _video(
     with tempfile.TemporaryDirectory() as pasta:
         arquivo = Path(pasta) / "reel.mp4"
         await asyncio.to_thread(
-            video.montar, texto, arquivo, True, estilo, edicao, kicker, bordao, serie
+            video.montar, texto, arquivo, True, estilo, edicao, kicker, bordao, serie, final
         )
         return _subir(arquivo.read_bytes(), "mp4", "video/mp4")
+
+
+async def _video_piloto(serie: str, estilo: int = 0) -> str:
+    import asyncio
+    import tempfile
+    from pathlib import Path
+
+    import video
+
+    with tempfile.TemporaryDirectory() as pasta:
+        arquivo = Path(pasta) / "piloto.mp4"
+        await asyncio.to_thread(video.montar_piloto, serie, arquivo, True, estilo)
+        return _subir(arquivo.read_bytes(), "mp4", "video/mp4")
+
+
+INSTRUCAO_REPLICA = """Você grava a Réplica do Pracinha: o episódio em que ele responde a quem o
+contestou nos comentários.
+
+Recebe o comentário de uma pessoa (com o nome dela) e o material pesquisado. Devolve SOMENTE
+um JSON, sem comentário:
+{"salve": "...", "pergunta": "...", "fato": "...", "fonte": "...", "convite": "...", "legenda": "..."}
+
+salve: abertura de uma linha chamando a pessoa pelo nome, sem ironia. Ex.: "Salve, João, você
+me chamou de mentiroso no episódio de ontem."
+pergunta: a crítica da pessoa repetida com honestidade, do jeito que ela escreveu, em uma linha.
+fato: o que o documento mostra, em duas linhas curtas, com número e data quando existirem.
+fonte: o nome do documento, do arquivo ou do órgão, em uma linha. Nunca invente fonte.
+convite: uma linha chamando a pessoa a trazer a fonte dela. Ex.: "Se eu errei, comenta o link:
+eu leio e respondo no próximo."
+legenda: de 3 a 4 linhas curtas, citando a pessoa pelo nome com @, dizendo o que foi respondido
+e chamando quem tiver fonte contrária para os comentários.
+
+Se o material pesquisado contradizer a tese do Pracinha, diga isso na cara e reconheça no fato.
+Nunca ataque a pessoa. Nunca invente número, data ou fonte."""
+
+
+async def _formular_replica(desafio: dict, material: str = "") -> dict:
+    cliente = brain._client()
+    if cliente is None:
+        raise RuntimeError("sem modelo configurado para a réplica")
+    modelo, nome = cliente
+    pedido = (
+        f"Comentário de @{desafio.get('autor')}: {desafio.get('texto')}\n"
+        f"Série citada: {desafio.get('serie') or 'não informada'}"
+    )
+    if material:
+        pedido = f"{pedido}\n\n{material}"
+    resposta = await modelo.chat.completions.create(
+        model=nome,
+        temperature=0.6,
+        max_tokens=700,
+        messages=[
+            {"role": "system", "content": INSTRUCAO_REPLICA},
+            {"role": "user", "content": pedido},
+        ],
+    )
+    bruto = resposta.choices[0].message.content or ""
+    try:
+        dados = json.loads(bruto[bruto.index("{") : bruto.rindex("}") + 1])
+    except Exception:
+        raise RuntimeError("a réplica veio fora do formato")
+    if not dados.get("salve"):
+        dados["salve"] = f"Salve, {desafio.get('autor')}, você me contestou."
+    return dados
+
+
+async def do_replica(quando: str | None = None) -> dict | None:
+    """Pega o desafio mais antigo da fila e grava o episódio de resposta."""
+    import asyncio
+    import tempfile
+    from pathlib import Path
+
+    import video
+
+    desafio = desafios.proximo()
+    if desafio is None:
+        return None
+    material = await _material(desafio["texto"][:120])
+    dados = await _formular_replica(desafio, material)
+    estilo = len(posts.publicados()) % len(ESTILOS)
+    with tempfile.TemporaryDirectory() as pasta:
+        arquivo = Path(pasta) / "replica.mp4"
+        await asyncio.to_thread(video.montar_replica, dados, arquivo, True, estilo, 1)
+        url = _subir(arquivo.read_bytes(), "mp4", "video/mp4")
+    legenda = dados.get("legenda") or "\n".join(
+        [f"@{desafio['autor']} me contestou.", dados.get("pergunta") or "", series.dados("replica")["cta"]]
+    )
+    post = posts.agendar(url, legenda, quando=quando or posts.proximo_horario_livre(), serie="replica")
+    desafios.marcar_usado(desafio["id"], url)
+    return {"post": post, "imagem": url, "desafio": desafio, "dados": dados}
+
+
+async def do_piloto(serie: str) -> dict | None:
+    """Primeiro post da série: explica o que ela é antes da história começar."""
+    slot = series.dados(serie)["horario"]
+    alvo = quando_da_serie(serie, hora=slot)
+    if alvo is None:
+        return None
+    piloto = series.piloto(serie)
+    legenda = "\n".join([piloto["titulo"], "", *piloto["linhas"], "", series.dados(serie)["cta"]])
+    url = ""
+    if series.dados(serie)["video"]:
+        try:
+            url = await _video_no_motor({}, serie=serie, piloto=True, estilo=len(posts.publicados()) % len(ESTILOS))
+        except Exception as exc:
+            print(f"[video] o motor não gravou o piloto: {exc}", flush=True)
+    if not url:
+        png = _card(
+            piloto["titulo"],
+            kicker=series.dados(serie)["kicker"],
+            estilo=len(posts.publicados()) % len(ESTILOS),
+            edicao=0,
+            rodape=series.bordao(serie),
+        )
+        url = _subir(png)
+    item = posts.agendar(url, legenda, alvo, serie=serie)
+    _anotar_dia(slot, posts._agora().date().isoformat(), serie)
+    return {"serie": serie, "imagem": url, "legenda": legenda, "post": item}
 
 
 def quando_da_serie(serie: str = "questao", dias: int = 0, hora: str | None = None) -> str | None:
@@ -442,7 +659,7 @@ async def gerar_e_agendar(
     if com_video is None:
         com_video = series.dados(serie)["video"]
     slot = hora or series.dados(serie)["horario"]
-    pronto = await gerar(com_video=com_video, serie=serie)
+    pronto = await gerar(com_video=com_video, serie=serie, hora=slot)
     item = posts.agendar(pronto["imagem"], pronto["legenda"], quando or quando_da_serie(serie, hora=slot), serie=serie)
     dados = _memoria()
     dados[f"ultimo_dia:{serie}:{slot}"] = posts._agora().date().isoformat()
@@ -458,6 +675,10 @@ async def do_dia(
     slot = hora or series.dados(serie)["horario"]
     if serie in cinema.OBJETOS:
         return await do_dia_cinema(serie, quando, hora=slot)
+    if temporada.acabou(serie):
+        # o horário não fica vazio: a próxima da fila assume com o piloto dela
+        nova = rodizio.assumir(serie)
+        return await do_piloto(nova) if nova else None
     if _memoria().get(f"ultimo_dia:{serie}:{slot}") == hoje:
         return None
     if temporada.guardados(serie):
@@ -469,11 +690,12 @@ async def do_dia(
 async def _pedir_corte(pedido: dict) -> None:
     """Chama o serviço de corte, que vive em outro Render e tem memória para renderizar."""
     endereco = (os.environ.get("CORTES_URL") or "").strip().rstrip("/")
-    if not endereco:
+    chave = (os.environ.get("CORTES_CHAVE") or os.environ.get("PAINEL_SENHA") or "").strip()
+    if not (endereco and chave):
         return
     try:
         async with httpx.AsyncClient(timeout=10) as http:
-            await http.post(f"{endereco}/cortar", json={"id": pedido["id"]})
+            await http.post(f"{endereco}/cortar", json={"id": pedido["id"], "chave": chave})
     except Exception as exc:
         print(f"[cinema] serviço de corte não respondeu: {exc}", flush=True)
 
@@ -534,13 +756,23 @@ async def do_dia_cinema(serie: str = "cinema", quando: str | None = None, hora: 
     )
     item = posts.agendar(
         _subir(png),
-        cinema.legenda(filme, episodio, series.dados(serie)["cta"], cinema.fio(serie, episodio)),
+        cinema.legenda(
+            filme, episodio, series.dados(serie)["cta"], cinema.fio(serie, episodio), series.pedido_de_voto(episodio)
+        ),
         alvo,
         serie=serie,
     )
     cinema.marcar_episodio(episodio, serie)
     _anotar_dia(slot, hoje, serie)
     return {"pergunta": pergunta, "imagem": item["imagem"], "serie": serie, "post": item, "corte": pedido["id"]}
+
+
+def _fim_de_temporada(serie: str, episodio: int) -> bool:
+    """Último episódio numerado da temporada: o fecho vira convite para aprender a fazer a sua."""
+    if serie in cinema.OBJETOS:
+        return episodio >= len(cinema.FILMES)
+    limite = temporada.total(serie)
+    return bool(limite) and episodio >= limite
 
 
 def _anotar_dia(slot: str, dia: str, serie: str = "cinema") -> None:
@@ -552,7 +784,12 @@ def _anotar_dia(slot: str, dia: str, serie: str = "cinema") -> None:
 def _legenda_do_episodio(ep: dict, serie: str) -> str:
     linhas = [ep.get("gancho"), ep.get("pergunta"), " ".join(p for p in (ep.get("fato"), ep.get("dica")) if p)]
     corpo = "\n".join(linha for linha in linhas if linha)
-    cta = series.dados(serie)["cta"]
+    final = _fim_de_temporada(serie, int(ep.get("ep") or 1))
+    cta = "\n".join(
+        parte
+        for parte in (series.dados(serie)["cta"], series.pedido_de_voto(int(ep.get("ep") or 1), final))
+        if parte
+    )
     return f"{corpo}\n\n{cta}" if cta else corpo
 
 
@@ -577,7 +814,9 @@ async def gerar_temporada(
         }
         estilo = (len(posts.publicados()) + indice) % len(ESTILOS)
         if com_video:
-            url = await _video(texto, estilo, ep["ep"], kicker, series.bordao(serie), serie)
+            url = await _video(
+                texto, estilo, ep["ep"], kicker, series.bordao(serie), serie, _fim_de_temporada(serie, int(ep["ep"]))
+            )
         else:
             png = _card(ep["pergunta"], kicker=kicker, estilo=estilo, edicao=ep["ep"], rodape=series.bordao(serie))
             url = _subir(png)

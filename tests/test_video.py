@@ -40,12 +40,27 @@ def test_nao_grava_com_memoria_curta(monkeypatch, tmp_path):
 
 def test_roteiro_comeca_pelo_gancho_e_fecha_pedindo_resposta():
     cenas = video.roteiro(ROTEIRO)
-    assert len(cenas) == 5
-    assert cenas[0][0] == "Olha isso"
+    assert len(cenas) == 6
+    assert cenas[0][0] in ("Boa madrugada", "Bom dia", "Boa tarde", "Boa noite")
+    assert cenas[0][1].startswith("Aqui é o Pracinha.")
     assert cenas[1][1] == ROTEIRO["pergunta"]
     assert cenas[2][1] == ROTEIRO["fato"]
     assert cenas[3][1] == ROTEIRO["dica"]
     assert "sim ou não" in cenas[4][1]
+    assert cenas[5][0] == "Próxima edição"
+
+
+def test_ultimo_episodio_chama_quem_quer_aprender_a_fazer_serie():
+    cenas = video.roteiro(ROTEIRO, 15, final=True)
+    assert cenas[-1][0] == "Fim da temporada"
+    assert "comenta QUERO" in cenas[-1][1]
+
+
+def test_fecho_de_votacao_varia_a_cada_edicao():
+    import series
+
+    fechos = {series.pedido_de_voto(e) for e in range(1, len(series.PEDIDOS_DE_VOTO) + 1)}
+    assert len(fechos) > 1
 
 
 def test_frase_longa_nao_termina_em_palavra_cortada():
@@ -89,3 +104,14 @@ def test_monta_mp4_com_voz(reel_curto, tmp_path, monkeypatch):
         [imageio_ffmpeg.get_ffmpeg_exe(), "-i", str(destino)], capture_output=True, text=True
     ).stderr
     assert "Audio: aac" in saida
+
+
+def test_a_cena_assina_pracinha_por_cima_do_filme():
+    import io
+
+    from PIL import Image
+
+    imagem = Image.open(io.BytesIO(video._cena("Cinema de arquivo", "O que o filme mostra?", video.ASSINATURA, 1, 2, veu=True)))
+    assert imagem.mode == "RGBA"
+    assert imagem.size == (video.LARGURA, video.ALTURA)
+    assert video.ASSINATURA == "Pracinha"

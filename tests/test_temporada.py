@@ -45,13 +45,14 @@ def test_temporada_enche_a_fila_um_episodio_por_dia(limpo, monkeypatch):
         return _plano(serie, quantos)
 
     monkeypatch.setattr(temporada, "planejar", falso_planejar)
+    monkeypatch.setattr(posts, "_agora", lambda: datetime(2026, 12, 16, 9, 0, tzinfo=posts.FUSO))
     feitos = asyncio.run(questao.gerar_temporada("social", 5))
 
     assert [e["ep"] for e in feitos] == [1, 2, 3, 4, 5]
     dias = [e["post"]["quando"][:10] for e in feitos]
     assert len(set(dias)) == 5
     assert dias == sorted(dias)
-    assert all(e["post"]["quando"].endswith("12:00:00-03:00") for e in feitos)
+    assert all(e["post"]["quando"].endswith("14:00:00-03:00") for e in feitos)
     assert all(e["post"]["serie"] == "social" for e in feitos)
     assert all("Episódio" in e["pergunta"] for e in feitos)
 
@@ -65,7 +66,7 @@ def test_cada_episodio_cita_o_numero_e_chama_a_palavra(limpo, monkeypatch):
 
     for ep in feitos:
         assert f"Episódio {ep['ep']}" in ep["pergunta"]
-        assert "Comente a frase da série: Abre a caixa antes de confiar." in ep["legenda"]
+        assert "Comenta a palavra CAIXA" in ep["legenda"]
 
 
 def test_card_mostra_o_episodio():
@@ -100,10 +101,10 @@ def test_quando_da_serie_pula_dias_ocupados(limpo, monkeypatch):
     posts.agendar("https://x.test/ocupado.png", "x", ocupado, serie="social")
     seguinte = questao.quando_da_serie("social", 1)
     assert seguinte != ocupado
-    assert seguinte.endswith("12:00:00-03:00")
+    assert seguinte.endswith("14:00:00-03:00")
 
 
-def test_cinema_e_a_serie_da_madrugada():
+def test_cinema_abre_a_grade_da_madrugada():
     import series
 
     assert series.dados("cinema")["horario"] == "02:00"

@@ -1,5 +1,6 @@
 import hashlib
 import hmac
+import time
 import json
 
 import pytest
@@ -29,8 +30,8 @@ def client(monkeypatch, tmp_path):
     return TestClient(app_module.app)
 
 
-def assinar(data_id: str, request_id: str = "req-1", segredo: str = "segredo-de-teste") -> dict:
-    ts = "1700000000"
+def assinar(data_id: str, request_id: str = "req-1", segredo: str = "segredo-de-teste", ts: str | None = None) -> dict:
+    ts = ts or str(int(time.time()))
     manifesto = f"id:{data_id};request-id:{request_id};ts:{ts};"
     v1 = hmac.new(segredo.encode(), manifesto.encode(), hashlib.sha256).hexdigest()
     return {"x-signature": f"ts={ts},v1={v1}", "x-request-id": request_id}
@@ -182,3 +183,16 @@ def test_link_do_kit_sem_supabase_devolve_nada(monkeypatch):
 def test_preco_aceita_virgula_e_ponto(monkeypatch, bruto, esperado):
     monkeypatch.setenv("KIT_PRECO_VALOR", bruto)
     assert pagamento.preco() == pytest.approx(esperado)
+
+
+def test_assinatura_velha_demais_e_recusada(monkeypatch):
+    monkeypatch.setenv("MP_WEBHOOK_SECRET", "segredo-de-teste")
+    antiga = str(int(time.time()) - 3600)
+    assert not pagamento.assinatura_valida(assinar("123", ts=antiga), "123")
+
+
+def test_sem_segredo_de_entrega_nao_sai_link(monkeypatch):
+    for nome in ("KIT_SEGREDO", "MP_WEBHOOK_SECRET", "APP_SECRET", "PAINEL_SENHA"):
+        monkeypatch.delenv(nome, raising=False)
+    assert pagamento.link_entrega("instagram:987") == ""
+    assert not pagamento.token_confere("instagram:987", "9999999999.abc")

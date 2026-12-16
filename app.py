@@ -26,16 +26,39 @@ import alerta
 import nuvem
 import banco
 import brio
+import capas
 import conversas
 import contato
 import pagamento
+import autonomia
+import audios
+import arco
+import ausencia
+import guarda
+import inspecao
+import mascote
+import autor
+import musica
+import tese
+import comercial
+import emergencia
+import eugenia
+import metodo
+import presenca
+import desafios
+import orientacoes
 import painel
+import pesquisador
+import reunioes
+import votos
 import palavras
 import posts
 import questao
 import series
 import pesquisa
 import seguranca
+import assunto as assuntos
+import inscricao
 import vendas
 from brain import generate_reply
 
@@ -91,13 +114,54 @@ _http = httpx.AsyncClient(timeout=15)
 async def lifespan(_: FastAPI):
     _esperando_zap.update(_ler_zap())
     tarefa = asyncio.create_task(_loop_agenda())
+    relogio = None
+    if (os.environ.get("TICK_LOCAL") or "0").strip() == "1":
+        relogio = asyncio.create_task(_relogio_de_casa())
     await configurar_menu()
     yield
     tarefa.cancel()
+    if relogio:
+        relogio.cancel()
     await _http.aclose()
 
 
-app = FastAPI(lifespan=lifespan)
+def _documentacao_aberta() -> bool:
+    """A planta da casa só aparece em desenvolvimento, nunca no site público."""
+    return (os.environ.get("DOCS_ABERTOS") or "").strip() == "1"
+
+
+app = FastAPI(
+    lifespan=lifespan,
+    docs_url="/docs" if _documentacao_aberta() else None,
+    redoc_url="/redoc" if _documentacao_aberta() else None,
+    openapi_url="/openapi.json" if _documentacao_aberta() else None,
+)
+
+
+LIMITE_CORPO = 2 * 1024 * 1024
+ROTAS_DE_ARQUIVO = ("/painel/videos", "/painel/posts/imagem")
+
+
+@app.middleware("http")
+async def _corpo_pequeno(request: Request, call_next):
+    """Webhook não precisa de corpo grande: acima de 2 MB nem entra no processamento."""
+    if request.method in {"POST", "PUT", "PATCH"} and not request.url.path.startswith(ROTAS_DE_ARQUIVO):
+        tamanho = int(request.headers.get("content-length") or 0)
+        if tamanho > LIMITE_CORPO:
+            return Response("corpo grande demais", status_code=413)
+    return await call_next(request)
+
+
+@app.middleware("http")
+async def _cabecalhos_de_seguranca(request: Request, call_next):
+    resposta = await call_next(request)
+    resposta.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resposta.headers.setdefault("X-Frame-Options", "DENY")
+    resposta.headers.setdefault("Referrer-Policy", "no-referrer")
+    resposta.headers.setdefault("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
+    if request.url.scheme == "https":
+        resposta.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+    return resposta
 
 
 def _access_token() -> str:
@@ -281,7 +345,9 @@ _nomes: dict[str, str] = {}
 
 
 def _link_do_painel(sender: str) -> str:
-    base = (os.environ.get("PUBLIC_URL") or "https://pracinha.onrender.com").strip().rstrip("/")
+    base = (os.environ.get("PUBLIC_URL") or "").strip().rstrip("/")
+    if not base:
+        return ""
     return f"{base}/painel#conversa/{conversas.codigo(sender)}"
 
 
@@ -438,6 +504,13 @@ async def _publicar_post(item: dict) -> str:
             "caption": item.get("legenda", "")[:2200],
             "share_to_feed": "true",
         }
+        audio = audios.config_do_post(item.get("serie") or "")
+        if audio:
+            dados["audio_config"] = json.dumps(audio)
+        try:
+            dados["cover_url"] = capas.url(item.get("serie") or "", capas.variante_do_post(item))
+        except Exception as exc:
+            print(f"[capas] este post sai sem capa: {exc}", flush=True)
     else:
         dados = {"image_url": item["imagem"], "caption": item.get("legenda", "")[:2200]}
     criacao = await _http.post(f"{GRAPH_URL}/{conta}/media", headers=cabecalhos, data=dados)
@@ -516,27 +589,22 @@ async def _avisar_publicado(item: dict, canais: list[str]) -> str:
     """Publicou, manda no zap do doutor o que foi ao ar e libera o espaço no Supabase."""
     legenda = (item.get("legenda") or "").strip()
     link = item.get("imagem") or ""
-    tipo = "video" if link.lower().endswith((".mp4", ".mov")) else "image"
-    enviado = await alerta.mandar_midia(link, legenda, tipo)
-    if enviado:
-        _liberar_espaco(item, link)
-        return "midia"
     serie = series.dados(item.get("serie") or "questao")["kicker"]
-    enviado = await alerta.mandar(
+    canal = await alerta.mandar(
         "Saiu na rua.",
         f"Onde: {', '.join(canais)}\nSérie: {serie}\n\n{legenda[:600]}",
         chave=f"publicado:{item.get('id')}",
         dica=f"O arquivo está aqui: {link}",
     )
-    if enviado:
-        _liberar_espaco(item, link)
-    return "texto" if enviado else "nada"
+    if canal and canal != alerta.SILENCIADO:
+        _liberar_espaco(item, link, canal)
+    return "texto" if canal and canal != alerta.SILENCIADO else "nada"
 
 
-def _liberar_espaco(item: dict, link: str) -> None:
+def _liberar_espaco(item: dict, link: str, canal: str = "") -> None:
     """Marcado para limpeza: o arquivo sai do servidor depois que as redes terminam de baixar."""
     if nuvem.nome_do_link(link):
-        posts.atualizar_publicado(item["id"], avisado=True)
+        posts.atualizar_publicado(item["id"], avisado=True, avisado_por=canal)
 
 
 def _limpar_publicados(minutos: int = 15) -> int:
@@ -592,6 +660,21 @@ async def _ja_publicado(canal: str, item: dict, token: str) -> bool:
     return False
 
 
+async def _midia_viva(endereco: str) -> bool:
+    """A imagem ainda existe no cofre? Sem isso o post sai só com texto."""
+    if not endereco.startswith("http"):
+        return True
+    try:
+        async with httpx.AsyncClient(timeout=20, follow_redirects=True) as http:
+            resposta = await http.head(endereco)
+            if resposta.status_code == 405:
+                resposta = await http.get(endereco, headers={"Range": "bytes=0-1024"})
+            return resposta.status_code < 400
+    except Exception as exc:
+        print(f"[posts] não consegui conferir a mídia: {exc}", flush=True)
+        return True
+
+
 async def _processar_posts() -> None:
     for item in posts.pendentes():
         if not posts.reservar(item["id"]):
@@ -599,6 +682,18 @@ async def _processar_posts() -> None:
         if _dry_run():
             print(f"[posts] DRY_RUN publicaria {item['id']} ({item.get('quando')})", flush=True)
             posts.marcar_publicado(item["id"])
+            continue
+        if item.get("imagem") and not await _midia_viva(item["imagem"]):
+            # sem imagem o Instagram publica só o texto: melhor segurar do que sair pela metade
+            print(f"[posts] mídia sumiu do cofre, segurando {item['id']}", flush=True)
+            tentativas = int(item.get("tentativas") or 0) + 1
+            posts._atualizar(
+                item["id"],
+                erro="mídia indisponível",
+                tentativas=tentativas,
+                status="falha" if tentativas >= 3 else "fila",
+                quando=(posts._agora() + timedelta(minutes=20)).isoformat(timespec="seconds"),
+            )
             continue
         feitos = set(item.get("canais_ok") or [])
         erros = []
@@ -753,6 +848,7 @@ async def _handle_message(event: dict, platform: str, send) -> None:
 
     print(f"[{platform}] {sender}: {text}", flush=True)
     await conversas.anotar(platform, sender, "entrada", text)
+    ausencia.anotar_mensagem(text, str(sender), canal=platform)
 
     resposta_story = bool(((message.get("reply_to") or {}).get("story")))
 
@@ -771,12 +867,35 @@ async def _handle_message(event: dict, platform: str, send) -> None:
             _seen_mids.append(key)
             return
 
+    if reunioes.ativo(sender):
+        resposta, reuniao = await reunioes.responder(sender, text)
+        await send(sender, resposta)
+        if reuniao:
+            await avisar_lead(
+                platform,
+                sender,
+                "marcou reunião com o senhor",
+                text,
+                extra=f"{reuniao['meeting_date']} {reuniao['start_time']} · {reuniao['contact_name']}",
+            )
+        _seen_mids.append(key)
+        return
+
+    if reunioes.quer_reuniao(text):
+        await send(sender, reunioes.comecar(sender, platform))
+        _seen_mids.append(key)
+        return
+
+    if palavras.quer_saber_da_grade(text):
+        await send(sender, series.resposta_horarios())
+        _seen_mids.append(key)
+        return
+
     serie_pedida = series.por_palavra(text)
     if serie_pedida:
-        ficha = series.dados(serie_pedida)
         link = (os.environ.get("OFFER_KIT_LINK") or "").strip()
         vendas.registrar_lead(platform, sender, text, f"serie_{serie_pedida}")
-        await send(sender, ficha["resposta"].format(link=link or "pracinha.onrender.com"))
+        await send(sender, series.resposta(serie_pedida, link))
         _seen_mids.append(key)
         return
 
@@ -818,9 +937,10 @@ async def _handle_message(event: dict, platform: str, send) -> None:
     extra = []
     if resposta_story:
         extra.append("Esta mensagem é uma resposta a um story. Reconheça isso em meia frase e siga a conversa.")
-    if vendas.detecta_intencao(text):
+    assunto_da_vez, detalhe = assuntos.classificar(text, sender=sender)
+    if assunto_da_vez == "venda":
         brio.encerrar(sender)
-        extra.append(vendas.bloco_oferta())
+        extra.append(vendas.bloco_oferta(text))
         extra.append(
             "A pessoa está falando do manual. Fale do manual e do valor dele. "
             "Não ofereça curso grátis, não mande link de curso e não diga que é de graça."
@@ -829,24 +949,21 @@ async def _handle_message(event: dict, platform: str, send) -> None:
 
     turns = _history.setdefault(f"{platform}:{sender}", deque(maxlen=10))
     recentes = _recent.setdefault(sender, deque(maxlen=3))
-    fluxo = palavras.fluxo(text)
-    if fluxo == "metodo" and vendas.detecta_intencao(text):
-        fluxo = None  # a venda com link de pagamento rende mais que o bloco estático
-    if fluxo == "curso" and palavras.menciona_manual(text):
-        fluxo = None  # não troca a venda do manual pelo curso grátis
-
-    if contato.pergunta_se_e_bot(text):
+    if assunto_da_vez == "bot":
         reply = contato.resposta_bot()
-    elif contato.pergunta_quem_e(text):
+    elif assunto_da_vez == "identidade":
         reply = contato.resposta_identidade()
-    elif contato.saudacao(text):
-        reply = contato.resposta_saudacao()
-    elif fluxo:
-        await _abrir_fluxo(platform, sender, fluxo)
+    elif assunto_da_vez == "inscricao":
+        reply = inscricao.guardar(platform, sender, text)
+    elif assunto_da_vez == "brio":
+        reply = brio.responder(sender, text if detalhe == "ativo" else None)
+    elif assunto_da_vez in ("serie", "fluxo"):
+        alvo = f"serie:{detalhe}" if assunto_da_vez == "serie" else detalhe
+        await _abrir_fluxo(platform, sender, alvo)
         _seen_mids.append(key)
         return
-    elif brio.ativo(sender):
-        reply = brio.responder(sender, text)
+    elif assunto_da_vez == "saudacao":
+        reply = contato.resposta_saudacao()
     else:
         reply = await generate_reply(
             text, channel=platform, history=list(turns), recent=list(recentes), extra="\n\n".join(extra)
@@ -871,7 +988,7 @@ async def _handle_message(event: dict, platform: str, send) -> None:
         turns.append({"role": "user", "content": text})
         turns.append({"role": "assistant", "content": reply})
         print(f"[{platform}] respondido: {reply}", flush=True)
-        if vendas.detecta_intencao(text) and pagamento.configurado():
+        if assunto_da_vez == "venda" and vendas.item_para_link(text) and pagamento.configurado():
             link = pagamento.criar_link(platform, sender)
             if link:
                 await _mandar_oferta(platform, sender, link)
@@ -882,8 +999,36 @@ async def _handle_message(event: dict, platform: str, send) -> None:
         print(f"[{platform}] envio falhou {response.status_code}: {response.text[:300]}", flush=True)
 
 
+def _link_do_manual() -> str:
+    return (os.environ.get("OFFER_KIT_LINK") or os.environ.get("MANUAL_LINK") or "").strip()
+
+
+def _primeira_da_serie(serie: str) -> tuple[str, list[tuple[str, str]], bool]:
+    """Quem comenta a palavra recebe o conteúdo da série e, no fim, a oferta."""
+    dados = series.dados(serie)
+    link = _link_do_manual()
+    abertura = (
+        f"Aqui é o Pracinha. Você comentou {series.palavra(serie)}, então vem o resto de "
+        f"{dados.get('kicker', serie)}."
+    )
+    corpo = f"{abertura}\n\n{dados.get('bordao', '')}".strip()
+    oferta = series.oferta(serie, link)
+    texto = f"{corpo}\n\n{oferta}" if oferta else corpo
+    botoes = [("Ver o manual", link)] if link else []
+    return texto, botoes, False
+
+
+def _publico_do_fluxo(fluxo: str) -> str:
+    if fluxo.startswith("serie:"):
+        return palavras.PUBLICO_DE_SERIE.get(fluxo.split(":", 1)[1], "Te chamei no direct.")
+    return palavras.PUBLICO.get(fluxo, "Te chamei no direct.")
+
+
 def _primeira_mensagem(fluxo: str, sender: str) -> tuple[str, list[tuple[str, str]], bool]:
     link_curso = (os.environ.get("HACKERS_LINK") or "").strip()
+    if fluxo == "metodo":
+        texto, botoes = metodo.pagina(0)
+        return texto, botoes, True
     if fluxo == "brio":
         return brio.responder(sender, None), [], False
     if fluxo == "seguranca":
@@ -897,6 +1042,8 @@ def _primeira_mensagem(fluxo: str, sender: str) -> tuple[str, list[tuple[str, st
     if fluxo == "curso":
         botoes = [("Curso grátis", link_curso)] if link_curso else []
         return seguranca.convite_curso(), botoes, False
+    if fluxo.startswith("serie:"):
+        return _primeira_da_serie(fluxo.split(":", 1)[1])
     if fluxo == "metodo":
         link = (os.environ.get("OFFER_KIT_LINK") or "").strip()
         botoes = [("Ver o manual", link)] if link else []
@@ -933,6 +1080,17 @@ async def _handle_postback(event: dict, platform: str) -> None:
     if payload in MENU:
         await _abrir_fluxo(platform, sender, MENU[payload])
         return
+    if payload.startswith("met:"):
+        partes = payload.split(":")
+        if len(partes) == 3 and partes[1] == "pag":
+            texto, botoes = metodo.pagina(int(partes[2]))
+        else:
+            achado = metodo.resposta(int(partes[1]))
+            if achado is None:
+                return
+            texto, botoes = achado
+        await send_botao(platform, sender, texto, botoes, postback=True)
+        return
     if payload == "MENU_FALAR":
         await avisar_lead(platform, sender, "apertou \"Falar com o Dr. John\" no menu")
         await (send_messenger if platform == "messenger" else send_dm)(
@@ -957,10 +1115,29 @@ async def _handle_comment(value: dict) -> None:
     text = value.get("text")
     if not text or not value.get("id"):
         return
+    autor = str(value.get("from", {}).get("username") or "anônimo")
+    veredito = inspecao.analisar(text)
+    if veredito["veredito"] == inspecao.BLOQUEADO:
+        inspecao.registrar(f"comentario:{autor}", veredito)
+        await reply_to_comment(value["id"], brain._resposta_de_bloqueio())
+        return
+    if veredito["motivos"]:
+        inspecao.registrar(f"comentario:{autor}", veredito)
+    text = veredito["texto"]
+    votos.registrar(text)
+    if presenca.estado()["estado"] == presenca.AUSENTE or emergencia.ativo():
+        ausencia.anotar_comentario(text, autor)
+    try:
+        eugenia.anotar_do_publico(text, autor=autor)
+    except Exception as exc:
+        print(f"[eugenia] comentário não entrou na fila: {exc}", flush=True)
+    if desafios.pediu_citacao(text) or desafios.contestou(text):
+        desafios.registrar(autor, text)
     escolhido = palavras.fluxo(text, comentario=True)
     if escolhido:
-        await reply_to_comment(value["id"], palavras.PUBLICO[escolhido])
-        await send_private_reply(value["id"], palavras.PUBLICO[escolhido])
+        resposta = _publico_do_fluxo(escolhido)
+        await reply_to_comment(value["id"], resposta)
+        await send_private_reply(value["id"], resposta)
         return
     reply = await generate_reply(text, channel="instagram")
     await reply_to_comment(value["id"], reply)
@@ -1043,7 +1220,12 @@ async def erro_inesperado(request: Request, exc: Exception) -> JSONResponse:
 
 @app.get("/healthz")
 async def healthz() -> dict:
-    return {"ok": True, "pagamento": pagamento.configurado(), "alerta": alerta.configurado()}
+    return {
+        "ok": True,
+        "pagamento": pagamento.configurado(),
+        "alerta": alerta.configurado(),
+        "commit": (os.environ.get("RENDER_GIT_COMMIT") or "")[:7],
+    }
 
 
 @app.get("/kit/obrigado")
@@ -1098,6 +1280,10 @@ async def mp_webhook(request: Request) -> dict:
     pagamento.registrar_compra(referencia, recurso, float(info.get("transaction_amount") or 0))
     agenda.cancelar(plataforma, remetente)
     link_manual = pagamento.link_entrega(referencia)
+    if not link_manual:
+        print("[mp] sem KIT_SEGREDO: link de entrega não foi gerado", flush=True)
+        await alerta.mandar("Compra aprovada sem link", f"{referencia} pagou e o link não saiu: configure KIT_SEGREDO")
+        return {"recebido": True, "erro": "sem segredo de entrega"}
     texto = (
         "Pagamento confirmado, companheiro. Aqui está o Método Pracinha — manual analítico: "
         f"{link_manual} — o link vale 24 horas."
@@ -1113,7 +1299,11 @@ async def mp_webhook(request: Request) -> dict:
 
 @app.get("/auth/callback")
 async def oauth_callback(request: Request) -> Response:
-    """Catches the redirect of the Login URL and swaps the code for a token."""
+    """Troca o code pelo token, só para quem já entrou no painel ou trouxe o state."""
+    combinado = (os.environ.get("OAUTH_STATE") or "").strip()
+    trouxe = (request.query_params.get("state") or "").strip()
+    if not (_autorizado(request) or (combinado and hmac.compare_digest(trouxe, combinado))):
+        raise HTTPException(status_code=403, detail="callback sem autorização")
     code = request.query_params.get("code")
     error = request.query_params.get("error_description")
     if not code:
@@ -1133,9 +1323,15 @@ async def oauth_callback(request: Request) -> Response:
     if not token:
         return HTMLResponse(f"<h1>Falhou</h1><pre>{data}</pre>", status_code=400)
 
-    Path(os.environ.get("TOKEN_FILE", ".token")).write_text(token)
+    arquivo_token = Path(os.environ.get("TOKEN_FILE", ".token"))
+    arquivo_token.write_text(token)
+    arquivo_token.chmod(0o600)
     return HTMLResponse("<h1>Autorizado</h1><p>Token salvo. Pode fechar esta janela.</p>")
 
+
+LIMITE_IMAGEM = 10 * 1024 * 1024
+LIMITE_VIDEO = 200 * 1024 * 1024
+EXTENSOES_VIDEO = {".mp4", ".mov", ".m4v", ".webm", ".mkv"}
 
 COOKIE_PAINEL = "pracinha_painel"
 VALIDADE_COOKIE = 30 * 24 * 3600
@@ -1151,7 +1347,11 @@ def _chave_ok(chave: str) -> bool:
 
 
 def _segredo_cookie() -> str:
-    return (os.environ.get("APP_SECRET") or _senha_painel() or "pracinha").strip()
+    """Sem segredo não há cookie: nunca assinar com valor conhecido.
+
+    Separado do APP_SECRET porque este é da Meta: trocar um não pode derrubar o outro.
+    """
+    return (os.environ.get("PAINEL_SEGREDO") or os.environ.get("APP_SECRET") or _senha_painel() or "").strip()
 
 
 def _assinar_cookie(expira: int) -> str:
@@ -1159,6 +1359,8 @@ def _assinar_cookie(expira: int) -> str:
 
 
 def _cookie_valido(valor: str) -> bool:
+    if not _segredo_cookie():
+        return False
     try:
         expira_txt, assinatura = (valor or "").split(".", 1)
         expira = int(expira_txt)
@@ -1169,10 +1371,56 @@ def _cookie_valido(valor: str) -> bool:
     return expira > int(time.time())
 
 
+TENTATIVAS: dict[str, list[float]] = {}
+LIMITE_TENTATIVAS = 5
+LIMITE_GLOBAL = 60
+JANELA_TENTATIVAS = 900
+
+
+def _ip(request: Request) -> str:
+    """Vale o último salto: o primeiro da lista é escrito por quem chama e dá para forjar."""
+    encaminhado = request.headers.get("x-forwarded-for") or ""
+    saltos = [p.strip() for p in encaminhado.split(",") if p.strip()]
+    if saltos:
+        return saltos[-1]
+    return request.client.host if request.client else "?"
+
+
+def _recentes(marcas: list[float]) -> list[float]:
+    agora = time.time()
+    return [t for t in marcas if agora - t < JANELA_TENTATIVAS]
+
+
+def _pode_tentar(ip: str) -> bool:
+    """Freio de força bruta: cinco erros por IP em quinze minutos, sessenta no total."""
+    total = sum(len(_recentes(v)) for v in TENTATIVAS.values())
+    if total >= LIMITE_GLOBAL:
+        return False
+    return len(_recentes(TENTATIVAS.get(ip, []))) < LIMITE_TENTATIVAS
+
+
+def _errou(ip: str) -> None:
+    TENTATIVAS[ip] = _recentes(TENTATIVAS.get(ip, [])) + [time.time()]
+
+
+def _acertou(ip: str) -> None:
+    TENTATIVAS.pop(ip, None)
+
+
 def _autorizado(request: Request) -> bool:
-    if _chave_ok(request.query_params.get("chave") or ""):
+    """Cookie assinado, cabeçalho da sessão ou a chave na URL (só no primeiro acesso)."""
+    if _cookie_valido(request.cookies.get(COOKIE_PAINEL, "")):
         return True
-    return _cookie_valido(request.cookies.get(COOKIE_PAINEL, ""))
+    apresentada = (request.headers.get("X-Painel-Chave") or request.query_params.get("chave") or "").strip()
+    ip = _ip(request)
+    if apresentada and _chave_ok(apresentada):
+        _acertou(ip)
+        return True
+    if not _pode_tentar(ip):
+        raise HTTPException(status_code=429, detail="muitas tentativas: espere quinze minutos")
+    if apresentada:
+        _errou(ip)
+    return False
 
 
 def _entrar_de_vez(resposta: Response, seguro: bool = True) -> Response:
@@ -1203,9 +1451,16 @@ async def entrar(request: Request) -> Response:
     corpo = await request.body()
     campos = parse_qs(corpo.decode("utf-8", "replace"))
     senha = (campos.get("senha") or [""])[0]
-    if not _senha_painel() or not _chave_ok(senha):
-        return RedirectResponse("/entrar?erro=1", status_code=303)
-    return _entrar_de_vez(RedirectResponse("/painel", status_code=303), seguro=request.url.scheme == "https")
+    ip = _ip(request)
+    # a senha certa entra mesmo durante um ataque: ninguém tranca o doutor para fora
+    if _senha_painel() and _chave_ok(senha):
+        _acertou(ip)
+        return _entrar_de_vez(RedirectResponse("/painel", status_code=303), seguro=request.url.scheme == "https")
+    if not _pode_tentar(ip):
+        return RedirectResponse("/entrar?erro=2", status_code=303)
+    _errou(ip)
+    await asyncio.sleep(0.5)
+    return RedirectResponse("/entrar?erro=1", status_code=303)
 
 
 @app.get("/sair")
@@ -1268,17 +1523,95 @@ async def painel_atender(request: Request) -> dict:
 @app.get("/tique/posts")
 async def tique_posts(request: Request) -> dict:
     """Despertador externo (cron-job.org): acorda o Render e publica o que venceu."""
-    chave = (request.query_params.get("chave") or "").strip()
-    esperada = (os.environ.get("POSTS_SEGREDO") or "").strip()
-    if esperada and not hmac.compare_digest(chave, esperada):
+    autorizacao = (request.headers.get("Authorization") or "").strip()
+    if autorizacao.lower().startswith("bearer "):
+        autorizacao = autorizacao[7:]
+    chave = (
+        request.headers.get("X-Posts-Chave")
+        or autorizacao
+        or request.query_params.get("chave")
+        or ""
+    ).strip()
+    # POSTS_SEGREDO é a chave própria do tique; sem ela vale a senha do painel, como antes.
+    esperada = (os.environ.get("POSTS_SEGREDO") or _senha_painel() or "").strip()
+    if not esperada:
+        # sem chave configurada a porta fecha: qualquer um poderia disparar a grade
+        raise HTTPException(status_code=503, detail="configure POSTS_SEGREDO para o tique funcionar")
+    if not hmac.compare_digest(chave, esperada):
         raise HTTPException(status_code=403, detail="chave invalida")
-    for nome in series.ORDEM:
-        asyncio.create_task(_questao_do_dia(nome))
-    await _processar_posts()
+    await _tique()
     return {"ok": True, "pendentes": len(posts.pendentes())}
 
 
+def _slot_ja_tem(hora: str) -> bool:
+    """O horário já está preenchido na fila: não monta outro por cima."""
+    alvo = f"{posts._agora().date().isoformat()}T{hora}"
+    return any((item.get("quando") or "").startswith(alvo) for item in posts.fila())
+
+
+async def _tique() -> None:
+    """A roda do dia: monta os episódios do horário e publica o que venceu."""
+    for slot in arco.slots():
+        if not arco.na_janela(slot["hora"]):
+            continue
+        if _slot_ja_tem(slot["hora"]):
+            continue
+        if slot["serie"] == "comercial":
+            asyncio.create_task(_comercial(slot["hora"]))
+        else:
+            asyncio.create_task(_questao_do_dia(slot["serie"], slot["hora"]))
+    asyncio.create_task(presenca.checar())
+    asyncio.create_task(_acordar_cortes())
+    if emergencia.deve_publicar():
+        asyncio.create_task(asyncio.to_thread(emergencia.publicar_agora))
+        asyncio.create_task(_pedido_de_ajuda())
+    await _processar_posts()
+
+
+async def _acordar_cortes() -> None:
+    """O motor de vídeo é outro serviço e só trabalha quando alguém chama."""
+    endereco = (os.environ.get("CORTES_URL") or "").strip().rstrip("/")
+    chave = (os.environ.get("CORTES_CHAVE") or os.environ.get("PAINEL_SENHA") or "").strip()
+    if not (endereco and chave):
+        return
+    try:
+        async with httpx.AsyncClient(timeout=150) as http:
+            await http.post(f"{endereco}/trabalhar", json={"chave": chave})
+    except Exception as exc:
+        print(f"[cortes] o motor não atendeu: {exc}", flush=True)
+
+
+async def _relogio_de_casa(intervalo: int = 300) -> None:
+    """Relógio interno: o cron de fora falha, e sem ele a grade para."""
+    while True:
+        await asyncio.sleep(intervalo)
+        try:
+            await _tique()
+        except Exception as exc:
+            print(f"[relogio] tique não rodou: {exc}", flush=True)
+
+
+async def _pedido_de_ajuda() -> None:
+    """Publica o pedido de informação quando a ausência está ativa."""
+    if presenca.estado()["estado"] != presenca.AUSENTE and not emergencia.ativo():
+        return
+    await asyncio.to_thread(_postar_pedido)
+
+
+def _postar_pedido() -> None:
+    import posts
+    import questao
+
+    png = questao._card("Quem falou com o doutor?", "PEDIDO DE INFORMAÇÃO", 2)
+    url = questao._subir(png)
+    posts.agendar(url, ausencia.pedido_de_ajuda(), serie="ausencia")
+
+
 _GERANDO: set[str] = set()
+
+emergencia.registrar_reset("gerações em curso", _GERANDO.clear)
+emergencia.registrar_reset("mensagens já vistas", _seen_mids.clear)
+emergencia.registrar_reset("conversas de agenda", reunioes._ESTADO.clear)
 
 
 async def _questao_do_dia(serie: str = "questao", hora: str | None = None) -> None:
@@ -1288,6 +1621,17 @@ async def _questao_do_dia(serie: str = "questao", hora: str | None = None) -> No
         return
     _GERANDO.add(marca)
     try:
+        if serie == eugenia.SERIE:
+            # investigação documental: anda sozinha, uma peça por horário
+            pronto = await asyncio.to_thread(eugenia.publicar_slot, hora or eugenia.HORARIO)
+            if pronto:
+                print(f"[eugenia] T{pronto['temporada']} ep {pronto['episodio']} na fila", flush=True)
+            return
+        if ausencia.ativa():
+            trocado = await asyncio.to_thread(ausencia.publicar_slot)
+            if trocado:
+                print(f"[{serie}] ausência ativa: slot virou pedido de informação", flush=True)
+            return
         pronto = await questao.do_dia(serie=serie, hora=hora)
         if pronto:
             print(f"[{serie}] agendada: {pronto['pergunta'][:60]}", flush=True)
@@ -1295,6 +1639,27 @@ async def _questao_do_dia(serie: str = "questao", hora: str | None = None) -> No
         print(f"[{serie}] não deu para montar a edição do dia: {exc}", flush=True)
     finally:
         _GERANDO.discard(serie)
+
+
+async def _comercial(hora: str) -> None:
+    """Intervalo comercial do horário fixo: monta a peça e põe na fila."""
+    if (os.environ.get("COMERCIAL_AUTO") or "1").strip() == "0":
+        return
+    marca = f"comercial:{hora}"
+    if marca in _GERANDO:
+        return
+    _GERANDO.add(marca)
+    try:
+        if ausencia.ativa():
+            print(f"[comercial] {hora} suspenso: ausência ativa", flush=True)
+            return
+        pronto = await asyncio.to_thread(comercial.do_comercial, hora)
+        if pronto:
+            print(f"[comercial] {hora} na fila: {pronto['peca']}", flush=True)
+    except Exception as exc:
+        print(f"[comercial] {hora} não deu: {exc}", flush=True)
+    finally:
+        _GERANDO.discard(marca)
 
 
 @app.post("/painel/chamado")
@@ -1442,14 +1807,18 @@ async def painel_acao_post(request: Request) -> dict:
 
 async def _subir_imagem(arquivo: UploadFile) -> str:
     """Sobe a foto para o bucket público 'posts' do Supabase e devolve a URL."""
+    if not (arquivo.content_type or "").startswith("image/"):
+        raise HTTPException(status_code=415, detail="só imagem entra aqui")
+    conteudo = await arquivo.read()
+    if not conteudo:
+        raise HTTPException(status_code=400, detail="arquivo vazio")
+    if len(conteudo) > LIMITE_IMAGEM:
+        raise HTTPException(status_code=413, detail="imagem maior que 10 MB")
     url = (os.environ.get("SUPABASE_URL") or "").strip().rstrip("/")
     chave = (os.environ.get("SUPABASE_KEY") or "").strip()
     if not (url and chave):
         raise HTTPException(status_code=503, detail="Supabase não configurado — cole a URL da imagem")
-    conteudo = await arquivo.read()
-    if not conteudo:
-        raise HTTPException(status_code=400, detail="arquivo vazio")
-    nome = f"{int(time.time())}-{(arquivo.filename or 'foto').replace(' ', '_')}"
+    nome = f"{int(time.time())}-{Path(arquivo.filename or 'foto').name.replace(' ', '_')}"
     cabecalhos = {"apikey": chave, "Authorization": f"Bearer {chave}", "Content-Type": arquivo.content_type or "image/jpeg"}
     subida = await _http.post(f"{url}/storage/v1/object/posts/{nome}", headers=cabecalhos, content=conteudo)
     if subida.status_code == 404 or "Bucket not found" in subida.text:
@@ -1479,6 +1848,222 @@ async def painel_upload_imagem(request: Request, arquivo: UploadFile) -> dict:
     return {"ok": True, "url": url}
 
 
+@app.api_route("/painel/videos", methods=["GET", "POST"])
+async def painel_videos(request: Request) -> dict:
+    """Acervo do autor: ele sobe o vídeo pelo celular e os agentes leem depois."""
+    if not _autorizado(request):
+        raise HTTPException(status_code=403, detail="chave invalida")
+    if request.method == "POST":
+        formulario = await request.form()
+        arquivo = formulario.get("video")
+        if arquivo is None or not hasattr(arquivo, "read"):
+            return {"ok": False, "erro": "manda o arquivo no campo video"}
+        conteudo = await arquivo.read()
+        if len(conteudo) > LIMITE_VIDEO:
+            return {"ok": False, "erro": "vídeo maior que 200 MB"}
+        nome = Path(getattr(arquivo, "filename", "") or "video.mp4").name
+        if Path(nome).suffix.lower() not in EXTENSOES_VIDEO:
+            return {"ok": False, "erro": "formato de vídeo não aceito"}
+        pasta = Path("videos_entrada")
+        pasta.mkdir(exist_ok=True)
+        destino = pasta / nome
+        destino.write_bytes(conteudo)
+        item = await asyncio.to_thread(
+            autor.enviar, str(destino), formulario.get("titulo") or "",
+            formulario.get("descricao") or "", formulario.get("tags") or "",
+            formulario.get("gravado_em") or "",
+        )
+        destino.unlink(missing_ok=True)
+        return {"ok": True, "video": item}
+    return {"ok": True, "videos": await asyncio.to_thread(autor.listar)}
+
+
+@app.api_route("/painel/audios", methods=["GET", "POST"])
+async def painel_audios(request: Request) -> dict:
+    if not _autorizado(request):
+        raise HTTPException(status_code=403, detail="chave invalida")
+    if request.method == "POST":
+        dados = await request.json()
+        if not (dados.get("nome") or "").strip():
+            return {"ok": False, "erro": "o áudio precisa de um nome"}
+        item = await asyncio.to_thread(
+            audios.salvar, dados["nome"], dados.get("link") or "", dados.get("audio_id") or "",
+            dados.get("tags") or "", dados.get("nota") or "", dados.get("usar_em") or "",
+        )
+        return {"ok": True, "audio": item}
+    return {"ok": True, "audios": await asyncio.to_thread(audios.listar)}
+
+
+@app.api_route("/painel/simples", methods=["POST"])
+async def painel_simples(request: Request) -> dict:
+    """O botão de verdade: solta ou recolhe os cachorros, sem mexer em código."""
+    if not _autorizado(request):
+        raise HTTPException(status_code=403, detail="chave invalida")
+    dados = await request.json()
+    acao = (dados.get("acao") or "").strip()
+    if acao == "soltar":
+        await presenca.ausentar()
+        await asyncio.to_thread(emergencia.ativar, "botão do painel")
+        await asyncio.to_thread(emergencia.publicar_agora)
+        await asyncio.to_thread(_postar_pedido)
+        return {"ok": True, "estado": "ausente"}
+    if acao == "recolher":
+        await asyncio.to_thread(emergencia.desativar)
+        await asyncio.to_thread(presenca.retomar)
+        return {"ok": True, "estado": "presente"}
+    return {"ok": False, "erro": "acao desconhecida"}
+
+
+@app.get("/manifest.webmanifest")
+async def manifest() -> Response:
+    corpo = {
+        "id": "/painel",
+        "name": "Painel do Pracinha",
+        "short_name": "Pracinha",
+        "description": "O bot do doutor: conversas, posts, presença e o estudo de caso.",
+        "lang": "pt-BR",
+        "dir": "ltr",
+        "start_url": "/painel",
+        "scope": "/",
+        "display": "standalone",
+        "display_override": ["standalone", "minimal-ui"],
+        "orientation": "portrait-primary",
+        "background_color": "#080c0d",
+        "theme_color": "#080c0d",
+        "categories": ["productivity", "business"],
+        "prefer_related_applications": False,
+        "icons": [
+            {"src": "/icone-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+            {"src": "/icone-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+            {"src": "/icone-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"},
+        ],
+        "shortcuts": [
+            {"name": "Soltar os cachorros", "url": "/painel#emergencia"},
+            {"name": "Conversas", "url": "/painel#conversas"},
+            {"name": "Presença", "url": "/painel#presenca"},
+        ],
+    }
+    return Response(json.dumps(corpo), media_type="application/manifest+json")
+
+
+@app.get("/sw.js")
+async def service_worker() -> Response:
+    """Deixa o painel abrir mesmo com o servidor acordando."""
+    corpo = (
+        "const CACHE='pracinha-v1';"
+        "self.addEventListener('install',e=>self.skipWaiting());"
+        "self.addEventListener('activate',e=>self.clients.claim());"
+        "self.addEventListener('fetch',e=>{"
+        "if(e.request.method!=='GET')return;"
+        "e.respondWith(fetch(e.request).catch(()=>caches.match(e.request)));"
+        "});"
+    )
+    return Response(corpo, media_type="application/javascript")
+
+
+@app.get("/icone-{tamanho}.png")
+async def icone(tamanho: int) -> Response:
+    from io import BytesIO
+
+    from PIL import Image, ImageDraw
+
+    lado = 512 if tamanho >= 512 else 192
+    verde = "#35d07f"
+    traco = max(4, lado // 40)
+    imagem = Image.new("RGB", (lado, lado), "#080c0d")
+    desenho = ImageDraw.Draw(imagem)
+    margem = lado // 6
+    desenho.rounded_rectangle(
+        [margem, margem, lado - margem, lado - margem - lado // 12],
+        radius=lado // 10, outline=verde, width=traco,
+    )
+    olho_y = lado // 3
+    desenho.rounded_rectangle(
+        [lado // 3 - lado // 8, olho_y, lado // 3 + lado // 24, olho_y + lado // 12],
+        radius=lado // 60, fill=verde,
+    )
+    desenho.rounded_rectangle(
+        [lado - lado // 3 - lado // 24, olho_y, lado - lado // 3 + lado // 8, olho_y + lado // 12],
+        radius=lado // 60, fill=verde,
+    )
+    desenho.line([lado // 3, lado // 3 + lado // 12, lado // 3 + lado // 5, lado // 3 + lado // 12 - lado // 40],
+                 fill=verde, width=traco)
+    desenho.line([lado - lado // 3, lado // 3 + lado // 12, lado - lado // 3 - lado // 5, lado // 3 + lado // 12 - lado // 40],
+                 fill=verde, width=traco)
+    boca_y = lado - margem - lado // 6
+    desenho.line([lado // 3, boca_y, lado - lado // 3, boca_y], fill=verde, width=traco)
+    for passo in range(3):
+        x = lado // 3 + passo * (lado // 6)
+        desenho.line([x, boca_y, x, boca_y + lado // 22], fill=verde, width=traco)
+    desenho.line([lado // 2, margem, lado // 2, margem - lado // 24], fill=verde, width=traco)
+    buffer = BytesIO()
+    imagem.save(buffer, format="PNG")
+    return Response(buffer.getvalue(), media_type="image/png")
+
+
+@app.api_route("/painel/emergencia", methods=["GET", "POST"])
+async def painel_emergencia(request: Request) -> dict:
+    if not _autorizado(request):
+        raise HTTPException(status_code=403, detail="chave invalida")
+    if request.method == "POST":
+        dados = await request.json()
+        acao = (dados.get("acao") or "").strip()
+        if acao == "ativar":
+            await asyncio.to_thread(emergencia.ativar, dados.get("motivo") or "")
+            await asyncio.to_thread(emergencia.publicar_agora)
+        elif acao == "desativar":
+            await asyncio.to_thread(emergencia.desativar)
+        elif acao == "publicar":
+            await asyncio.to_thread(emergencia.publicar_agora)
+        elif acao == "testar":
+            return {"ok": True, **await asyncio.to_thread(emergencia.diagnostico)}
+        elif acao == "reiniciar":
+            return {"ok": True, **await asyncio.to_thread(emergencia.reiniciar)}
+        else:
+            return {"ok": False, "erro": "acao desconhecida"}
+    return {"ok": True, **await asyncio.to_thread(emergencia.estado)}
+
+
+@app.get("/painel/zap")
+async def painel_zap(request: Request) -> dict:
+    """Teste do aviso no WhatsApp: mostra qual canal entregou."""
+    if not _autorizado(request):
+        raise HTTPException(status_code=403, detail="chave invalida")
+    return await alerta.testar()
+
+
+@app.api_route("/painel/presenca", methods=["GET", "POST"])
+async def painel_presenca(request: Request) -> dict:
+    if not _autorizado(request):
+        raise HTTPException(status_code=403, detail="chave invalida")
+    if request.method == "POST":
+        dados = await request.json()
+        acao = (dados.get("acao") or "").strip()
+        if acao == "verificar":
+            await presenca.verificar(forcar=True)
+        elif acao == "lembrar":
+            await presenca.lembrar()
+        elif acao == "encerrar":
+            presenca.encerrar(dados.get("motivo") or "")
+        elif acao == "retomar":
+            presenca.retomar()
+        elif acao == "publicar":
+            await asyncio.to_thread(presenca.publicar_aviso)
+        elif acao == "configurar":
+            presenca.configurar(
+                frequencia_dias=dados.get("frequencia_dias") or presenca.CONFIG_PADRAO["frequencia_dias"],
+                hora=dados.get("hora") or presenca.CONFIG_PADRAO["hora"],
+                fuso=dados.get("fuso") or presenca.CONFIG_PADRAO["fuso"],
+                prazo_horas=dados.get("prazo_horas") or presenca.CONFIG_PADRAO["prazo_horas"],
+                intervalo_lembrete_horas=dados.get("intervalo_lembrete_horas")
+                or presenca.CONFIG_PADRAO["intervalo_lembrete_horas"],
+                tentativas=dados.get("tentativas") or presenca.CONFIG_PADRAO["tentativas"],
+            )
+        else:
+            return {"ok": False, "erro": "acao desconhecida"}
+    return {"ok": True, **await asyncio.to_thread(presenca.estado)}
+
+
 @app.get("/painel/link-do-manual")
 async def painel_link_do_manual(request: Request) -> dict:
     if not _autorizado(request):
@@ -1501,6 +2086,44 @@ async def painel_dados(request: Request) -> dict:
         return await painel.raio_x_resumido()
     if tipo == "nuvem":
         return {"nuvem": await asyncio.to_thread(nuvem.resumo)}
+    if tipo == "votos":
+        return {"votos": await asyncio.to_thread(votos.resumo)}
+    if tipo == "central":
+        return await central()
+    if tipo == "agenda":
+        return await agenda_do_autor()
+    if tipo == "emergencia":
+        return await asyncio.to_thread(emergencia.estado)
+    if tipo == "presenca":
+        return {
+            **await asyncio.to_thread(presenca.estado),
+            **await asyncio.to_thread(ausencia.resumo),
+            **(await asyncio.to_thread(tese.tese)),
+        }
+    if tipo == "guarda":
+        return await asyncio.to_thread(guarda.relatorio)
+    if tipo == "tese":
+        return {
+            "secoes": [{"secao": s["secao"], "palavras": s.get("palavras")}
+                       for s in await asyncio.to_thread(tese.secoes)],
+            "resumo": await asyncio.to_thread(tese.tese),
+        }
+    if tipo == "arco":
+        return {
+            "arco": await asyncio.to_thread(arco.plano),
+            "linha": await asyncio.to_thread(arco.resumo),
+            "problemas": await asyncio.to_thread(arco.confere),
+        }
+    if tipo == "videos":
+        return {"videos": await asyncio.to_thread(autor.listar),
+                "audios": await asyncio.to_thread(audios.listar),
+                "classica": await asyncio.to_thread(musica.listar)}
+    if tipo == "ausencia":
+        return await asyncio.to_thread(ausencia.resumo)
+    if tipo == "eugenia":
+        return await asyncio.to_thread(eugenia.resumo)
+    if tipo == "desafios":
+        return {"desafios": await asyncio.to_thread(desafios.resumo)}
     if tipo == "posts":
         return {
             "series": [
@@ -1510,7 +2133,124 @@ async def painel_dados(request: Request) -> dict:
     if tipo == "chamados":
         pendentes = await painel.fila_de_gente()
         return {"chamados": pendentes, "abertos": len(pendentes)}
+    if tipo == "inspecao":
+        return await asyncio.to_thread(inspecao.resumo)
+    if tipo == "mascote":
+        try:
+            fila = await painel.fila_de_gente()
+        except Exception:
+            fila = []
+        cara = await asyncio.to_thread(mascote.do_sistema, len(fila))
+        return {"mascote": cara, "svg": mascote.svg(cara["cor"], cara["estado"], 64)}
     return await painel.resumo()
+
+
+async def agenda_do_autor() -> dict:
+    """Reuniões, horários livres e configuração da agenda, do jeito que o painel lê."""
+    conf = await asyncio.to_thread(reunioes.config)
+    reunioes_lista = await asyncio.to_thread(reunioes.listar)
+    hoje = datetime.now(reunioes.FUSO).date()
+    dias = []
+    for adianta in range(0, 14):
+        dia = hoje + timedelta(days=adianta)
+        if not await asyncio.to_thread(reunioes.dia_util, dia):
+            continue
+        dias.append(
+            {
+                "dia": dia.isoformat(),
+                "rotulo": f"{reunioes.DIAS[dia.weekday()]} {dia.strftime('%d/%m')}",
+                "livres": await asyncio.to_thread(reunioes.livres, dia),
+                "ocupados": await asyncio.to_thread(reunioes.ocupados, dia),
+            }
+        )
+    return {
+        "reunioes": reunioes_lista,
+        "config": conf,
+        "dias": dias[:8],
+        "tabela_pronta": await asyncio.to_thread(reunioes.tabela_pronta),
+        "sem_aviso": len(await asyncio.to_thread(reunioes.sem_aviso)),
+    }
+
+
+@app.post("/painel/replica")
+async def painel_replica(request: Request) -> dict:
+    if not _autorizado(request):
+        raise HTTPException(status_code=403, detail="chave invalida")
+    try:
+        resultado = await questao.do_replica()
+    except Exception as erro:
+        return {"ok": False, "erro": str(erro)[:160]}
+    if resultado is None:
+        return {"ok": False, "erro": "nenhum desafio pendente"}
+    return {"ok": True, "quando": resultado["post"]["quando"], "imagem": resultado["imagem"]}
+
+
+@app.post("/painel/agenda")
+async def painel_agenda(request: Request) -> dict:
+    if not _autorizado(request):
+        raise HTTPException(status_code=403, detail="chave invalida")
+    dados = await request.json()
+    acao = (dados.get("acao") or "").strip()
+    try:
+        if acao == "cancelar":
+            await asyncio.to_thread(reunioes.cancelar, str(dados.get("id") or ""))
+        elif acao == "alterar":
+            await asyncio.to_thread(reunioes.alterar, str(dados.get("id") or ""), str(dados.get("dia") or ""), str(dados.get("hora") or ""))
+        elif acao == "avisar":
+            for r in await asyncio.to_thread(reunioes.listar, "", "confirmed"):
+                if r.get("id") == dados.get("id"):
+                    await reunioes.avisar(r)
+        elif acao == "avisar_pendentes":
+            await reunioes.avisar_pendentes()
+        elif acao == "config":
+            campos = {k: dados.get(k) for k in ("dias", "inicio", "fim", "preferidos", "duracao", "intervalo") if dados.get(k) is not None}
+            if "dias" in campos:
+                campos["dias"] = [int(d) for d in campos["dias"]]
+            if "duracao" in campos:
+                campos["duracao"] = max(10, min(180, int(campos["duracao"])))
+            if "intervalo" in campos:
+                campos["intervalo"] = max(0, min(120, int(campos["intervalo"])))
+            await asyncio.to_thread(reunioes.salvar_config, campos)
+        elif acao == "bloquear":
+            await asyncio.to_thread(reunioes.bloquear, str(dados.get("dia") or ""), str(dados.get("motivo") or ""))
+        elif acao == "desbloquear":
+            await asyncio.to_thread(reunioes.desbloquear, str(dados.get("dia") or ""))
+        else:
+            return {"ok": False, "erro": "ação desconhecida"}
+    except reunioes.Conflito as erro:
+        return {"ok": False, "erro": str(erro)}
+    except Exception as erro:
+        return {"ok": False, "erro": str(erro)[:160]}
+    return {"ok": True, "agenda": await agenda_do_autor()}
+
+
+async def central() -> dict:
+    """Tudo o que o dono precisa ver de uma vez: situação, limites, pesquisa e placar."""
+    estado = await painel.resumo()
+    return {
+        "status": {"bot": estado.get("bot"), "pessoas": estado.get("pessoas"), "ultima": estado.get("ultima")},
+        "fila": len(posts.fila()),
+        "publicados": len(posts.publicados()),
+        "acervo": len(posts.publicados()) + len(posts.fila()),
+        "pesquisador": bool((os.environ.get("CF_API_TOKEN") or "").strip()),
+        "autonomia": await asyncio.to_thread(autonomia.resumo),
+        "votos": await asyncio.to_thread(votos.resumo),
+        "orientacoes": await asyncio.to_thread(orientacoes.listar, 10),
+        "pesquisas": await asyncio.to_thread(pesquisador.ultimos, 5),
+        "desafios": await asyncio.to_thread(desafios.resumo),
+    }
+
+
+@app.post("/painel/orientar")
+async def painel_orientar(request: Request) -> dict:
+    if not _autorizado(request):
+        raise HTTPException(status_code=403, detail="chave invalida")
+    corpo = await request.json()
+    try:
+        item = orientacoes.guardar(str(corpo.get("texto") or ""), str(corpo.get("serie") or ""))
+    except ValueError as erro:
+        return {"ok": False, "erro": str(erro)}
+    return {"ok": True, "orientacao": item}
 
 
 @app.post("/painel/testar-alerta")
@@ -1539,6 +2279,54 @@ async def verify(request: Request) -> Response:
     return _verify(request)
 
 
+@app.get("/whatsapp")
+async def whatsapp_verify(request: Request) -> Response:
+    """Verificação do webhook do WhatsApp Cloud API (mesmo app da Meta)."""
+    params = request.query_params
+    esperado = (os.environ.get("WA_VERIFY_TOKEN") or os.environ.get("META_VERIFY_TOKEN") or "").strip()
+    if params.get("hub.mode") == "subscribe" and esperado and hmac.compare_digest(
+        (params.get("hub.verify_token") or "").strip(), esperado
+    ):
+        return Response(params.get("hub.challenge", ""), media_type="text/plain")
+    raise HTTPException(status_code=403, detail="verify token invalido")
+
+
+@app.post("/whatsapp")
+async def whatsapp_webhook(request: Request) -> dict:
+    """Resposta do criador no WhatsApp: alimenta o protocolo de presença."""
+    corpo = await request.body()
+    segredo = (os.environ.get("APP_SECRET") or "").strip()
+    if not segredo:
+        raise HTTPException(status_code=503, detail="APP_SECRET não configurado")
+    assinatura = request.headers.get("x-hub-signature-256") or ""
+    if not _assinatura_valida(corpo, assinatura, segredo):
+        raise HTTPException(status_code=403, detail="assinatura invalida")
+    try:
+        dados = json.loads(corpo or b"{}")
+    except Exception:
+        return {"ok": False}
+    for entrada in dados.get("entry") or []:
+        for mudanca in entrada.get("changes") or []:
+            valor = mudanca.get("value") or {}
+            for mensagem in valor.get("messages") or []:
+                texto = ((mensagem.get("text") or {}).get("body") or "").strip()
+                if mensagem.get("type") != "text" or not texto:
+                    continue
+                await _tratar_whatsapp(texto, str(mensagem.get("from") or ""))
+    return {"ok": True}
+
+
+async def _tratar_whatsapp(texto: str, numero: str) -> None:
+    resultado = await asyncio.to_thread(presenca.registrar_resposta, texto, numero)
+    if resultado.get("autorizado"):
+        await alerta.mandar("Presença registrada", resultado["resposta"], chave=f"presenca:resp:{int(time.time())}")
+        print(f"[presenca] resposta registrada: {resultado['estado']}", flush=True)
+    else:
+        # número de terceiro: pode ser notícia, então entra no arquivo da ausência
+        ausencia.anotar_mensagem(texto, numero, canal="whatsapp")
+        print(f"[presenca] resposta de numero nao autorizado: {numero}", flush=True)
+
+
 def _assinatura_valida(corpo: bytes, cabecalho: str, segredo: str) -> bool:
     esperado = "sha256=" + hmac.new(segredo.encode(), corpo, hashlib.sha256).hexdigest()
     return hmac.compare_digest(esperado, cabecalho)
@@ -1546,17 +2334,17 @@ def _assinatura_valida(corpo: bytes, cabecalho: str, segredo: str) -> bool:
 
 @app.post("/webhook")
 async def webhook(request: Request) -> dict:
+    corpo = await request.body()
+    segredo = (os.environ.get("APP_SECRET") or "").strip()
+    if not segredo:
+        raise HTTPException(status_code=503, detail="APP_SECRET não configurado")
+    if not _assinatura_valida(corpo, request.headers.get("X-Hub-Signature-256", ""), segredo):
+        raise HTTPException(status_code=403, detail="assinatura invalida")
     try:
         await _processar_agenda()
         await _processar_posts()
     except Exception as exc:
         print(f"[agenda] falha ao processar no webhook: {exc}", flush=True)
-    corpo = await request.body()
-    segredo = (os.environ.get("APP_SECRET") or "").strip()
-    if segredo:
-        cabecalho = request.headers.get("X-Hub-Signature-256", "")
-        if not _assinatura_valida(corpo, cabecalho, segredo):
-            raise HTTPException(status_code=403, detail="assinatura invalida")
     body = json.loads(corpo or b"{}")
     for entry in body.get("entry", []):
         account_id = entry.get("id") or os.environ.get("IG_ID", "me")

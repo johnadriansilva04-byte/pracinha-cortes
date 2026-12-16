@@ -38,12 +38,13 @@ def test_catalogo_so_tem_dominio_publico():
 
 
 def test_temporada_sai_em_ordem_e_sem_repetir(limpo):
+    total = len(cinema.temporada())
     vistos = []
-    for _ in range(len(cinema.FILMES)):
+    for _ in range(total):
         passo = cinema.proximo_episodio()
         vistos.append(passo["episodio"])
         cinema.marcar_episodio(passo["episodio"])
-    assert vistos == [1, 2, 3, 4, 5]
+    assert vistos == list(range(1, total + 1))
     assert cinema.proximo_episodio() is None
 
 
@@ -73,7 +74,7 @@ def test_sem_corte_pronto_vai_o_card_e_o_pedido_fica_na_fila(limpo):
     assert pronto["corte"]
     assert posts.listar()[0]["quando"].endswith("02:00:00-03:00")
     assert len(cortes.pendentes()) == 1
-    assert "Comente a frase da série: Imagem antiga é prova, não saudade." in posts.listar()[0]["legenda"]
+    assert "Comenta a palavra ARQUIVO" in posts.listar()[0]["legenda"]
 
 
 def test_cinema_nao_repete_no_mesmo_dia(limpo):
@@ -119,8 +120,8 @@ def test_vinheta_gruda_na_frente_do_video(tmp_path, monkeypatch):
 
     import vinheta
 
-    if not shutil.which("ffmpeg"):
-        pytest.skip("sem ffmpeg nesta máquina")
+    if not (shutil.which("ffmpeg") and shutil.which("ffprobe")):
+        pytest.skip("sem ffmpeg/ffprobe nesta máquina")
     origem = tmp_path / "conteudo.mp4"
     subprocess.run(
         ["ffmpeg", "-y", "-f", "lavfi", "-i", "testsrc=size=720x1280:rate=30", "-t", "3",

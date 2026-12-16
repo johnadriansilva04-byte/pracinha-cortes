@@ -185,16 +185,29 @@ def fila() -> list[dict]:
     )
 
 
+def _instante(texto: str, fuso) -> datetime | None:
+    """Horário gravado pode vir com outro fuso: comparar como texto erra a conta."""
+    try:
+        quando = datetime.fromisoformat(str(texto))
+    except ValueError:
+        return None
+    return quando.replace(tzinfo=fuso) if quando.tzinfo is None else quando.astimezone(fuso)
+
+
 def pendentes(agora: datetime | None = None) -> list[dict]:
     base = agora or _agora()
-    limite = base.isoformat(timespec="seconds")
-    prontos = [i for i in fila() if i.get("quando") and i["quando"] <= limite]
+    fuso = base.tzinfo
+    prontos = []
+    for item in fila():
+        instante = _instante(item.get("quando") or "", fuso) if item.get("quando") else None
+        if instante and instante <= base:
+            prontos.append(item)
     travados = base - timedelta(minutes=15)
     for item in _ler():
         if item.get("status") != "publicando":
             continue
-        reservado = item.get("reservado_em") or ""
-        if reservado and reservado <= travados.isoformat(timespec="seconds"):
+        reservado = _instante(item.get("reservado_em") or "", fuso) if item.get("reservado_em") else None
+        if reservado and reservado <= travados:
             prontos.append(item)
     return prontos
 
@@ -222,6 +235,43 @@ def por_id(post_id: str) -> dict | None:
     return None
 
 
+def _com_rodape(legenda: str, serie: str) -> str:
+    """Legenda curta: o texto, o pedido da palavra, o convite e as etiquetas. Só isso."""
+    if serie in ("ausencia", "emergencia"):
+        return legenda
+    try:
+        import series as series_module
+
+        blocos = [
+            series_module.pedido_de_palavra(serie),
+            _convite(serie),
+            series_module.gancho_do_caso(serie),
+            " ".join(series_module.hashtags(serie)),
+        ]
+    except Exception:
+        blocos = []
+    for bloco in blocos:
+        if bloco and bloco.lower() not in (legenda or "").lower():
+            legenda = f"{legenda.rstrip()}\n\n{bloco}"
+    return legenda
+
+
+def _convite(serie: str) -> str:
+    """O convite para conferir o acervo, que é o que separa o Pracinha de um post qualquer."""
+    if serie not in ("questao", "cinema", "brasil", "guerra", "eugenia"):
+        return ""
+    try:
+        import eugenia
+
+        return eugenia.pedido_de_auditoria()
+    except Exception:
+        return ""
+
+
+def _sem_espaco(texto: str) -> str:
+    return " ".join((texto or "").split()).lower()
+
+
 def agendar(imagem: str, legenda: str, quando: str | None = None, serie: str = "") -> dict:
     """Entra na fila. Sem horário, pega o próximo slot livre."""
     with _TRAVA:
@@ -229,8 +279,23 @@ def agendar(imagem: str, legenda: str, quando: str | None = None, serie: str = "
 
 
 def _agendar(imagem: str, legenda: str, quando: str | None, serie: str = "") -> dict:
+    corpo = _sem_espaco(legenda)[:160]
+    legenda = _com_rodape(legenda, serie)
+    if quando:
+        instante = _instante(quando, _agora().tzinfo)
+        quando = instante.isoformat(timespec="seconds") if instante else quando
     # Post já publicado (ou já na fila) não volta: a série não repete conteúdo.
     repetido = [i for i in _ler() + _ler_publicados() if i.get("imagem") == imagem]
+    if not repetido and serie not in ("emergencia",) and corpo:
+        recente = _agora() - timedelta(hours=24)
+        for item in _ler() + _ler_publicados():
+            # o rodapé muda de série para série; o corpo do texto é que não pode repetir
+            if not _sem_espaco(item.get("legenda") or "").startswith(corpo):
+                continue
+            quando = _instante(item.get("quando") or item.get("publicado_em") or "", _agora().tzinfo)
+            if quando and quando >= recente:
+                repetido = [item]
+                break
     if repetido:
         estado = "já foi publicado" if repetido[0].get("status") == "publicado" else "já está na fila"
         raise ValueError(f"essa imagem {estado}")
@@ -317,6 +382,13 @@ def marcar_publicado(post_id: str) -> None:
         historico = [i for i in _ler_publicados() if i.get("id") != post_id]
         historico.append(alvo)
         _gravar_publicados(historico[-500:])
+        # o teto do dia conta o que saiu, não o que entrou na fila
+        try:
+            import autonomia
+
+            autonomia.registrar("videos" if (alvo.get("imagem") or "").endswith(".mp4") else "posts")
+        except Exception:
+            pass
 
 
 def marcar_erro(post_id: str, erro: str) -> None:

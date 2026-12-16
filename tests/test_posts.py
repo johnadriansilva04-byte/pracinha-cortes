@@ -9,6 +9,8 @@ from fastapi.testclient import TestClient
 
 import app as app_module
 import posts
+import questao
+import series
 
 
 @pytest.fixture
@@ -224,10 +226,10 @@ def test_tique_posts_exige_chave_quando_configurada(client_posts, monkeypatch):
     assert client_posts.get("/tique/posts?chave=tique-segredo").status_code == 200
 
 
-def test_tique_posts_sem_segredo_so_publica_o_que_venceu(client_posts, monkeypatch):
-    """Sem POSTS_SEGREDO o tique é aberto: ele só publica post cuja hora já passou."""
-    monkeypatch.delenv("POSTS_SEGREDO", raising=False)
-    resposta = client_posts.get("/tique/posts")
+def test_tique_posts_com_segredo_so_publica_o_que_venceu(client_posts, monkeypatch):
+    """Com segredo certo, o tique só publica post cuja hora já passou."""
+    monkeypatch.setenv("POSTS_SEGREDO", "s" * 24)
+    resposta = client_posts.get("/tique/posts?chave=" + "s" * 24)
     assert resposta.status_code == 200
     assert resposta.json()["pendentes"] == 0
 
@@ -456,16 +458,20 @@ def test_publicou_avisa_o_doutor_com_o_arquivo_e_a_legenda(monkeypatch, fila):
     async def fake_pagina(_item):
         return "fb"
 
-    async def fake_midia(link, legenda="", tipo="video"):
-        enviados.append((link, legenda, tipo))
-        return True
+    async def fake_aviso(titulo, detalhe="", chave="geral", dica=""):
+        enviados.append((titulo, detalhe, dica))
+        return "callmebot"
 
     monkeypatch.setattr(app_module, "_publicar_post", fake_post)
     monkeypatch.setattr(app_module, "_publicar_na_pagina", fake_pagina)
-    monkeypatch.setattr(app_module.alerta, "mandar_midia", fake_midia)
+    monkeypatch.setattr(app_module.alerta, "mandar", fake_aviso)
     asyncio.run(app_module._processar_posts())
 
-    assert enviados == [("https://x.test/reel3.mp4", "legenda do reel", "video")]
+    assert len(enviados) == 1
+    titulo, detalhe, dica = enviados[0]
+    assert titulo == "Saiu na rua."
+    assert posts._com_rodape("legenda do reel", "reversa")[:600] in detalhe
+    assert "https://x.test/reel3.mp4" in dica
     assert posts.por_id(item["id"])["status"] == "publicado"
 
 
@@ -475,16 +481,15 @@ def test_endpoint_de_aviso_manda_o_ultimo_publicado(client_posts, monkeypatch, f
     posts.marcar_publicado(alvo["id"])
     enviados = []
 
-    async def fake_midia(link, legenda="", tipo="video"):
-        enviados.append((link, tipo))
-        return True
+    async def fake_aviso(titulo, detalhe="", chave="geral", dica=""):
+        enviados.append((dica, titulo))
+        return "callmebot"
 
-    monkeypatch.setattr(app_module.alerta, "mandar_midia", fake_midia)
+    monkeypatch.setattr(app_module.alerta, "mandar", fake_aviso)
     r = client_posts.post("/painel/avisar?chave=segredo")
     assert r.status_code == 200
     assert r.json()["ok"] is True
-    assert enviados and enviados[0][0] == "https://x.test/ultimo.png"
-    assert enviados[0][1] == "image"
+    assert enviados and "https://x.test/ultimo.png" in enviados[0][0]
 
 
 def test_criar_post_pelo_painel_aceita_a_serie(client_posts, fila):
@@ -561,3 +566,35 @@ def test_limpeza_apaga_so_depois_de_avisar_e_esperar(monkeypatch, fila):
     assert app._limpar_publicados() == 1
     assert apagados == [link]
     assert posts.por_id(novo["id"]) is None or posts.publicados()[0].get("arquivado") is True
+
+
+def test_texto_igual_nao_entra_duas_vezes_na_fila(tmp_path, monkeypatch):
+    posts.ARQUIVO = tmp_path / "posts.jsonl"
+    posts.PUBLICADOS = tmp_path / "publicados.jsonl"
+    monkeypatch.setattr(posts, "_ler_de", lambda objeto, arquivo: posts._ler_local(arquivo))
+
+    posts.agendar("https://x/1.png", "mesma legenda do post", serie="cinema")
+    with pytest.raises(ValueError, match="já"):
+        posts.agendar("https://x/2.png", "mesma   legenda do post", serie="brasil")
+
+
+def test_rodape_do_card_nao_mostra_url():
+    assert "onrender" not in questao.RODAPE
+    assert "http" not in questao.RODAPE
+
+
+def test_resposta_sem_link_nao_inventa_endereco():
+    texto = series.resposta("questao", "")
+    assert "onrender" not in texto and "http" not in texto
+    assert "Método Pracinha" in texto
+
+
+def test_toda_legenda_do_caso_convida_a_auditar(fila, monkeypatch):
+    monkeypatch.delenv("SUPABASE_URL", raising=False)
+    legenda = posts._com_rodape("O caso da eugenia burocrática.", "eugenia")
+    assert "zenodo.24755871" in legenda
+
+
+def test_aviso_de_ausencia_nao_leva_o_convite(fila, monkeypatch):
+    legenda = posts._com_rodape("Estou sumido.", "ausencia")
+    assert "zenodo" not in legenda

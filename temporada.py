@@ -7,6 +7,7 @@ import uuid
 import httpx
 
 import brain
+import orientacoes
 import series
 
 COFRE, OBJETO = "docs", "questoes.json"
@@ -89,6 +90,22 @@ def proximo_episodio(serie: str) -> int:
     return int(_ler().get(f"episodios:{serie}") or 0) + 1
 
 
+def total(serie: str) -> int:
+    """Quantos episódios a temporada tem. Zero quer dizer temporada aberta, sem fim."""
+    return int(_ler().get(f"total:{serie}") or 0)
+
+
+def definir_total(serie: str, quantos: int) -> None:
+    dados = _ler()
+    dados[f"total:{serie}"] = int(quantos)
+    _gravar(dados)
+
+
+def acabou(serie: str) -> bool:
+    limite = total(serie)
+    return bool(limite) and proximo_episodio(serie) > limite
+
+
 def guardados(serie: str) -> list[dict]:
     """Episódios já planejados e ainda não usados."""
     return list(_ler().get(f"temporada:{serie}") or [])
@@ -129,6 +146,9 @@ async def planejar(serie: str, quantos: int = 5) -> list[dict]:
     pedido = PLANO.format(
         kicker=series.dados(serie)["kicker"], proximo=proximo, historico=historico, quantos=quantos
     )
+    recado = orientacoes.ultima(serie)
+    if recado:
+        pedido = f"{pedido}\n\nORIENTAÇÃO DO DONO PARA ESTA SÉRIE: {recado}"
     resposta = await modelo.chat.completions.create(
         model=nome,
         temperature=0.8,

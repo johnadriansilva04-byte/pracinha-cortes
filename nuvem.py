@@ -95,15 +95,22 @@ def apagar_link(link: str, cofre: str = COFRE) -> bool:
     return apagar([nome], cofre) if nome else False
 
 
-def abrir_espaco(mb: float = 0, cofre: str = COFRE) -> float:
-    """Apaga os arquivos mais antigos até caber o que vai subir. Devolve o uso depois."""
+def abrir_espaco(mb: float = 0, cofre: str = COFRE, protegidos: set[str] | None = None) -> float:
+    """Apaga os arquivos mais antigos até caber o que vai subir. Devolve o uso depois.
+
+    `protegidos` são os nomes que a fila de posts ainda vai usar: apagar um deles
+    transforma o post programado em publicação sem imagem.
+    """
     alvo = LIMITE_MB * FOLGA - max(mb, 0)
     usado = uso_mb(cofre)
     if usado <= alvo:
         return usado
+    guardados = protegidos or set()
     for item in listar(cofre):
         if usado <= alvo:
             break
+        if item.get("name") in guardados:
+            continue
         tamanho = int((item.get("metadata") or {}).get("size") or 0) / (1024 * 1024)
         if apagar([item["name"]], cofre):
             usado = round(usado - tamanho, 2)

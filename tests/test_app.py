@@ -17,7 +17,7 @@ def client(monkeypatch):
     monkeypatch.delenv("MODEL_API_KEY", raising=False)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.delenv("FALLBACK_REPLY", raising=False)
-    monkeypatch.delenv("APP_SECRET", raising=False)
+    monkeypatch.setenv("APP_SECRET", "segredo-de-teste-1234567890")
     monkeypatch.delenv("SUPABASE_URL", raising=False)
     monkeypatch.delenv("SUPABASE_KEY", raising=False)
     monkeypatch.setattr(app_module, "_seen_mids", type(app_module._seen_mids)())
@@ -125,13 +125,20 @@ def test_oauth_callback_stores_token(client, graph_calls, monkeypatch, tmp_path)
 
     monkeypatch.setattr(app_module, "_http", httpx.AsyncClient(transport=httpx.MockTransport(handler)))
 
-    r = client.get("/auth/callback", params={"code": "abc"})
+    monkeypatch.setenv("OAUTH_STATE", "state-do-doutor")
+    r = client.get("/auth/callback", params={"code": "abc", "state": "state-do-doutor"})
     assert r.status_code == 200
     assert token_file.read_text() == "tok-from-meta"
 
 
-def test_oauth_callback_without_code_fails(client):
-    assert client.get("/auth/callback").status_code == 400
+def test_oauth_callback_sem_sessao_e_sem_state_e_recusado(client, monkeypatch):
+    monkeypatch.delenv("OAUTH_STATE", raising=False)
+    assert client.get("/auth/callback", params={"code": "abc"}).status_code == 403
+
+
+def test_oauth_callback_without_code_fails(client, monkeypatch):
+    monkeypatch.setenv("OAUTH_STATE", "state-do-doutor")
+    assert client.get("/auth/callback", params={"state": "state-do-doutor"}).status_code == 400
 
 
 def test_generate_reply_falls_back_without_key(monkeypatch):
@@ -225,7 +232,8 @@ def test_pergunta_de_preco_recebe_orientacao_de_venda(client, graph_calls, monke
     fake_brain(monkeypatch, ["O Dr. John passa os valores."])
     client.post("/webhook", json=dm_payload(mid="mid.preco", text="quanto custa o kit?"))
     assert len(graph_calls) == 1
-    assert "quer comprar ou contratar" in fake_brain.ultimo_extra
+    assert "quer comprar" in fake_brain.ultimo_extra
+    assert "Manual analítico" in fake_brain.ultimo_extra
 
 
 def test_botao_manda_template_com_url(client, monkeypatch):
@@ -348,3 +356,203 @@ def test_painel_exige_chave(client):
     assert resposta.status_code == 200
     assert "Painel do Pracinha" in resposta.text
     assert "pracinha-lab.vercel.app" in resposta.text
+
+
+def test_tique_posts_fecha_quando_nao_tem_segredo(client, monkeypatch):
+    for nome in ("POSTS_SEGREDO", "PAINEL_SENHA", "ADMIN_KEY", "META_VERIFY_TOKEN"):
+        monkeypatch.delenv(nome, raising=False)
+    resposta = client.get("/tique/posts")
+    assert resposta.status_code == 503
+
+
+def test_tique_posts_recusa_chave_errada(client, monkeypatch):
+    monkeypatch.setenv("POSTS_SEGREDO", "s" * 24)
+    assert client.get("/tique/posts?chave=errada").status_code == 403
+
+
+def test_tique_posts_aceita_a_chave_no_cabecalho(client, monkeypatch):
+    monkeypatch.setenv("POSTS_SEGREDO", "s" * 24)
+    resposta = client.get("/tique/posts", headers={"X-Posts-Chave": "s" * 24})
+    assert resposta.status_code == 200
+
+
+def test_tique_posts_usa_a_senha_do_painel_quando_nao_tem_chave_propria(client, monkeypatch):
+    monkeypatch.delenv("POSTS_SEGREDO", raising=False)
+    monkeypatch.setenv("PAINEL_SENHA", "senha-do-painel-1234")
+    resposta = client.get("/tique/posts", headers={"X-Posts-Chave": "senha-do-painel-1234"})
+    assert resposta.status_code == 200
+
+
+def test_o_relogio_do_github_manda_a_chave_do_tique():
+    from pathlib import Path
+
+    fluxo = Path(".github/workflows/despertar.yml").read_text()
+    assert "X-Posts-Chave" in fluxo
+    assert "secrets.POSTS_SEGREDO" in fluxo
+
+
+def test_webhook_recusa_corpo_sem_assinatura(client, monkeypatch):
+    monkeypatch.setenv("APP_SECRET", "a" * 40)
+    resposta = client.post("/webhook", json={"entry": []},
+                           headers={"X-Hub-Signature-256": "sha256=assinatura-errada"})
+    assert resposta.status_code == 403
+
+
+def test_webhook_fecha_quando_falta_app_secret(client, monkeypatch):
+    monkeypatch.delenv("APP_SECRET", raising=False)
+    resposta = client.post("/webhook", json={"entry": []})
+    assert resposta.status_code == 503
+
+
+def test_cookie_do_painel_nao_vale_sem_segredo(monkeypatch):
+    import app as app_module
+
+    for nome in ("APP_SECRET", "PAINEL_SENHA", "ADMIN_KEY", "META_VERIFY_TOKEN", "PAINEL_SEGREDO"):
+        monkeypatch.delenv(nome, raising=False)
+    assert app_module._segredo_cookie() == ""
+    assert app_module._cookie_valido("9999999999.abc") is False
+
+
+def test_upload_de_video_nao_aceita_travessia_de_caminho(client, tmp_path, monkeypatch):
+    import app as app_module
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "videos_entrada").mkdir()
+    destino = tmp_path / "invasor.txt"
+
+    def falso_enviar(*a, **k):
+        return {"ok": True}
+
+    monkeypatch.setattr(app_module.autor, "enviar", falso_enviar)
+    resposta = client.post(
+        "/painel/videos?chave=tok",
+        files={"video": ("../../invasor.txt", b"x", "text/plain")},
+        data={"titulo": "teste"},
+    )
+    assert resposta.json()["ok"] is False
+    assert not destino.exists()
+
+
+def test_upload_de_imagem_recusa_o_que_nao_e_imagem(client):
+    resposta = client.post(
+        "/painel/posts/imagem?chave=tok",
+        files={"arquivo": ("nota.txt", b"x", "text/plain")},
+    )
+    assert resposta.status_code == 415
+
+
+def test_painel_aceita_a_chave_no_cabecalho(client):
+    resposta = client.get("/painel/dados?tipo=posts", headers={"X-Painel-Chave": "tok"})
+    assert resposta.status_code == 200
+
+
+def test_painel_recusa_chave_errada_no_cabecalho(client):
+    resposta = client.get("/painel/dados?tipo=posts", headers={"X-Painel-Chave": "errada"})
+    assert resposta.status_code == 403
+
+
+def test_o_painel_nao_bota_a_senha_na_url():
+    import painel
+
+    fonte = painel.HTML if hasattr(painel, "HTML") else painel.pagina()
+    assert "?chave=" not in fonte
+    assert "X-Painel-Chave" in fonte
+    assert "history.replaceState" in fonte
+
+
+def test_a_documentacao_do_site_fica_fechada(client):
+    assert client.get("/docs").status_code == 404
+    assert client.get("/openapi.json").status_code == 404
+
+
+def test_as_respostas_levam_cabecalhos_de_seguranca(client):
+    r = client.get("/healthz")
+    assert r.headers["X-Content-Type-Options"] == "nosniff"
+    assert r.headers["X-Frame-Options"] == "DENY"
+    assert r.headers["Referrer-Policy"] == "no-referrer"
+
+
+def test_whatsapp_fecha_quando_falta_app_secret(client, monkeypatch):
+    monkeypatch.delenv("APP_SECRET", raising=False)
+    assert client.post("/whatsapp", json={"entry": []}).status_code == 503
+
+
+def test_corpo_gigante_e_recusado_antes_de_processar(client):
+    resposta = client.post(
+        "/whatsapp",
+        content=b"x" * 10,
+        headers={"Content-Length": str(5 * 1024 * 1024), "X-Hub-Signature-256": "sha256=x"},
+    )
+    assert resposta.status_code == 413
+
+
+def test_forca_bruta_no_painel_e_freada(client, monkeypatch):
+    import app as app_module
+
+    monkeypatch.setattr(app_module, "TENTATIVAS", {})
+    codigos = [
+        client.get("/painel/dados?tipo=posts", headers={"X-Painel-Chave": "errada"}).status_code
+        for _ in range(6)
+    ]
+    assert codigos[:5] == [403] * 5
+    assert codigos[5] == 429
+
+
+def test_quem_ja_tem_cookie_nao_e_afetado_pelo_freio(client, monkeypatch):
+    import app as app_module
+
+    monkeypatch.setattr(app_module, "TENTATIVAS", {})
+    for _ in range(6):
+        client.get("/painel/dados?tipo=posts", headers={"X-Painel-Chave": "errada"})
+    assert client.get("/painel/dados?tipo=posts", headers={"X-Painel-Chave": "tok"}).status_code == 200
+
+
+def test_ip_usa_o_ultimo_salto_do_cabecalho():
+    """O primeiro salto é escrito por quem chama: confiar nele fura o freio de força bruta."""
+    from starlette.requests import Request
+
+    import app as app_module
+
+    pedido = Request(
+        {
+            "type": "http",
+            "headers": [(b"x-forwarded-for", b"1.2.3.4, 5.6.7.8")],
+            "client": ("9.9.9.9", 1234),
+        }
+    )
+    assert app_module._ip(pedido) == "5.6.7.8"
+
+
+def test_senha_certa_entra_mesmo_com_o_freio_estourado(client, monkeypatch):
+    """Ataque não pode trancar o doutor para fora do próprio painel."""
+    import time as _tempo
+
+    import app as app_module
+
+    monkeypatch.setenv("PAINEL_SENHA", "senha-de-teste")
+    app_module.TENTATIVAS.clear()
+    app_module.TENTATIVAS["9.9.9.9"] = [_tempo.time()] * (app_module.LIMITE_GLOBAL + 1)
+    try:
+        resposta = client.post("/entrar", data={"senha": "senha-de-teste"}, follow_redirects=False)
+        assert resposta.status_code == 303
+        assert resposta.headers["location"] == "/painel"
+    finally:
+        app_module.TENTATIVAS.clear()
+
+
+def test_pedido_de_inscricao_recebe_o_formulario_sem_chamar_o_modelo(client, graph_calls, monkeypatch):
+    fake_brain(monkeypatch, ["o modelo não devia ser chamado"])
+    client.post("/webhook", json=dm_payload(mid="mid.insc", text="quero receber os posts todo dia"))
+    assert len(graph_calls) == 1
+    texto = json.loads(graph_calls[0].content)["message"]["text"]
+    assert "WhatsApp com DDD" in texto
+
+
+def test_inscricao_com_telefone_responde_que_entrou(client, graph_calls, monkeypatch, tmp_path):
+    import vendas
+
+    monkeypatch.setattr(vendas, "LEADS", tmp_path / "leads.jsonl")
+    client.post("/webhook", json=dm_payload(mid="mid.insc2", text="me inscreve: Ana, 48 98888-1122"))
+    assert len(graph_calls) == 1
+    texto = json.loads(graph_calls[0].content)["message"]["text"]
+    assert "entrou na lista" in texto

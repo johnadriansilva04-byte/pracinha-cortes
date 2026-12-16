@@ -2,6 +2,8 @@ import asyncio
 import io
 
 import httpx
+from datetime import datetime
+
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
@@ -90,7 +92,7 @@ def test_do_dia_nao_repete_no_mesmo_dia(monkeypatch):
 
     async def falso_agendar(quando=None, com_video=False, serie="questao", hora=None):
         chamadas.append((quando, com_video))
-        memoria[f"ultimo_dia:{serie}:{hora or '07:00'}"] = posts._agora().date().isoformat()
+        memoria[f"ultimo_dia:{serie}:{hora or '12:00'}"] = posts._agora().date().isoformat()
         return {"pergunta": "vale?", "post": {"id": "x"}}
 
     monkeypatch.setattr(questao, "gerar_e_agendar", falso_agendar)
@@ -99,7 +101,7 @@ def test_do_dia_nao_repete_no_mesmo_dia(monkeypatch):
     assert primeiro and segundo is None
     assert len(chamadas) == 1
     assert chamadas[0][1] is None  # quem decide imagem ou reel é a ficha da série
-    assert memoria["ultimo_dia:questao:07:00"] == posts._agora().date().isoformat()
+    assert memoria["ultimo_dia:questao:12:00"] == posts._agora().date().isoformat()
 
 
 def test_endpoint_da_questao_exige_login(monkeypatch, tmp_path):
@@ -148,7 +150,16 @@ def test_fundo_psicodelico_muda_com_a_semente():
 def test_series_tem_horario_e_formato_proprios():
     import series
 
-    assert [series.SERIES[n]["horario"] for n in series.ORDEM] == ["02:00", "21:00", "07:00", "12:00", "18:00"]
+    assert [series.SERIES[n]["horario"] for n in series.ORDEM] == [
+        "02:00",
+        "09:00",
+        "11:00",
+        "12:00",
+        "14:00",
+        "16:00",
+        "18:00",
+        "21:00",
+    ]
     assert series.SERIES["reversa"]["video"] is True
     assert series.SERIES["social"]["video"] is False
     assert series.SERIES["social"]["kicker"] == "ENGENHARIA SOCIAL"
@@ -168,16 +179,17 @@ def fila_limpa(tmp_path, monkeypatch):
 def test_gerar_e_agendar_guarda_a_serie_e_usa_o_horario_dela(monkeypatch, fila_limpa):
     import series
 
-    async def falso_gerar(com_video=False, serie="questao"):
+    async def falso_gerar(com_video=False, serie="questao", hora=""):
         return {"imagem": f"https://x.test/{serie}.png", "legenda": "legenda", "pergunta": "vale?", "serie": serie}
 
     monkeypatch.setattr(questao, "gerar", falso_gerar)
     monkeypatch.setattr(questao, "_memoria", lambda: {})
     monkeypatch.setattr(questao, "_guardar_memoria", lambda dados: None)
+    monkeypatch.setattr(posts, "_agora", lambda: datetime(2026, 12, 16, 9, 0, tzinfo=posts.FUSO))
     pronto = asyncio.run(questao.gerar_e_agendar(serie="social"))
 
     assert pronto["post"]["serie"] == "social"
-    assert pronto["post"]["quando"].endswith("12:00:00-03:00")
+    assert pronto["post"]["quando"].endswith("14:00:00-03:00")
     assert series.SERIES["social"]["horario"] in pronto["post"]["quando"]
 
 
@@ -189,11 +201,21 @@ def test_cada_serie_usa_um_estilo_diferente_no_mesmo_dia(monkeypatch):
 
 def test_painel_entrega_todas_as_series(client):
     dados = client.get("/painel/dados?chave=tok&tipo=posts").json()
-    assert [x["id"] for x in dados["series"]] == ["cinema", "brasil", "questao", "social", "reversa"]
+    assert [x["id"] for x in dados["series"]] == [
+        "cinema",
+        "brasil",
+        "guerra",
+        "questao",
+        "social",
+        "reversa",
+        "replica",
+        "eugenia",
+    ]
     assert dados["series"][0]["kicker"] == "CINEMA DE ARQUIVO"
     assert dados["series"][1]["kicker"] == "O BRASIL QUE PODIA SER"
-    assert dados["series"][3]["kicker"] == "ENGENHARIA SOCIAL"
-    assert dados["series"][4]["video"] is True
+    assert dados["series"][2]["kicker"] == "HISTÓRIA DA GUERRA"
+    assert dados["series"][4]["kicker"] == "ENGENHARIA SOCIAL"
+    assert dados["series"][5]["video"] is True
     assert "data-aba=\"posts\"" in client.get("/painel?chave=tok").text
 
 
@@ -253,7 +275,7 @@ def test_fluxo_da_serie_responde_e_anota_o_lead(client, monkeypatch):
 
 
 def test_legenda_do_post_chama_a_palavra_da_serie(monkeypatch, fila_limpa):
-    async def falso_formular(noticia, serie="questao"):
+    async def falso_formular(noticia, serie="questao", hora=""):
         return {"pergunta": "vale?", "legenda": "linha um\nlinha dois", "fato": "", "dica": ""}
 
     monkeypatch.setattr(questao, "_escolher_noticia", lambda: {"fonte": "X", "titulo": "t", "link": "https://x.test/n", "resumo": "r"})
@@ -262,7 +284,7 @@ def test_legenda_do_post_chama_a_palavra_da_serie(monkeypatch, fila_limpa):
     monkeypatch.setattr(questao, "_marcar_usado", lambda link: None)
 
     pronto = asyncio.run(questao.gerar(serie="social"))
-    assert pronto["legenda"].endswith("Comente a frase da série: Pressa é o cheiro do golpe.")
+    assert pronto["legenda"].endswith("Comenta a palavra GOLPE que eu te mando o resto no direct.")
 
 
 def test_engenharia_social_inverte_os_personagens():
@@ -290,3 +312,59 @@ def test_so_aceita_pergunta_que_olha_pra_frente():
     assert questao._olha_pra_frente("O celular vai saber de você mais que sua família?")
     assert questao._olha_pra_frente("Em 2030, quem decide o que é verdade?")
     assert not questao._olha_pra_frente("Você confere quem pediu o PIX?")
+
+
+def test_central_de_comando_entrega_situacao_e_limites(client):
+    dados = client.get("/painel/dados?chave=tok&tipo=central").json()
+    assert dados["autonomia"]["teto"]["posts"] > 0
+    assert "missão" in dados["autonomia"]["missao"].lower()
+    assert isinstance(dados["votos"]["placar"], list)
+    assert "fila" in dados and "publicados" in dados
+
+
+def test_orientacao_do_dono_fica_guardada(client):
+    r = client.post("/painel/orientar?chave=tok", json={"texto": "puxar sempre para o futuro", "serie": "guerra"})
+    assert r.json()["ok"] is True
+    assert client.post("/painel/orientar?chave=tok", json={"texto": "  "}).json()["ok"] is False
+    guardadas = client.get("/painel/dados?chave=tok&tipo=central").json()["orientacoes"]
+    assert any("futuro" in o["texto"] for o in guardadas)
+
+
+def test_horario_recebe_a_proxima_serie_quando_a_temporada_acaba(monkeypatch):
+    import rodizio
+    import temporada
+
+    registros = []
+    totais = {"cinema": 5, "brasil": 0}
+    monkeypatch.setattr(temporada, "total", lambda serie: totais.get(serie, 0))
+    monkeypatch.setattr(temporada, "acabou", lambda serie: serie == "cinema")
+    episodios = {"cinema": 6, "brasil": 1}
+    monkeypatch.setattr(temporada, "proximo_episodio", lambda serie: episodios.get(serie, 1))
+    monkeypatch.setattr(temporada, "definir_total", lambda serie, quantos: registros.append((serie, quantos)))
+
+    assert rodizio.da_vez("03:00") is None  # horário sem série na grade
+    assert rodizio.proxima("cinema") == "brasil"
+    assert rodizio.assumir("cinema") == "brasil"
+    assert registros == [("brasil", 5)]
+
+
+def test_sem_fila_a_serie_volta_com_temporada_nova(monkeypatch):
+    import rodizio
+    import temporada
+
+    registros = []
+    monkeypatch.setattr(temporada, "total", lambda serie: 5)
+    monkeypatch.setattr(temporada, "acabou", lambda serie: True)
+    monkeypatch.setattr(temporada, "proximo_episodio", lambda serie: 6)
+    monkeypatch.setattr(temporada, "definir_total", lambda serie, quantos: registros.append((serie, quantos)))
+
+    assert rodizio.assumir("reversa") == "reversa"
+    assert registros == [("reversa", 10)]
+
+
+def test_pesquisador_procura_o_que_contradiz_a_tese(monkeypatch):
+    import pesquisador
+
+    monkeypatch.setattr(pesquisador, "_wikitexto", lambda termo: f"trecho de {termo}" if "Críticas" in termo else "")
+    achados = pesquisador._contra("eugenia burocrática")
+    assert achados and "Críticas a eugenia burocrática" in achados[0]["trecho"]

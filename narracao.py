@@ -53,6 +53,14 @@ async def falar(texto: str, destino: Path) -> bool:
         return False
 
 
+def falar_sincrono(texto: str, destino: Path) -> bool:
+    """O edge_tts é assíncrono; quem monta vídeo trabalha em série e em outra thread."""
+    import concurrent.futures
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+        return bool(pool.submit(asyncio.run, falar(texto, destino)).result())
+
+
 def tem_som(arquivo: Path) -> bool:
     resultado = subprocess.run([_ffmpeg(), "-i", str(arquivo)], capture_output=True, text=True)
     return "Audio:" in resultado.stderr
