@@ -1,0 +1,6 @@
+# HTTPS automatico (Let's Encrypt) para o bot do Pracinha.
+# Troque pracinha.online pelo dominio que aponta para o IP desta maquina.
+pracinha.online {
+    encode gzip
+    reverse_proxy 127.0.0.1:8000
+}

@@ -1,0 +1,112 @@
+"""Narração por cima: entende o que o vídeo mostra, escreve a fala e abaixa o som original.
+
+O filme de arquivo é mudo, então a narração é a história. Quando o vídeo tem fala,
+a voz original fica baixa e entra a narração nova por cima.
+"""
+
+import asyncio
+import subprocess
+import tempfile
+from pathlib import Path
+
+import imageio_ffmpeg
+
+import cinema
+
+VOZ_PADRAO = "pt-BR-AntonioNeural"
+VOLUME_ORIGINAL = 0.22
+
+
+def _ffmpeg() -> str:
+    return imageio_ffmpeg.get_ffmpeg_exe()
+
+
+def _rodar(argumentos: list[str]) -> None:
+    resultado = subprocess.run([_ffmpeg(), "-y", *argumentos], capture_output=True, text=True)
+    if resultado.returncode != 0:
+        raise RuntimeError(resultado.stderr[-400:] or "ffmpeg falhou")
+
+
+def roteiro(filme: dict, segundos: int = 45, fio: str = "", fecho: str = "") -> str:
+    """Fala do corte: o fio da temporada, o que o filme é e por que aquilo importa."""
+    partes = [
+        fio,
+        filme["gancho"],
+        f"{filme['titulo']}, {filme['ano']}, acervo {filme['acervo']}.",
+        filme["fato"],
+        filme["dica"],
+        fecho or cinema.fecho("cinema"),
+    ]
+    texto = " ".join(parte for parte in partes if parte)
+    limite = int(segundos * 13)
+    return texto if len(texto) <= limite else texto[: limite - 1].rsplit(" ", 1)[0] + "."
+
+
+async def falar(texto: str, destino: Path) -> bool:
+    try:
+        import edge_tts
+
+        await edge_tts.Communicate(texto, VOZ_PADRAO, rate="-2%").save(str(destino))
+        return destino.exists() and destino.stat().st_size > 1000
+    except Exception as exc:
+        print(f"[narracao] voz não saiu: {exc}", flush=True)
+        return False
+
+
+def tem_som(arquivo: Path) -> bool:
+    resultado = subprocess.run([_ffmpeg(), "-i", str(arquivo)], capture_output=True, text=True)
+    return "Audio:" in resultado.stderr
+
+
+def misturar(video: Path, voz: Path, destino: Path) -> Path:
+    """Voz por cima. Se o vídeo tem som próprio, ele fica baixo e some por baixo da fala."""
+    if tem_som(video):
+        filtro = (
+            f"[0:a]volume={VOLUME_ORIGINAL}[baixo];"
+            "[1:a]volume=1.0,apad[fala];"
+            "[baixo][fala]amix=inputs=2:duration=first:dropout_transition=2[a]"
+        )
+        _rodar(
+            [
+                "-i", str(video), "-i", str(voz),
+                "-filter_complex", filtro, "-map", "0:v", "-map", "[a]",
+                "-c:v", "copy", "-c:a", "aac", "-b:a", "128k", "-shortest", str(destino),
+            ]
+        )
+        return destino
+    _rodar(
+        [
+            "-i", str(video), "-i", str(voz),
+            "-af", "apad", "-map", "0:v", "-map", "1:a",
+            "-c:v", "copy", "-c:a", "aac", "-b:a", "128k", "-shortest", str(destino),
+        ]
+    )
+    return destino
+
+
+def narrar(
+    filme: dict, corte: Path, destino: Path | None = None, segundos: int = 45, fio: str = "", fecho: str = ""
+) -> Path:
+    """Corta, fala e entrega o vídeo com a narração do Pracinha por cima."""
+    destino = destino or corte.with_name(corte.stem + "-narrado.mp4")
+    with tempfile.TemporaryDirectory() as pasta:
+        voz = Path(pasta) / "voz.mp3"
+        texto = roteiro(filme, segundos, fio, fecho)
+        if not asyncio.run(falar(texto, voz)):
+            return corte
+        return misturar(corte, voz, destino)
+
+
+def transcrever(video: Path) -> str:
+    """Entende a fala do vídeo original, quando a máquina tem Whisper instalado."""
+    try:
+        from faster_whisper import WhisperModel
+    except ImportError:
+        return ""
+    modelo = WhisperModel("small", device="cpu", compute_type="int8")
+    trechos, _ = modelo.transcribe(str(video), language="pt", vad_filter=True)
+    return " ".join(t.text.strip() for t in trechos).strip()
+
+
+def da_filme(filme_id: str) -> dict | None:
+    return next((f for f in cinema.FILMES if f["id"] == filme_id), None)

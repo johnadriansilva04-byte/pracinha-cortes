@@ -1,0 +1,19 @@
+[Unit]
+Description=Bot Pracinha (Instagram + Messenger + Mercado Pago)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pracinha
+WorkingDirectory=/home/pracinha/pracinha-bot
+EnvironmentFile=/home/pracinha/pracinha-bot/.env
+Environment=DATA_DIR=/home/pracinha/pracinha-bot/dados
+ExecStart=/home/pracinha/pracinha-bot/.venv/bin/uvicorn app:app --host 127.0.0.1 --port 8000
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

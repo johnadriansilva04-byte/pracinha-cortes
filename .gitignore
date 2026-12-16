@@ -1,0 +1,14 @@
+.env
+__pycache__/
+*.pyc
+.venv/
+.token
+
+leads.jsonl
+compras.jsonl
+pesquisa.jsonl
+.openhands/
+
+kit/*.pdf
+posts.jsonl
+publicados.jsonl

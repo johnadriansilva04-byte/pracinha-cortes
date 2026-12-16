@@ -1,0 +1,5 @@
+Regra de ouro do hacker do bem: prova ou não aconteceu.
+
+"Eu acho que tem um furo" não vale nada. Vale o print, o log, a requisição reproduzível, o passo a passo que qualquer um repete.
+
+É por isso que a Hackerlândia fala a língua da evidência: se não dá pra reproduzir, não é vulnerabilidade — é fofoca.

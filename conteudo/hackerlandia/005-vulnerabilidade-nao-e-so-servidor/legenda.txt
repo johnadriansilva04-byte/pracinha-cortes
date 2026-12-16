@@ -1,0 +1,5 @@
+Vulnerabilidade não é só de servidor.
+
+É processo que aceita resposta genérica. É prova entregue e prova silenciada. É decisão que não enfrenta o que foi alegado.
+
+O hacker do bem audita sistemas de gente também — e o furo mais caro é sempre o que está na rotina, não no código.

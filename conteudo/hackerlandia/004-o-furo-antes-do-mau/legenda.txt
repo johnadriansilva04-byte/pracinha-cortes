@@ -1,0 +1,5 @@
+Todo sistema tem um furo. A pergunta é quem chega primeiro.
+
+O hacker do mal chega pelo furo que ninguém viu. O hacker do bem chega pelo mesmo furo — e transforma em patch.
+
+Na Hackerlândia a gente corre contra o relógio do crime: cada vulnerabilidade documentada é um ataque que não vai acontecer.

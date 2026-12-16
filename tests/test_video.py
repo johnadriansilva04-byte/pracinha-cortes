@@ -1,0 +1,91 @@
+from pathlib import Path
+
+import pytest
+from PIL import Image
+
+import video
+
+
+@pytest.fixture
+def reel_curto(monkeypatch):
+    monkeypatch.setattr(video, "LARGURA", 270)
+    monkeypatch.setattr(video, "ALTURA", 480)
+    monkeypatch.setattr(video, "MINIMO", 4.0)
+    monkeypatch.setattr(video, "CENA_MINIMA", 1.0)
+
+    async def sem_voz(texto, destino):
+        return False
+
+    monkeypatch.setattr(video, "_voz", sem_voz)
+
+
+ROTEIRO = {
+    "pergunta": "Você confere quem pediu o PIX?",
+    "fato": "Golpista clona o WhatsApp e pede PIX em nome do dono.",
+    "dica": "Ligue no número antigo antes de transferir.",
+}
+
+
+def test_cena_e_vertical_do_reels():
+    imagem = Image.open(__import__("io").BytesIO(video._cena("A questão do dia", "Pergunta?", "site")))
+    assert imagem.size == (video.LARGURA, video.ALTURA)
+    assert video.ALTURA > video.LARGURA
+
+
+def test_nao_grava_com_memoria_curta(monkeypatch, tmp_path):
+    monkeypatch.setattr(video, "_memoria_livre_mb", lambda: 100)
+    with pytest.raises(RuntimeError, match="memória curta"):
+        video.montar(ROTEIRO, tmp_path / "x.mp4", voz=False)
+
+
+def test_roteiro_comeca_pelo_gancho_e_fecha_pedindo_resposta():
+    cenas = video.roteiro(ROTEIRO)
+    assert len(cenas) == 5
+    assert cenas[0][0] == "Olha isso"
+    assert cenas[1][1] == ROTEIRO["pergunta"]
+    assert cenas[2][1] == ROTEIRO["fato"]
+    assert cenas[3][1] == ROTEIRO["dica"]
+    assert "sim ou não" in cenas[4][1]
+
+
+def test_frase_longa_nao_termina_em_palavra_cortada():
+    longa = "A patente registrada em outubro mostra dobradiça nova e tela sem vinco, o que empurraria o lançamento."
+    curta = video._curto(longa)
+    assert len(curta) <= 100
+    assert curta.endswith((".", "?", "!"))
+    assert "empurraria o." not in curta
+
+
+def test_monta_mp4_sem_voz(reel_curto, tmp_path):
+    destino = tmp_path / "reel.mp4"
+    video.montar(ROTEIRO, destino, voz=False)
+    assert destino.exists()
+    assert destino.stat().st_size > 2000
+    assert video._duracao(destino) >= 4
+
+
+def test_monta_mp4_com_voz(reel_curto, tmp_path, monkeypatch):
+    import imageio_ffmpeg
+
+    audio = tmp_path / "voz.mp3"
+    origem = tmp_path / "silencio.mp3"
+    video._rodar(
+        [
+            "-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono", "-t", "5",
+            "-c:a", "libmp3lame", str(origem),
+        ]
+    )
+    audio.write_bytes(origem.read_bytes())
+
+    async def voz(texto, destino):
+        destino.write_bytes(audio.read_bytes())
+        return True
+
+    monkeypatch.setattr(video, "_voz", voz)
+    destino = tmp_path / "reel-com-voz.mp4"
+    video.montar(ROTEIRO, destino, voz=True)
+    assert destino.exists()
+    saida = __import__("subprocess").run(
+        [imageio_ffmpeg.get_ffmpeg_exe(), "-i", str(destino)], capture_output=True, text=True
+    ).stderr
+    assert "Audio: aac" in saida

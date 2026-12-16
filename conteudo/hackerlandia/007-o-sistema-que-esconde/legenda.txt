@@ -1,0 +1,5 @@
+O pior sistema não é o que falha — é o que falha e esconde a falha.
+
+Painel que mostra tudo verde enquanto o cliente sangra. Log que some. Relatório que resume o problema até ele caber numa frase.
+
+Hacker do bem sabe: o disfarce é a segunda vulnerabilidade. A primeira é o furo; a segunda é o silêncio sobre ele.
