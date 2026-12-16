@@ -10,6 +10,7 @@ import uuid
 import httpx
 
 COFRE = "posts"
+COFRES = ("posts", "fontes", "autor", "docs")
 LIMITE_MB = 1024
 FOLGA = 0.90
 
@@ -52,13 +53,16 @@ def uso_mb(cofre: str = COFRE) -> float:
 
 
 def resumo() -> dict:
-    usado = uso_mb()
+    """O limite do plano é do projeto inteiro, não de um cofre só."""
+    por_cofre = {cofre: uso_mb(cofre) for cofre in COFRES}
+    usado = round(sum(por_cofre.values()), 2)
     return {
         "uso_mb": usado,
         "limite_mb": LIMITE_MB,
         "livre_mb": round(LIMITE_MB - usado, 2),
         "porcento": round(usado / LIMITE_MB * 100, 1),
         "arquivos": len(listar()),
+        "por_cofre": por_cofre,
     }
 
 
