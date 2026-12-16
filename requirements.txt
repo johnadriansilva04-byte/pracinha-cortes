@@ -9,3 +9,4 @@ python-multipart==0.0.20
 pillow==13.0.0
 imageio-ffmpeg==0.8.2
 edge-tts==7.4.2
+yt-dlp==2026.12.12
