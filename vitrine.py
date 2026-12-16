@@ -30,6 +30,32 @@ CHAMADAS = (
     "Quer ver os achadinhos? Comenta {palavra} que eu mando a {loja}.",
 )
 
+# A entrada é sempre a mesma: saudação, identificação e uma pergunta que segura.
+ENTRADAS = (
+    "Salve! Eu sou o Pracinha. {gancho}",
+    "Salve, companheiro. Aqui é o Pracinha. {gancho}",
+    "Salve! Pracinha falando. {gancho}",
+)
+
+GANCHOS = (
+    "Você já viu o preço disso hoje?",
+    "Você já parou pra olhar isso de perto?",
+    "Você já sabia que isso existia?",
+    "Você já pensou em ter isso?",
+)
+
+# A saída é sempre a mesma ideia: o que a pessoa achou e a palavra da série.
+SAIDAS = (
+    "Comenta aí o que você acha. E escreve {palavra} que eu te mando o link.",
+    "Me diz nos comentários o que você achou. Escreve {palavra} que o link cai no seu direct.",
+)
+
+# Fim do dia e comercial: a conversa termina em compra.
+VENDAS = (
+    "Se você quer comprar agora, escreve {palavra} que eu te mando o link da {loja}.",
+    "Quer levar? Comenta {palavra} e o link da {loja} vai no seu direct.",
+)
+
 
 def _limpa(item: dict, indice: int) -> dict:
     return {
@@ -100,32 +126,39 @@ def frases(ideia: str) -> list[str]:
     return pedacos or [limpo]
 
 
-def roteiro(segundos: int = 30, indice: int = 0, categoria: str = "", ideia: str = "") -> str:
-    """O que o Pracinha narra no corte. A ideia do doutor manda; sem ela, o texto padrão."""
-    corpo = ""
+def entrada(indice: int = 0) -> str:
+    """Saudação, identificação e gancho. Muda a variação, nunca a estrutura."""
+    modelo = ENTRADAS[indice % len(ENTRADAS)]
+    return modelo.format(gancho=GANCHOS[indice % len(GANCHOS)])
+
+
+def saida(indice: int = 0, categoria: str = "", venda: bool = False) -> str:
+    """O fecho: pede o comentário e a palavra. No fim do dia, chama para comprar."""
+    item = escolher(categoria)
+    modelo = (VENDAS if venda else SAIDAS)[indice % 2]
+    return modelo.format(palavra=item["palavra"], loja=item["loja"])
+
+
+def roteiro(
+    segundos: int = 30, indice: int = 0, categoria: str = "", ideia: str = "", venda: bool = False
+) -> str:
+    """Entrada fixa, corpo com a ideia do doutor e saída que pede o comentário."""
     pedacos = frases(ideia)
-    if pedacos:
-        corpo = pedacos[indice % len(pedacos)]
-    if segundos < 25:
-        if corpo:
-            return f"Aqui é o Pracinha, gerente da loja de afiliados. {corpo} {chamada(indice, categoria)}"
-        return f"Aqui é o Pracinha, gerente da loja de afiliados. {chamada(indice, categoria)}"
-    if corpo:
-        return f"{ABERTURA} {corpo} {chamada(indice, categoria)}"
-    return f"{ABERTURA} {CORPO} {chamada(indice, categoria)}"
+    corpo = pedacos[indice % len(pedacos)] if pedacos else CORPO
+    return f"{entrada(indice)} {corpo} {saida(indice, categoria, venda)}"
 
 
-def legenda(categoria: str = "", ideia: str = "", indice: int = 0) -> str:
+def legenda(categoria: str = "", ideia: str = "", indice: int = 0, venda: bool = False) -> str:
     """Texto do post. Sem preço e sem nome de produto: o que está na vitrine muda."""
     item = escolher(categoria)
-    tema = categoria or "moda"
     pedacos = frases(ideia)
-    abertura = pedacos[indice % len(pedacos)] if pedacos else f"Olha o que apareceu na loja: {tema}."
+    abertura = pedacos[indice % len(pedacos)] if pedacos else CORPO
     linhas = [
+        entrada(indice),
+        "",
         abertura,
         "",
-        ABERTURA,
-        f"{CORPO} Comenta {item['palavra']} que eu te mando o link da {item['loja']}.",
+        saida(indice, categoria, venda),
     ]
     if item["link"]:
         linhas.append(item["link"])
@@ -183,12 +216,16 @@ def capa(titulo: str = "", categoria: str = "") -> bytes:
         desenho.line([(0, linha), (LARGURA, linha)], fill=(tom, tom + 2, tom + 5))
     desenho.rectangle([28, 28, LARGURA - 28, ALTURA - 28], outline=DESTAQUE, width=2)
 
-    alto = titulo or (categoria or "VITRINE").upper()
+    alto = titulo or "SALVE!"
     fonte = questao._fonte_do_titulo(desenho, alto, LARGURA - 140, 96)
     largura = desenho.textlength(alto, font=fonte)
     desenho.text(((LARGURA - largura) / 2, meio - fonte.size * 1.2), alto, font=fonte, fill=TITULO)
 
-    convite = f"comenta {palavra(categoria)}"
+    quem = "eu sou o Pracinha"
+    fonte_quem = questao._fonte("DejaVuSans.ttf", 44)
+    largura = desenho.textlength(quem, font=fonte_quem)
+    desenho.text(((LARGURA - largura) / 2, meio - 24), quem, font=fonte_quem, fill=TITULO)
+    convite = f"{categoria.upper()} · comenta {palavra(categoria)}" if categoria else f"comenta {palavra(categoria)}"
     fonte_convite = questao._fonte("DejaVuSans.ttf", 38)
     largura = desenho.textlength(convite, font=fonte_convite)
     desenho.text(((LARGURA - largura) / 2, meio + 40), convite, font=fonte_convite, fill=DESTAQUE)

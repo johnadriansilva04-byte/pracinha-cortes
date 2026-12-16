@@ -272,10 +272,16 @@ def _sem_espaco(texto: str) -> str:
     return " ".join((texto or "").split()).lower()
 
 
-def agendar(imagem: str, legenda: str, quando: str | None = None, serie: str = "") -> dict:
+def agendar(
+    imagem: str, legenda: str, quando: str | None = None, serie: str = "", capa: str = ""
+) -> dict:
     """Entra na fila. Sem horário, pega o próximo slot livre."""
     with _TRAVA:
-        return _agendar(imagem, legenda, quando, serie)
+        item = _agendar(imagem, legenda, quando, serie)
+        if capa and item.get("id") and item.get("capa") != capa:
+            item["capa"] = capa
+            _gravar([i if i.get("id") != item["id"] else item for i in _ler()])
+        return item
 
 
 def _agendar(imagem: str, legenda: str, quando: str | None, serie: str = "") -> dict:

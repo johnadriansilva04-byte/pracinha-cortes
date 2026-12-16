@@ -217,11 +217,17 @@ def _cortar_vitrine(url: str, categoria: str, dados: dict) -> dict:
         limite = int(dados.get("limite") or 0)
         if limite > 0:
             plano = plano[:limite]
+        capa_url = ""
+        try:
+            capa_url = questao._subir(vitrine.capa("", categoria), "png", "image/png")
+        except Exception as exc:
+            print(f"[vitrine] capa não subiu: {exc}", flush=True)
         pecas = []
         for numero, corte in enumerate(plano, 1):
             bruto = cortar_em_vertical(
                 fonte, Path(pasta) / f"bruto-{numero}.mp4", corte["segundos"], corte["inicio"], com_som=True
             )
+            ultimo = numero == len(plano)
             final = montagem.montar_corte(
                 bruto,
                 categoria,
@@ -229,6 +235,7 @@ def _cortar_vitrine(url: str, categoria: str, dados: dict) -> dict:
                 Path(pasta) / f"corte-{numero}.mp4",
                 ideia,
                 numero - 1,
+                ultimo,
             )
             endereco = questao._subir(final.read_bytes(), "mp4", "video/mp4")
             peca = inventario.registrar("presente", f"{url}#{numero}", endereco, corte["segundos"])
@@ -238,7 +245,8 @@ def _cortar_vitrine(url: str, categoria: str, dados: dict) -> dict:
                     "numero": peca["numero"],
                     "video": endereco,
                     "segundos": corte["segundos"],
-                    "legenda": vitrine.legenda(categoria, ideia, numero - 1),
+                    "legenda": vitrine.legenda(categoria, ideia, numero - 1, ultimo),
+                    "capa": capa_url,
                 }
             )
             print(f"[vitrine] {peca['numero']} pronto: {endereco}", flush=True)

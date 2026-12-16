@@ -135,10 +135,28 @@ def _marcar_usado(link: str) -> None:
     _guardar_memoria(dados)
 
 
+# Rumor de produto que ainda não existe. "Vazamento de dados" é notícia e fica.
+RUMORES = (
+    "rumor",
+    "pode ser lançado",
+    "pode chegar ao mercado",
+    "suposto lançamento",
+    "suposta novidade",
+    "especula",
+)
+
+
+def _e_rumor(noticia: dict) -> bool:
+    """Notícia de produto que ainda não existe não vira episódio: o acervo é a fonte."""
+    texto = f"{noticia.get('titulo') or ''} {noticia.get('resumo') or ''}".lower()
+    return any(palavra in texto for palavra in RUMORES)
+
+
 def _escolher_noticia() -> dict | None:
     for noticia in _noticias():
-        if not _ja_usou(noticia["link"]):
-            return noticia
+        if _ja_usou(noticia["link"]) or _e_rumor(noticia):
+            continue
+        return noticia
     return None
 
 
@@ -431,6 +449,9 @@ async def gerar(com_video: bool = False, serie: str = "questao", hora: str = "")
         except Exception as exc:
             print(f"[video] o motor não gravou o reel: {exc}", flush=True)
     if not url:
+        if com_video:
+            # card no lugar do vídeo é post de texto disfarçado: melhor não publicar
+            raise RuntimeError("o motor não entregou o vídeo; nada foi publicado")
         png = _card(texto["pergunta"], kicker=kicker, estilo=estilo, edicao=edicao)
         url = _subir(png)
     _marcar_usado(noticia["link"])

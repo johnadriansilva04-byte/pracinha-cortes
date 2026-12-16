@@ -55,14 +55,20 @@ def com_narracao(video: Path, texto: str, destino: Path) -> Path:
 
 
 def montar_corte(
-    video: Path, categoria: str, segundos: int, destino: Path, ideia: str = "", indice: int = 0
+    video: Path,
+    categoria: str,
+    segundos: int,
+    destino: Path,
+    ideia: str = "",
+    indice: int = 0,
+    venda: bool = False,
 ) -> Path:
     """Corte completo: capa, corpo e chamada falada, com a ideia do doutor na narração."""
     with tempfile.TemporaryDirectory() as pasta:
         cartao = Path(pasta) / "capa.png"
         cartao.write_bytes(vitrine.capa("", categoria))
         com_capa(video, cartao, Path(pasta) / "com-capa.mp4")
-        texto = vitrine.roteiro(segundos, indice, categoria, ideia)
+        texto = vitrine.roteiro(segundos, indice, categoria, ideia, venda)
         final = com_narracao(Path(pasta) / "com-capa.mp4", texto, destino)
         if final != destino:
             Path(final).replace(destino)
