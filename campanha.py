@@ -304,25 +304,22 @@ PRIMEIRO_DE_JANEIRO = (
 )
 
 
-def peca(dia: int) -> dict:
-    """A peça do dia: gancho, trio de presentes e fecho, no formato do comercial."""
-    titulo, gancho, corpo, fecho = DIAS.get(int(dia), DIAS[1])
+def _peca(titulo: str, gancho: str, corpo: tuple[str, ...], fecho: str) -> dict:
+    """Formato do comercial: título, corpo e o fecho do mês, sempre juntos."""
     return {
         "titulo": titulo,
-        "linhas": (gancho, *corpo, fecho),
+        "linhas": (gancho, *corpo, fecho, BORDAO, FECHO_COMUM),
         "chave": "VITRINE",
-        "padrao": ("a plataforma", ""),
     }
+
+
+def peca(dia: int) -> dict:
+    """A peça do dia. Dia sem roteiro próprio cai no primeiro, nunca sai vazio."""
+    return _peca(*DIAS.get(int(dia), DIAS[1]))
 
 
 def do_ano_novo() -> dict:
-    titulo, gancho, corpo, fecho = PRIMEIRO_DE_JANEIRO
-    return {
-        "titulo": titulo,
-        "linhas": (gancho, *corpo, fecho),
-        "chave": "VITRINE",
-        "padrao": ("a plataforma", ""),
-    }
+    return _peca(*PRIMEIRO_DE_JANEIRO)
 
 
 def ativa(quando: date | None = None) -> bool:
@@ -332,11 +329,9 @@ def ativa(quando: date | None = None) -> bool:
 
 
 def do_dia(quando: date | None = None) -> dict:
-    """A peça que vale hoje, com o bordão do mês no fim."""
+    """A peça que vale hoje: primeiro de janeiro tem roteiro próprio, o resto é o dia."""
     hoje = quando or date.today()
-    escolhida = do_ano_novo() if (hoje.month == 1 and hoje.day == 1) else peca(hoje.day)
-    escolhida["linhas"] = (*escolhida["linhas"], BORDAO, FECHO_COMUM)
-    return escolhida
+    return do_ano_novo() if (hoje.month == 1 and hoje.day == 1) else peca(hoje.day)
 
 
 def mes() -> list[dict]:

@@ -742,15 +742,18 @@ def pronto_do_reel(peca: dict) -> dict:
     corpo = bloco("Temporada")
     pergunta = bloco("Pergunta do episódio") or corpo
     ressalva = bloco("O que este episódio não afirma")
-    citacoes = [b for b in blocos if b.startswith("“")]
-    historia = [p for p in (corpo, *citacoes[:2], ressalva, pergunta) if p]
+    citacoes = [b for b in blocos if b.startswith("“")][:2]
     return {
         "gancho": peca.get("titulo") or "",
         "pergunta": _frases(pergunta, 140),
         "fato": _frases(corpo, 200),
         "dica": _frases(ressalva, 190),
         "dica_titulo": "O que este episódio não afirma",
-        "historia": [" ".join(frase.split())[:190] for frase in historia][:5],
+        "historia": [
+            " ".join(bloco.split())[:190]
+            for bloco in (corpo, *citacoes, ressalva, pergunta)
+            if bloco
+        ][:5],
     }
 
 

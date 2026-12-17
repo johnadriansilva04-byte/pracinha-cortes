@@ -536,7 +536,8 @@ RESPOSTAS = {
     ),
 }
 
-REGRA_DA_HISTORIA = """o vídeo conta um CASO, do começo ao fim. Não é uma coleção de frases soltas: é uma história
+REGRA_DA_HISTORIA = """REGRA DA HISTÓRIA, vale para toda série:
+o vídeo conta um CASO, do começo ao fim. Não é uma coleção de frases soltas: é uma história
 com causa, prova e consequência. Quem assiste tem que sair sabendo o que aconteceu, por que
 aconteceu e o que fazer com isso.
 
@@ -557,10 +558,18 @@ ordem sem perder o sentido, não é história.
 Proibido frase de efeito sem fato: se não houver dado, não invente — conte o que a notícia
 sustenta. Sem repetir a pergunta e sem bordão dentro da história.
 
+Cada frase carrega um fato verificável: número, data, valor, nome de órgão, nome de empresa
+ou trecho de documento. Frase que só descreve clima ("a mudança pode ter impacto") não entra.
+Nada de "pode", "poderia", "talvez", "prevê": o episódio conta o que aconteceu, não o que
+talvez aconteça.
+
 Proibido encerrar com conselho mole. Nada de "é importante ficar atento", "tenha cuidado",
 "fique ligado", "esteja alerta". A lição termina com uma AÇÃO no imperativo, do tipo que a
 pessoa faz hoje: "desliga a ligação e retorna pelo número do cartão", "confere o nome do
 recebedor antes de confirmar o PIX"."""
+
+for _ficha in SERIES.values():
+    _ficha["instrucao"] = _ficha.get("instrucao", "") + REGRA_DA_HISTORIA
 
 
 def dados(serie: str) -> dict:
@@ -569,7 +578,6 @@ def dados(serie: str) -> dict:
     ficha = dict(SERIES[nome])
     if nome in RESPOSTAS:
         ficha["resposta"] = RESPOSTAS[nome]
-    ficha["instrucao"] = ficha.get("instrucao", "") + REGRA_DA_HISTORIA
     return ficha
 
 

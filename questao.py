@@ -143,12 +143,16 @@ RUMORES = (
     "suposto lançamento",
     "suposta novidade",
     "especula",
+    "pode se separar",
+    "pode deixar de",
+    "previsão de",
+    "prevê que",
 )
 
 
 def _e_rumor(noticia: dict) -> bool:
     """Notícia de produto que ainda não existe não vira episódio: o acervo é a fonte."""
-    texto = f"{noticia.get('titulo') or ''} {noticia.get('resumo') or ''}".lower()
+    texto = re.sub(r"\s+", " ", f"{noticia.get('titulo') or ''} {noticia.get('resumo') or ''}").lower()
     return any(palavra in texto for palavra in RUMORES)
 
 
@@ -190,6 +194,23 @@ async def _material(tema: str) -> str:
         return ""
 
 
+async def _pedir(modelo, nome: str, conversa: list[dict]) -> dict:
+    resposta = await modelo.chat.completions.create(
+        model=nome, temperature=0.7, max_tokens=700, messages=conversa
+    )
+    return _ler_json(resposta.choices[0].message.content or "")
+
+
+def _corrigir(conversa: list[dict], dados: dict, recado: str) -> list[dict]:
+    """Devolve o que o modelo disse e cobra o conserto, sem perder o pedido original."""
+    return [
+        conversa[0],
+        conversa[1],
+        {"role": "assistant", "content": json.dumps(dados, ensure_ascii=False)},
+        {"role": "user", "content": recado},
+    ]
+
+
 async def _formular(noticia: dict, serie: str = "questao", hora: str = "") -> dict:
     cliente = brain._client()
     if cliente is None:
@@ -217,38 +238,28 @@ async def _formular(noticia: dict, serie: str = "questao", hora: str = "") -> di
         {"role": "user", "content": pedido},
     ]
     dados: dict = {}
-    for tentativa in range(2):
-        resposta = await modelo.chat.completions.create(
-            model=nome,
-            temperature=0.7,
-            max_tokens=700,
-            messages=conversa,
-        )
-        dados = _ler_json(resposta.choices[0].message.content or "")
+    for _ in range(2):
+        dados = await _pedir(modelo, nome, conversa)
         pergunta = _limpar(dados.get("pergunta", ""))
         if pergunta and _olha_pra_frente(pergunta):
             break
-        conversa = conversa[:2] + [
-            {"role": "assistant", "content": json.dumps(dados, ensure_ascii=False)},
-            {"role": "user", "content": (
-                "Essa pergunta ficou no passado. Reescreva só a pergunta olhando para a frente: "
-                "o que vai acontecer, o que a pessoa acha que vem por aí. Devolva o JSON inteiro."
-            )},
-        ]
+        conversa = _corrigir(conversa, dados, (
+            "Essa pergunta ficou no passado. Reescreva só a pergunta olhando para a frente: "
+            "o que vai acontecer, o que a pessoa acha que vem por aí. Devolva o JSON inteiro."
+        ))
     historia = _historia(dados.get("historia"))
     if not historia:
-        conversa = conversa[:2] + [
-            {"role": "assistant", "content": json.dumps(dados, ensure_ascii=False)},
-            {"role": "user", "content": (
-                "Faltou a história. Devolva o JSON inteiro com \"historia\": cinco frases emendadas "
-                "(o caso, o documento, a virada, o desfecho, a lição), cada uma com fato concreto."
-            )},
-        ]
-        resposta = await modelo.chat.completions.create(
-            model=nome, temperature=0.7, max_tokens=700, messages=conversa
-        )
-        dados = _ler_json(resposta.choices[0].message.content or "")
+        dados = await _pedir(modelo, nome, _corrigir(conversa, dados, (
+            "Faltou a história. Devolva o JSON inteiro com \"historia\": cinco frases emendadas "
+            "(o caso, o documento, a virada, o desfecho, a lição), cada uma com fato concreto."
+        )))
         historia = _historia(dados.get("historia"))
+    if historia and not _tem_lastro(historia):
+        dados = await _pedir(modelo, nome, _corrigir(conversa, dados, (
+            "A história não tem um único número, data ou nome. Conte o caso com o fato concreto: "
+            "quantos, quando, onde, quem assinou. Devolva o JSON inteiro."
+        )))
+        historia = _historia(dados.get("historia")) or historia
     pergunta = _limpar(dados.get("pergunta", ""))
     legenda = (dados.get("legenda") or "").strip()
     if not pergunta:
@@ -260,6 +271,18 @@ async def _formular(noticia: dict, serie: str = "questao", hora: str = "") -> di
         "dica": _limpar(dados.get("dica", "")),
         "historia": historia,
     }
+
+
+MODAIS = re.compile(r"\b(pode|podem|poderia|poderiam|talvez|prevê|previsão)\b", re.IGNORECASE)
+
+
+def _tem_lastro(historia: list[str]) -> bool:
+    """Caso de verdade traz número, data ou nome, e não é previsão disfarçada."""
+    if not historia:
+        return False
+    if sum(1 for frase in historia if MODAIS.search(frase)) >= 2:
+        return False
+    return any(re.search(r"\d", frase) for frase in historia)
 
 
 def _historia(bruto) -> list[str]:

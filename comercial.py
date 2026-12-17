@@ -121,11 +121,10 @@ def trilha(hora: str = "") -> str:
 
 
 def legenda(item: dict) -> str:
-    nome, preco = _oferta(item["chave"], item["padrao"])
-    rotulo = "" if item["chave"] == "VITRINE" else nome + (f" · {preco}" if preco else "")
     linhas = [item["titulo"], "", *item["linhas"]]
-    if rotulo:
-        linhas += ["", rotulo]
+    if item["chave"] != "VITRINE":
+        nome, preco = _oferta(item["chave"], item["padrao"])
+        linhas += ["", nome + (f" · {preco}" if preco else "")]
     # cada peça leva o link do seu próprio item: link do kit em peça de VPN é mentira
     if item["chave"] == "VITRINE":
         link = vitrine.link()
