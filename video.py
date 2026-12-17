@@ -176,15 +176,24 @@ def roteiro(
     pergunta = pronto.get("pergunta") or ""
     fato = pronto.get("fato") or ""
     dica = pronto.get("dica") or ""
+    historia = [f for f in (pronto.get("historia") or []) if f]
     abertura = series.saudacao(series.dados(serie)["horario"] if serie else "")
-    return [
-        (abertura, f"{series.entrada(serie)} {_gancho(pronto)}"),
-        (f"{kicker} · episódio {edicao}", _curto(pergunta)),
-        ("O caso", _curto(fato or pergunta)),
-        ("O que muda pra você", _curto(dica or pergunta)),
+    cenas = [(abertura, f"{series.entrada(serie)} {_gancho(pronto)}")]
+    if historia:
+        # a história é o vídeo: começo, prova, virada, desfecho e lição, nesta ordem
+        rotulos = ("O caso", "O documento", "A virada", "O desfecho", "A lição")
+        cenas += [(rotulo, _curto(frase, 200)) for rotulo, frase in zip(rotulos, historia)]
+    else:
+        cenas += [
+            (f"{kicker} · episódio {edicao}", _curto(pergunta)),
+            ("O caso", _curto(fato or pergunta)),
+            ("O que muda pra você", _curto(dica or pergunta)),
+        ]
+    cenas += [
         ("Sua vez", _curto(f"{bordao} Responde aqui embaixo: sim ou não?".strip(), 90)),
         ("Fim da temporada" if final else "Próxima edição", series.pedido_de_voto(edicao, final)),
     ]
+    return cenas
 
 
 def _memoria_livre_mb() -> int:

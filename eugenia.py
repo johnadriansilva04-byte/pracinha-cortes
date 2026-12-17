@@ -712,6 +712,12 @@ def legenda_do_episodio(
     return texto, publico
 
 
+def _em_frases(texto: str, limite: int = 190, quantas: int = 5) -> list[str]:
+    """O corpo do episódio em frases inteiras: é a história que o vídeo conta."""
+    partes = [p.strip() for p in re.split(r"(?<=[.!?])\s+", " ".join((texto or "").split()))]
+    return [p[:limite] for p in partes if len(p) > 20][:quantas]
+
+
 def _frases(texto: str, limite: int) -> str:
     """Recorte que termina em ponto: narração não pode morrer no meio da ideia."""
     texto = " ".join((texto or "").split())
@@ -732,16 +738,19 @@ def pronto_do_reel(peca: dict) -> dict:
                 return texto
         return ""
 
-    # trecho de documento é OCR de cabeçalho: não vira narração, fica na legenda
+    # o episódio tem começo, prova e ressalva: é isso que a narração conta, nesta ordem
     corpo = bloco("Temporada")
     pergunta = bloco("Pergunta do episódio") or corpo
     ressalva = bloco("O que este episódio não afirma")
+    citacoes = [b for b in blocos if b.startswith("“")]
+    historia = [p for p in (corpo, *citacoes[:2], ressalva, pergunta) if p]
     return {
         "gancho": peca.get("titulo") or "",
         "pergunta": _frases(pergunta, 140),
         "fato": _frases(corpo, 200),
         "dica": _frases(ressalva, 190),
         "dica_titulo": "O que este episódio não afirma",
+        "historia": [" ".join(frase.split())[:190] for frase in historia][:5],
     }
 
 

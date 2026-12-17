@@ -536,6 +536,32 @@ RESPOSTAS = {
     ),
 }
 
+REGRA_DA_HISTORIA = """o vídeo conta um CASO, do começo ao fim. Não é uma coleção de frases soltas: é uma história
+com causa, prova e consequência. Quem assiste tem que sair sabendo o que aconteceu, por que
+aconteceu e o que fazer com isso.
+
+Além dos campos curtos, devolva "historia": uma lista de CINCO frases, nesta ordem e com
+esta função:
+1. O CASO: o que aconteceu, com quem, quando e onde. Fato concreto, nome de órgão ou
+   empresa quando existir, sem citar veículo.
+2. O DOCUMENTO: o que a decisão, o contrato, a mensagem ou o laudo diz — a prova que
+   sustenta o caso.
+3. A VIRADA: o que ninguém esperava, o erro, a contradição ou o detalhe que muda a leitura.
+4. O DESFECHO: o que aconteceu depois e o que isso custou a alguém de verdade.
+5. A LIÇÃO: o que a pessoa aprende e o que ela faz diferente a partir de hoje.
+
+Cada frase com no máximo 190 caracteres, terminada em ponto, emendando na anterior como quem
+conta um caso a um amigo. Cada frase tem que fazer a seguinte avançar: se dá para trocar a
+ordem sem perder o sentido, não é história.
+
+Proibido frase de efeito sem fato: se não houver dado, não invente — conte o que a notícia
+sustenta. Sem repetir a pergunta e sem bordão dentro da história.
+
+Proibido encerrar com conselho mole. Nada de "é importante ficar atento", "tenha cuidado",
+"fique ligado", "esteja alerta". A lição termina com uma AÇÃO no imperativo, do tipo que a
+pessoa faz hoje: "desliga a ligação e retorna pelo número do cartão", "confere o nome do
+recebedor antes de confirmar o PIX"."""
+
 
 def dados(serie: str) -> dict:
     """Ficha da série; sem nome, cai na Questão do Dia."""
@@ -543,6 +569,7 @@ def dados(serie: str) -> dict:
     ficha = dict(SERIES[nome])
     if nome in RESPOSTAS:
         ficha["resposta"] = RESPOSTAS[nome]
+    ficha["instrucao"] = ficha.get("instrucao", "") + REGRA_DA_HISTORIA
     return ficha
 
 

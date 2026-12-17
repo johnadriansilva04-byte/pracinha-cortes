@@ -221,7 +221,7 @@ async def _formular(noticia: dict, serie: str = "questao", hora: str = "") -> di
         resposta = await modelo.chat.completions.create(
             model=nome,
             temperature=0.7,
-            max_tokens=400,
+            max_tokens=700,
             messages=conversa,
         )
         dados = _ler_json(resposta.choices[0].message.content or "")
@@ -235,6 +235,20 @@ async def _formular(noticia: dict, serie: str = "questao", hora: str = "") -> di
                 "o que vai acontecer, o que a pessoa acha que vem por aí. Devolva o JSON inteiro."
             )},
         ]
+    historia = _historia(dados.get("historia"))
+    if not historia:
+        conversa = conversa[:2] + [
+            {"role": "assistant", "content": json.dumps(dados, ensure_ascii=False)},
+            {"role": "user", "content": (
+                "Faltou a história. Devolva o JSON inteiro com \"historia\": cinco frases emendadas "
+                "(o caso, o documento, a virada, o desfecho, a lição), cada uma com fato concreto."
+            )},
+        ]
+        resposta = await modelo.chat.completions.create(
+            model=nome, temperature=0.7, max_tokens=700, messages=conversa
+        )
+        dados = _ler_json(resposta.choices[0].message.content or "")
+        historia = _historia(dados.get("historia"))
     pergunta = _limpar(dados.get("pergunta", ""))
     legenda = (dados.get("legenda") or "").strip()
     if not pergunta:
@@ -244,7 +258,20 @@ async def _formular(noticia: dict, serie: str = "questao", hora: str = "") -> di
         "legenda": legenda,
         "fato": _limpar(dados.get("fato", "")),
         "dica": _limpar(dados.get("dica", "")),
+        "historia": historia,
     }
+
+
+def _historia(bruto) -> list[str]:
+    """Cinco frases com causa, prova e consequência: é o que a narração precisa."""
+    if isinstance(bruto, str):
+        partes = re.split(r"(?<=[.!?])\s+", bruto)
+    elif isinstance(bruto, (list, tuple)):
+        partes = [str(p) for p in bruto]
+    else:
+        return []
+    limpas = [_limpar(p) for p in partes]
+    return [p for p in limpas if len(p) > 20][:5]
 
 
 def _fonte(nome: str, tamanho: int) -> ImageFont.FreeTypeFont:
