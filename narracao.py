@@ -16,9 +16,9 @@ import imageio_ffmpeg
 import cinema
 
 VOZ_PADRAO = "pt-BR-AntonioNeural"
-# locutor de rádio: um pouco mais rápido e um tom acima, senão o Antônio sai arrastado
-VOZ_RITMO = os.environ.get("VOZ_RATE") or "+12%"
-VOZ_TOM = os.environ.get("VOZ_PITCH") or "+4Hz"
+# locutor veterano: passo firme, voz grave e sem pressa; o agudo saía de menino
+VOZ_RITMO = os.environ.get("VOZ_RATE") or "+4%"
+VOZ_TOM = os.environ.get("VOZ_PITCH") or "-8Hz"
 VOLUME_ORIGINAL = 0.22
 
 

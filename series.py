@@ -281,7 +281,7 @@ PILOTO = {
         "linhas": [
             "Série nova: o baú do cinema brasileiro aberto.",
             "Filmes em domínio público, de 1937 a 1966, feitos para ensinar o país.",
-            "Um episódio por dia, sempre às 2 da manhã.",
+            "Um episódio por dia, sempre às {hora}.",
             "Comenta qual série você quer na próxima edição.",
         ],
     },
@@ -290,7 +290,7 @@ PILOTO = {
         "linhas": [
             "Série nova: o mesmo arquivo, outra pergunta.",
             "O país que filmava ciência, escola e floresta, e o que fizeram com ele.",
-            "Todo dia às 21 horas. País que não se lembra se vende de novo.",
+            "Todo dia às {hora}. País que não se lembra se vende de novo.",
             "Comenta qual série você quer na próxima edição.",
         ],
     },
@@ -299,7 +299,7 @@ PILOTO = {
         "linhas": [
             "Série nova: treze mil anos de guerra em quinze episódios.",
             "Do cemitério do Nilo, com ponta de flecha no osso, ao drone que decide sozinho.",
-            "Todo dia às 9 da manhã, um degrau por vez.",
+            "Todo dia às {hora}, um degrau por vez.",
             "Comenta qual série você quer na próxima edição.",
         ],
     },
@@ -308,7 +308,7 @@ PILOTO = {
         "linhas": [
             "Série nova: uma pergunta por dia sobre o que vem por aí.",
             "Tecnologia e segurança no seu bolso, sem jargão e sem susto.",
-            "Todo dia às 7 da manhã. Quem responde não cai.",
+            "Todo dia às {hora}. Quem responde não cai.",
             "Comenta qual série você quer na próxima edição.",
         ],
     },
@@ -317,7 +317,7 @@ PILOTO = {
         "linhas": [
             "Série nova: o golpe contado do lado de dentro.",
             "Caso real com os personagens trocados de lugar: o golpista vira a vítima.",
-            "Todo dia ao meio-dia. Pressa é o cheiro do golpe.",
+            "Todo dia às {hora}. Pressa é o cheiro do golpe.",
             "Comenta qual série você quer na próxima edição.",
         ],
     },
@@ -326,7 +326,7 @@ PILOTO = {
         "linhas": [
             "Série nova: um processo judicial aberto documento por documento.",
             "Temporada 1 conta o caso do começo ao fim; a 2 audita o que está escrito; a 3 vai atrás das consequências.",
-            "Todo dia às 21 horas, fechando o dia. Se o doutor sumir, a série assume a grade e continua sozinha.",
+            "Todo dia às {hora}, fechando o dia. Se o doutor sumir, a série assume a grade e continua sozinha.",
             "Comenta a palavra EUGENIA que eu te mando o dossiê.",
         ],
     },
@@ -335,7 +335,7 @@ PILOTO = {
         "linhas": [
             "Série nova: abrir a caixa do aparelho, do aplicativo e do algoritmo.",
             "O que o celular faz por dentro antes de você confiar nele.",
-            "Todo dia às 18 horas. Abre a caixa antes de confiar.",
+            "Todo dia às {hora}. Abre a caixa antes de confiar.",
             "Comenta qual série você quer na próxima edição.",
         ],
     },
@@ -372,7 +372,10 @@ def episodio_do_dia(serie: str, dia: date | None = None) -> int:
 
 
 def piloto(serie: str) -> dict:
-    return PILOTO.get(serie, PILOTO["questao"])
+    """A peça de estreia da série, com o horário real no lugar do marcador."""
+    ficha = PILOTO.get(serie, PILOTO["questao"])
+    hora = horario_de(serie) or ""
+    return {**ficha, "linhas": [linha.replace("{hora}", hora) for linha in ficha["linhas"]]}
 
 
 def pedido_de_voto(edicao: int = 1, final: bool = False) -> str:

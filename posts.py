@@ -284,19 +284,18 @@ def por_id(post_id: str) -> dict | None:
 
 
 def _com_rodape(legenda: str, serie: str) -> str:
-    """Legenda curta: o texto, o pedido da palavra, o convite e as etiquetas. Só isso."""
+    """Legenda curta: o texto, o convite ao acervo, o pedido da palavra e as etiquetas."""
     # peça da vitrine já fecha com a palavra, o link e o aviso de afiliado
     if serie in ("ausencia", "emergencia", "comercial"):
         return legenda
     try:
         import series as series_module
 
-        # uma ação por peça: a palavra no comentário abre o direct, e é a única
-        # chamada da legenda — empilhar convite, gancho e etiqueta derruba o alcance
+        # o convite traz o endereço do acervo: é o que permite conferir a peça
         pedido = series_module.pedido_de_palavra(serie) or series_module.chamada_do_dia(
             serie, _agora().date().isoformat()
         )
-        blocos = [pedido, " ".join(series_module.hashtags(serie))]
+        blocos = [_convite(serie), pedido, " ".join(series_module.hashtags(serie))]
     except Exception:
         blocos = []
     for bloco in blocos:
@@ -335,7 +334,8 @@ def agendar(
 
 def _agendar(imagem: str, legenda: str, quando: str | None, serie: str = "") -> dict:
     corpo = _sem_espaco(legenda)[:160]
-    legenda = _com_rodape(legenda, serie)
+    if serie:
+        legenda = _com_rodape(legenda, serie)
     if quando:
         instante = _instante(quando, _agora().tzinfo)
         quando = instante.isoformat(timespec="seconds") if instante else quando

@@ -73,27 +73,38 @@ _ultimo: dict[str, float] = {}
 
 
 async def mandar(titulo: str, detalhe: str = "", chave: str = "geral", dica: str = "") -> str:
-    """Manda pelo CallMeBot e, se ele recusar, pelo webhook. Evita repetir."""
+    """Manda em todos os canais configurados e diz quais entregaram.
+
+    Antes parava no primeiro que respondia: o Telegram aceitava e o WhatsApp, que é onde
+    o dono lê, nunca era tentado.
+    """
     agora = time.time()
     if agora - _ultimo.get(chave, 0) < ESPERA:
         return SILENCIADO
     _ultimo[chave] = agora
 
     texto = _texto(titulo, detalhe, dica)
+    entregues = []
     for transporte in (_pelo_telegram, _pelo_callmebot, _pelo_webhook):
         try:
             if await transporte(texto):
-                return transporte.__name__.replace("_pelo_", "")
+                entregues.append(transporte.__name__.replace("_pelo_", ""))
         except Exception as exc:  # transporte fora do ar não pode derrubar o atendimento
             print(f"[alerta] {transporte.__name__} falhou: {exc}", flush=True)
-    print(f"[alerta] nenhum canal configurado para: {texto[:200]}", flush=True)
+    if entregues:
+        return ",".join(entregues)
+    print(f"[alerta] nenhum canal entregou: {texto[:200]}", flush=True)
     return ""
 
 
 async def testar() -> dict:
     """Diz, canal por canal, o que está funcionando no zap do doutor."""
     texto = _texto("Teste do aviso", "Se isso chegou, o zap do Pracinha está de pé.", "")
-    saida: dict = {"numero": numero()}
+    saida: dict = {"numero": numero(), "telegram_dono": (os.environ.get("TELEGRAM_DONO") or "").strip()}
+    try:
+        saida["telegram"] = await _pelo_telegram(texto) if saida["telegram_dono"] else "sem TELEGRAM_DONO"
+    except Exception as exc:
+        saida["telegram"] = f"erro: {exc}"
     for nome, transporte in (
         ("callmebot", _pelo_callmebot),
         ("webhook", _pelo_webhook),

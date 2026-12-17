@@ -63,6 +63,74 @@ async def _contar(tabela: str) -> int | None:
     return int(faixa.split("/")[-1]) if "/" in faixa else None
 
 
+# Fundo vivo: a mesma cara do comercial, atrás do painel.
+FUNDO_VIVO = """<style>
+#chuva,#rosto{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:0}
+#chuva{opacity:.55}
+#rosto{opacity:.8}
+@media(prefers-reduced-motion:reduce){#chuva{opacity:.3}}
+</style>
+<canvas id="chuva" aria-hidden="true"></canvas>
+<canvas id="rosto" aria-hidden="true"></canvas>
+<script>
+(function(){
+  var chuva=document.getElementById('chuva'), rostoC=document.getElementById('rosto');
+  if(!chuva||!rostoC) return;
+  var c1=chuva.getContext('2d'), c2=rostoC.getContext('2d');
+  var GLIFOS="01<>[]{}/\\|=+*#$%&@ABCDEFXYZ";
+  var W=0,H=0,cols=[],passo=0,t=0,ultimo=0;
+  var parado=window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function medir(){
+    var dpr=Math.min(2,window.devicePixelRatio||1);
+    W=window.innerWidth; H=window.innerHeight;
+    [chuva,rostoC].forEach(function(c){c.width=W*dpr;c.height=H*dpr;});
+    c1.setTransform(dpr,0,0,dpr,0,0); c2.setTransform(dpr,0,0,dpr,0,0);
+    var n=Math.min(60,Math.max(12,Math.floor(W/22))); passo=W/n; cols=[];
+    for(var i=0;i<n;i++) cols.push({x:i*passo+Math.random()*4,y:Math.random()*-H,v:60+Math.random()*140,g:glifos(18)});
+    c1.clearRect(0,0,W,H); desenharRosto(0.12);
+  }
+  function glifos(n){var a=[],i;for(i=0;i<n;i++)a.push(GLIFOS[Math.floor(Math.random()*GLIFOS.length)]);return a;}
+  function desenharRosto(a){
+    var cx=W/2, cy=H*0.72, r=Math.min(220,Math.min(W,H)*0.22);
+    c2.clearRect(0,0,W,H); c2.save();
+    c2.globalAlpha=a; c2.fillStyle='#40beff'; c2.strokeStyle='#40beff';
+    c2.shadowColor='#40beff'; c2.shadowBlur=28;
+    var ow=r*0.66, oh=r*0.17;
+    [-1,1].forEach(function(l){
+      var x=cx+l*r*0.46;
+      c2.beginPath(); c2.moveTo(x-ow/2,cy); c2.lineTo(x,cy-oh/2); c2.lineTo(x+ow/2,cy); c2.lineTo(x,cy+oh/2);
+      c2.closePath(); c2.fill();
+    });
+    c2.lineWidth=Math.max(3,r*0.055); c2.beginPath();
+    c2.arc(cx,cy+r*0.16,r*0.60,Math.PI*0.18,Math.PI*0.82); c2.stroke();
+    c2.restore();
+  }
+  function quadro(ts){
+    if(ts-ultimo<33){requestAnimationFrame(quadro);return;}
+    var dt=Math.min(0.06,(ts-ultimo)/1000)||0.033; ultimo=ts;
+    c1.fillStyle='rgba(4,7,6,0.28)'; c1.fillRect(0,0,W,H);
+    c1.font='16px ui-monospace,Menlo,Consolas,monospace';
+    for(var i=0;i<cols.length;i++){
+      var c=cols[i]; c.y+=c.v*dt;
+      if(c.y-c.g.length*17>H){c.y=Math.random()*-200;c.v=60+Math.random()*140;c.g=glifos(18);}
+      for(var k=0;k<c.g.length;k++){
+        var y=c.y-k*17; if(y<-20||y>H) continue;
+        var q=k/c.g.length;
+        c1.fillStyle = k===0 ? 'rgba(238,246,242,0.75)' : 'rgba(61,220,132,'+((1-q)*(1-q)*0.5).toFixed(3)+')';
+        c1.fillText(c.g[k],c.x,y);
+      }
+      if(Math.random()<0.02) c.g[Math.floor(Math.random()*c.g.length)]=GLIFOS[Math.floor(Math.random()*GLIFOS.length)];
+    }
+    t+=dt; desenharRosto(0.10+0.03*Math.sin(t*1.6));
+    requestAnimationFrame(quadro);
+  }
+  window.addEventListener('resize',medir);
+  medir();
+  if(!parado) requestAnimationFrame(quadro);
+})();
+</script>"""
+
+
 def vitrine_do_painel() -> dict:
     """O que o painel mostra na aba de vídeos: espaço, fila numerada e por série."""
     import inventario
@@ -468,7 +536,7 @@ border:1px solid var(--line);color:var(--muted)}}
 
 
 def pagina() -> str:
-    return PAGINA
+    return PAGINA.replace("__FUNDO__", FUNDO_VIVO)
 
 
 def pagina_entrar(erro: bool = False) -> str:
@@ -509,7 +577,7 @@ padding:13px;border-radius:10px;cursor:pointer}
 <label for="senha">senha</label>
 <input id="senha" name="senha" type="password" autocomplete="current-password" autofocus>
 <button type="submit">entrar</button>__AVISO__
-</form></div></body></html>""".replace("__AVISO__", aviso)
+</form></div>__FUNDO__</body></html>""".replace("__AVISO__", aviso).replace("__FUNDO__", FUNDO_VIVO)
 
 
 PAGINA = """<!doctype html>
@@ -517,7 +585,7 @@ PAGINA = """<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#080c0d">
+<meta name="theme-color" content="#040706">
 <title>Painel do Pracinha</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -526,20 +594,18 @@ PAGINA = """<!doctype html>
 <style>
 :root{
   color-scheme: dark;
-  --bg:#080c0d; --surface:#0f1517; --surface-2:#141c1e; --line:#1e282a;
+  --bg:#040706; --surface:#0f1517; --surface-2:#141c1e; --line:#1e282a;
   --text:#e9f1ee; --muted:#8ba19b; --accent:#35d07f; --accent-soft:rgba(53,208,127,.12);
   --warn:#f5b544; --danger:#f0616d; --radius:14px;
   --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--text)}
+html{background:var(--bg)}
+body{margin:0;height:100%;overflow:hidden;background:transparent;color:var(--text)}
 body{font:15px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;display:flex;flex-direction:column}
 main{flex:1;min-height:0;display:flex;flex-direction:column}
 #tela{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}
-/* A cara é do painel: fica enorme e apagada atrás de tudo, como marca do lugar. */
-body::before{content:"";position:fixed;inset:0;z-index:0;pointer-events:none;opacity:.06;
-  background-repeat:no-repeat;background-position:center calc(100% + 6%);background-size:min(78vw,78vh) auto;
-  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 420 440'%3E%3Cg fill='none' stroke='%2335d07f' stroke-width='10' stroke-linecap='round'%3E%3Crect x='10' y='10' width='400' height='310' rx='40'/%3E%3Crect x='150' y='320' width='120' height='60'/%3E%3Crect x='90' y='380' width='240' height='20' rx='10' fill='%2335d07f' stroke='none'/%3E%3Crect x='110' y='96' width='70' height='54' rx='14' fill='%2335d07f' stroke='none'/%3E%3Crect x='240' y='96' width='70' height='54' rx='14' fill='%2335d07f' stroke='none'/%3E%3Crect x='116' y='160' width='58' height='54' rx='10' fill='%2335d07f' stroke='none'/%3E%3Crect x='246' y='160' width='58' height='54' rx='10' fill='%2335d07f' stroke='none'/%3E%3Cpath d='M100 72 L180 96 M320 72 L240 96'/%3E%3Cpath d='M150 250 A60 60 0 0 0 270 250'/%3E%3C/g%3E%3C/svg%3E")}
+
 header,main{position:relative;z-index:1}
 a{color:var(--accent);text-decoration:none}
 header{position:sticky;top:0;z-index:20;background:linear-gradient(180deg,rgba(8,12,13,.98),rgba(8,12,13,.86));
@@ -1980,6 +2046,7 @@ window.addEventListener('hashchange', desenhar);
 setInterval(pintarCara, 60000);
 desenhar();
 </script>
+__FUNDO__
 </body>
 </html>
 """

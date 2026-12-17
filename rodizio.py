@@ -7,19 +7,15 @@ fila e o público não vê buraco na grade.
 import series
 import temporada
 
-FILA = {
-    "02:00": ["cinema", "brasil"],
-    "07:00": ["questao", "social"],
-    "09:00": ["brasil", "guerra"],
-    "11:00": ["guerra", "cinema"],
-    "12:00": ["questao", "social"],
-    "14:00": ["social", "questao"],
-    "16:00": ["reversa"],
-    "18:00": ["replica", "reversa"],
-    "20:00": ["cinema", "brasil"],
-    "22:00": ["brasil", "guerra"],
-    "00:00": ["guerra", "cinema"],
-}
+# A fila de cada horário nasce da ordem das séries: a dona do horário primeiro,
+# depois as outras na ordem, para que temporada acabada não deixe buraco na grade.
+FILA = {}
+for _nome in series.ORDEM:
+    _hora = series.horario_de(_nome)
+    if not _hora:
+        continue
+    _i = list(series.ORDEM).index(_nome)
+    FILA[_hora] = [_nome] + list(series.ORDEM)[_i + 1 :] + list(series.ORDEM)[:_i]
 
 TEMPORADAS = {"cinema": 5, "brasil": 5, "guerra": 15}
 
