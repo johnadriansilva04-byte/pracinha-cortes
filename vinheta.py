@@ -102,7 +102,10 @@ def aplicar(conteudo: Path, serie: str, destino: Path) -> Path:
                 "-i", str(vinheta), "-i", str(conteudo),
                 "-f", "lavfi", "-t", f"{DURACAO}", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100",
                 "-filter_complex",
-                "[0:v][1:v]concat=n=2:v=1:a=0[v];[2:a][1:a]concat=n=2:v=0:a=1[a]",
+                "[0:v][1:v]concat=n=2:v=1:a=0[v];"
+                "[2:a]aformat=sample_rates=44100:channel_layouts=stereo[s];"
+                "[1:a]aresample=44100,aformat=sample_rates=44100:channel_layouts=stereo[c];"
+                "[s][c]concat=n=2:v=0:a=1[a]",
                 "-map", "[v]", "-map", "[a]",
                 "-c:v", "libx264", "-preset", "veryfast", "-crf", "26",
                 "-c:a", "aac", "-b:a", "128k", "-shortest", str(destino),
