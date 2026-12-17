@@ -120,4 +120,8 @@ def explicacao(pergunta: dict, respondeu_sim: bool) -> str:
 
 
 def convite_curso() -> str:
-    return "É de graça e é do governo. O link é esse."
+    return (
+        "Existe um curso de segurança digital de graça, feito com dinheiro público, "
+        "para quem quer aprender a se defender sem pagar nada.\n\n"
+        "Não é promessa minha: é política pública. O botão leva direto para lá."
+    )

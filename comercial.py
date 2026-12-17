@@ -7,11 +7,13 @@ pronto, para o afiliado cair direto no checkout.
 import os
 from datetime import datetime
 
+import campanha
 import metodo
 import posts
 import questao
 import series
 import vendas
+import vitrine
 
 HORARIOS = ("12:00",)  # uma pausa por dia: a grade tem cinco publicações no total
 KICKER = "INTERVALO COMERCIAL"
@@ -98,6 +100,13 @@ def peca(edicao: int = 0) -> dict:
     return PECAS[int(edicao or 0) % len(PECAS)]
 
 
+def peca_do_dia(edicao: int = 0) -> dict:
+    """No mês do presente, o intervalo vende o presente; fora dele, rodízio normal."""
+    if campanha.ativa():
+        return campanha.do_dia()
+    return peca(edicao)
+
+
 def trilha(hora: str = "") -> str:
     """A faixa clássica do intervalo, quando houver arquivo baixado."""
     try:
@@ -113,9 +122,15 @@ def trilha(hora: str = "") -> str:
 
 def legenda(item: dict) -> str:
     nome, preco = _oferta(item["chave"], item["padrao"])
-    linhas = [item["titulo"], "", *item["linhas"], "", nome + (f" · {preco}" if preco else "")]
+    rotulo = "" if item["chave"] == "VITRINE" else nome + (f" · {preco}" if preco else "")
+    linhas = [item["titulo"], "", *item["linhas"]]
+    if rotulo:
+        linhas += ["", rotulo]
     # cada peça leva o link do seu próprio item: link do kit em peça de VPN é mentira
-    link = vendas.link(vendas._item(item["chave"]) or {"link_env": (f"{item['chave']}_LINK",)})
+    if item["chave"] == "VITRINE":
+        link = vitrine.link()
+    else:
+        link = vendas.link(vendas._item(item["chave"]) or {"link_env": (f"{item['chave']}_LINK",)})
     if link:
         linhas.append(link)
     linhas.append("")
@@ -132,8 +147,8 @@ def do_comercial(hora: str, quando: str | None = None) -> dict | None:
     if questao._memoria().get(f"comercial:{hora}") == hoje:
         return None
     edicao = len(posts.publicados())
-    item = peca(edicao)
-    if not vendas.pronta(item["chave"]):
+    item = peca_do_dia(edicao)
+    if item["chave"] != "VITRINE" and not vendas.pronta(item["chave"]):
         # peça de item que ainda não tem preço nem link não vai ao ar
         item = peca(1)
     png = questao._card(item["titulo"], KICKER, edicao % len(questao.ESTILOS))

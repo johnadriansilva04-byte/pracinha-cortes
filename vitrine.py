@@ -24,8 +24,11 @@ CATEGORIAS = ("roupa", "blusa", "calça", "vestido", "moda feminina", "achadinho
 # a vitrine do doutor; VITRINE_LINK no ambiente manda, se estiver preenchida
 LOJA_PADRAO = "https://collshp.com/pracinhafeb?view=storefront"
 
-ABERTURA = "Aqui é o Pracinha. Sou gerente da loja de afiliados do Dr. John."
-CORPO = "Clica e vê os melhores preços do mercado."
+ABERTURA = "Aqui é o Pracinha, o garimpeiro do Dr. John. Eu ando a plataforma inteira para achar o que vale o seu dinheiro."
+CORPO = (
+    "Eu garimpo o dia inteiro: comparo, confiro o que baixou e só ponho na lista o que "
+    "eu compraria. O que sobe de preço sai; o que aparece melhor entra no lugar."
+)
 
 CHAMADAS = (
     "Comenta {palavra} que eu te mando o link da {loja}.",
@@ -45,6 +48,7 @@ GANCHOS = (
     "Você já parou pra olhar isso de perto?",
     "Você já sabia que isso existia?",
     "Você já pensou em ter isso?",
+    "Tem coisa boa escondida em preço pequeno.",
 )
 
 # A saída é sempre a mesma ideia: o que a pessoa achou e a palavra da série.

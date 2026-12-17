@@ -487,9 +487,63 @@ def entrada(serie: str = "") -> str:
     return dados(serie).get("entrada") or "Aqui é o Pracinha."
 
 
+# O recado do direct: o que a pessoa recebe quando comenta a palavra.
+# Cada série tem o seu tom, mas todas fecham igual: uma ideia, uma prova, um caminho.
+RESPOSTAS = {
+    "questao": (
+        "Você perguntou e eu respondo: a resposta curta é fácil, a resposta certa tem método.\n\n"
+        "O Método Pracinha são nove páginas de caso real, {preco} no Pix ou cartão. "
+        "É o mesmo caminho que eu uso para não aceitar a primeira versão de ninguém.\n\n"
+        "Te mando o link: {link}"
+    ),
+    "social": (
+        "Pressa é o cheiro do golpe. Quem tem pressa é o inimigo, nunca você.\n\n"
+        "Desliga, espera, confere por outro canal. O golpe não resiste a trinta segundos de silêncio.\n\n"
+        "A defesa passo a passo está no manual: {link}"
+    ),
+    "reversa": (
+        "Engenharia reversa é abrir a caixa: entender o que a coisa faz por dentro antes de confiar.\n\n"
+        "Vale para aparelho, para contrato e para gente. Quem não abre, obedece.\n\n"
+        "O manual mostra como eu abro: {link}"
+    ),
+    "cinema": (
+        "Imagem antiga é prova, não saudade.\n\n"
+        "O que o cinema brasileiro filmou há sessenta anos ainda explica o país de hoje: "
+        "quem mandava, quem obedecia e quem fingia que não via.\n\n"
+        "Se você quer aprender a ler imagem como documento, o método é este: {link}"
+    ),
+    "guerra": (
+        "Guerra não repete igual, mas começa sempre do mesmo jeito: primeiro a mentira, "
+        "depois o silêncio, depois o tiro.\n\n"
+        "Eu leio documento de guerra para reconhecer o começo antes dele chegar.\n\n"
+        "O método está aqui: {link}"
+    ),
+    "brasil": (
+        "Este é o Brasil que podia ser: o que estava no papel e nunca saiu dele.\n\n"
+        "País que não se lembra se vende de novo. Eu comparo promessa, orçamento e obra — "
+        "e mostro onde a conta não fecha.\n\n"
+        "O método para fazer essa conta: {link}"
+    ),
+    "eugenia": (
+        "Eugenia burocrática não mata com arma: mata com prazo, carimbo e silêncio.\n\n"
+        "O documento não grita. Ele fica. E é por isso que ele vence no fim.\n\n"
+        "O dossiê inteiro e o método que eu usei para montá-lo: {link}"
+    ),
+    "replica": (
+        "Quem me contesta com fonte me faz melhorar. Quem me contesta com opinião me faz perder tempo.\n\n"
+        "Réplica não é briga: é o segundo round com documento na mão.\n\n"
+        "O método de replicar sem perder a razão: {link}"
+    ),
+}
+
+
 def dados(serie: str) -> dict:
     """Ficha da série; sem nome, cai na Questão do Dia."""
-    return SERIES.get(serie or "questao", SERIES["questao"])
+    nome = serie if serie in SERIES else "questao"
+    ficha = dict(SERIES[nome])
+    if nome in RESPOSTAS:
+        ficha["resposta"] = RESPOSTAS[nome]
+    return ficha
 
 
 def _normaliza(texto: str) -> str:
@@ -541,13 +595,22 @@ def fato_do_caso() -> str:
 SEM_LINK = "Me chama no direct que eu te mando o resto."
 
 
+def _preco_do_kit() -> str:
+    try:
+        import vendas
+
+        return vendas.preco(vendas._item("OFFER_KIT") or {}) or ""
+    except Exception:
+        return ""
+
+
 def resposta(serie: str, link: str = "") -> str:
     """A resposta do direct. Sem link de verdade, a frase do link não sai."""
     texto = (dados(serie).get("resposta") or "").strip()
     if not texto:
         return ""
     if link:
-        return texto.format(link=link)
+        return texto.format(link=link, preco=_preco_do_kit() or "no Pix ou cartão")
     limpo = re.sub(r"[^.\n]*\{link\}[^.\n]*\.?", "", texto)
     limpo = re.sub(r"\s+", " ", limpo).strip(" .")
     return (limpo + ".") if limpo else SEM_LINK
