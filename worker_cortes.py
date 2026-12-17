@@ -64,7 +64,7 @@ def cortar_em_vertical(
     destino: Path,
     segundos: int = 45,
     inicio: float | None = None,
-    com_som: bool = False,
+    com_som: bool = True,
 ) -> Path:
     """Tira um pedaço do meio do filme e entrega em 9:16, sem tarja preta.
 
@@ -83,8 +83,7 @@ def cortar_em_vertical(
         [
             "ffmpeg", "-y", "-ss", f"{inicio:.1f}", "-i", str(origem), "-t", str(segundos),
             "-vf", filtro, "-c:v", "libx264", "-preset", "veryfast", "-crf", "26",
-            *([] if com_som else ["-an"]),
-            *(["-c:a", "aac", "-b:a", "96k"] if com_som else []),
+            *(["-c:a", "aac", "-b:a", "96k"] if com_som else ["-an"]),
             "-movflags", "+faststart", str(destino),
         ]
     )
