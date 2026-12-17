@@ -4,6 +4,7 @@ A tela torce, o título da série entra, o bordão aparece embaixo, e aí o víd
 Vale para o reel das séries e para o corte do Cinema de Arquivo.
 """
 
+import hashlib
 import io
 import subprocess
 import tempfile
@@ -32,7 +33,50 @@ def _rodar(argumentos: list[str]) -> None:
         raise RuntimeError(resultado.stderr[-400:] or "ffmpeg falhou")
 
 
-def quadro(serie: str) -> bytes:
+def _veu(imagem: Image.Image) -> Image.Image:
+    """Grão e vinheta: a capa deixa de ser um retângulo chapado."""
+    grao = Image.effect_noise((LARGURA, ALTURA), 18).convert("L")
+    imagem = Image.composite(imagem, imagem.point(lambda v: int(v * 0.94)), grao)
+    mascara = Image.radial_gradient("L").resize((LARGURA, ALTURA)).point(lambda v: 255 - int(v * 0.55))
+    escuro = Image.new("RGB", (LARGURA, ALTURA), "#000000")
+    return Image.composite(imagem, escuro, mascara)
+
+
+def _faixa(imagem: Image.Image, acento: str, semente: int) -> Image.Image:
+    """Uma faixa de luz atravessa a capa: o olho encontra a peça no feed."""
+    camada = Image.new("RGBA", (LARGURA, ALTURA), (0, 0, 0, 0))
+    desenho = ImageDraw.Draw(camada)
+    deslocamento = (semente % 7) * 90 - 260
+    desenho.polygon(
+        [
+            (deslocamento, 0), (deslocamento + 210, 0),
+            (deslocamento + 210 - 520, ALTURA), (deslocamento - 520, ALTURA),
+        ],
+        fill=(*Image.new("RGB", (1, 1), acento).getpixel((0, 0)), 46),
+    )
+    return Image.alpha_composite(imagem.convert("RGBA"), camada).convert("RGB")
+
+
+def quadro(serie: str, semente: int = 0) -> bytes:
+    """A capa: arte gerada, sem uma palavra escrita. Muda a cada peça."""
+    import capas
+    import fundo
+
+    acento, escuro = capas._cores(serie)
+    arte = fundo.psicodelico(LARGURA, ALTURA, semente % 9973, veu=0.34)
+    # o tom da série doma o arco-íris: arte, não carnaval
+    arte = Image.blend(arte, Image.new("RGB", (LARGURA, ALTURA), escuro), 0.38)
+    arte = _faixa(arte, acento, semente)
+    arte = _veu(arte)
+    desenho = ImageDraw.Draw(arte)
+    # só a marca, sem título nem bordão: quem lê a legenda sabe a série
+    desenho.rectangle([0, ALTURA - 6, LARGURA, ALTURA], fill=acento)
+    saida = io.BytesIO()
+    arte.save(saida, format="PNG", optimize=True)
+    return saida.getvalue()
+
+
+def quadro_antigo(serie: str) -> bytes:
     """O cartão do título: só o nome da série e o bordão, igual em todo vídeo."""
     dados = series.dados(serie)
     imagem = Image.new("RGB", (LARGURA, ALTURA), FUNDO)
@@ -68,21 +112,24 @@ def quadro(serie: str) -> bytes:
     return saida.getvalue()
 
 
-def gerar(serie: str, pasta: Path | None = None) -> Path:
-    """Grava a vinheta em mp4: a tela torce, o título assenta, o preto abre o vídeo."""
+def gerar(serie: str, pasta: Path | None = None, semente: int = 0) -> Path:
+    """Grava a capa animada: a arte respira, a luz corre, o vídeo abre."""
     pasta = pasta or Path(tempfile.gettempdir()) / "vinhetas"
     pasta.mkdir(parents=True, exist_ok=True)
-    destino = pasta / f"{serie}.mp4"
+    marca = semente % 97
+    destino = pasta / f"{serie}-{marca}.mp4"
     if destino.exists():
         return destino
 
-    cartao = pasta / f"{serie}.png"
-    cartao.write_bytes(quadro(serie))
-    # a tela torce só no primeiro segundo; depois assenta reta para o título ser lido
-    torcao = "0.5*sin(2.4*t)*max(0,1-t/1.1)"
+    cartao = pasta / f"{serie}-{marca}.png"
+    cartao.write_bytes(quadro(serie, semente))
+    quadros = int(DURACAO * FPS)
+    torcao = "0.35*sin(2.0*t)*max(0,1-t/1.0)"
     filtro = (
-        f"scale=1100:1956,rotate=a='{torcao}':fillcolor=black,scale={LARGURA}:{ALTURA},"
-        f"fade=t=in:st=0:d=0.35,fade=t=out:st={DURACAO - 0.5:.2f}:d=0.5,fps={FPS},format=yuv420p"
+        f"zoompan=z='min(zoom+0.0013,1.16)':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
+        f":s={LARGURA}x{ALTURA}:fps={FPS},"
+        f"rotate=a='{torcao}':fillcolor=black,"
+        f"fade=t=in:st=0:d=0.35,fade=t=out:st={DURACAO - 0.5:.2f}:d=0.5,format=yuv420p"
     )
     _rodar(
         [
@@ -95,7 +142,8 @@ def gerar(serie: str, pasta: Path | None = None) -> Path:
 
 def aplicar(conteudo: Path, serie: str, destino: Path) -> Path:
     """Põe a vinheta na frente do vídeo; se o vídeo tem voz, entra silêncio no mesmo tamanho."""
-    vinheta = gerar(serie)
+    semente = int(hashlib.md5(conteudo.read_bytes()[:2_000_000]).hexdigest()[:6], 16)
+    vinheta = gerar(serie, semente=semente)
     tem_audio = bool(_duracao_audio(conteudo))
     if tem_audio:
         _rodar(

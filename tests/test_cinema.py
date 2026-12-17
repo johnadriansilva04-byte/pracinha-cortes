@@ -104,7 +104,8 @@ def test_corte_curto_demais_e_recusado(monkeypatch, tmp_path):
         worker_cortes.cortar_em_vertical(Path("/tmp/filme.mp4"), Path("/tmp/corte.mp4"), 45)
 
 
-def test_vinheta_abre_com_o_titulo_da_serie():
+def test_vinheta_abre_com_capa_gerada_e_sem_escrita():
+    """A capa é arte gerada: muda a cada peça e não repete o título escrito."""
     import io
 
     import vinheta
@@ -112,7 +113,8 @@ def test_vinheta_abre_com_o_titulo_da_serie():
 
     imagem = Image.open(io.BytesIO(vinheta.quadro("cinema")))
     assert imagem.size == (vinheta.LARGURA, vinheta.ALTURA)
-    assert vinheta.quadro("cinema") != vinheta.quadro("reversa")
+    assert vinheta.quadro("cinema", 11) != vinheta.quadro("cinema", 12)
+    assert vinheta.quadro("cinema", 11) != vinheta.quadro("reversa", 11)
 
 
 def test_vinheta_gruda_na_frente_do_video(tmp_path, monkeypatch):
@@ -143,8 +145,17 @@ def test_roteiro_da_narracao_cabe_no_corte():
 
     filme = cinema.FILMES[0]
     texto = narracao.roteiro(filme, 45)
-    assert 250 <= len(texto) <= 45 * 13
-    assert filme["ano"] == 1938 and "1938" in texto
+    assert 250 <= len(texto) <= 45 * 14
+    assert "1938" in texto
+
+
+def test_roteiro_sem_a_etiqueta_do_acervo():
+    """O que o dono reclamou: falar de arquivo e domínio público no lugar da história."""
+    import narracao
+
+    texto = narracao.roteiro(cinema.FILMES[0], 45).lower()
+    for palavra in ("acervo", "domínio público", "arquivo público"):
+        assert palavra not in texto
 
 
 def test_misturar_sem_som_do_original(tmp_path):
@@ -164,6 +175,26 @@ def test_misturar_sem_som_do_original(tmp_path):
         capture_output=True, check=True)
     final = narracao.misturar(video, voz, tmp_path / "final.mp4")
     assert narracao.tem_som(final)
+
+
+def test_voz_curta_nao_deixa_o_fim_do_video_mudo(tmp_path):
+    """O áudio tem de chegar ao fim: se a fala é curta, o vídeo acaba com ela."""
+    import shutil
+
+    import narracao
+
+    if not shutil.which("ffmpeg"):
+        pytest.skip("sem ffmpeg nesta máquina")
+    video = tmp_path / "longo.mp4"
+    voz = tmp_path / "curta.mp3"
+    subprocess.run(
+        ["ffmpeg", "-y", "-f", "lavfi", "-i", "testsrc=size=720x1280:rate=30", "-t", "30",
+         "-pix_fmt", "yuv420p", str(video)], capture_output=True, check=True)
+    subprocess.run(
+        ["ffmpeg", "-y", "-f", "lavfi", "-i", "sine=frequency=440", "-t", "8", str(voz)],
+        capture_output=True, check=True)
+    final = narracao.misturar(video, voz, tmp_path / "final.mp4")
+    assert abs(narracao.duracao(final) - narracao.duracao(voz)) < 2.5
 
 
 def test_card_do_cinema_segue_a_numeracao_da_temporada(limpo):

@@ -45,19 +45,72 @@ def _sem_repeticao(texto: str) -> str:
     return " ".join(unicas)
 
 
-def roteiro(filme: dict, segundos: int = 45, fio: str = "", fecho: str = "") -> str:
-    """Fala do corte: o fio da temporada, o que o filme é e por que aquilo importa."""
-    partes = [
-        fio,
-        filme["gancho"],
-        f"{filme['titulo']}, {filme['ano']}, acervo {filme['acervo']}.",
-        filme["fato"],
-        filme["dica"],
-        fecho or cinema.fecho("cinema"),
-    ]
+# o que a fala não pode dizer: era isso que enchia o vídeo de "arquivo", "acervo"
+# e "domínio público" sem contar história nenhuma
+PROIBIDAS = ("domínio público", "dominio publico", "acervo", "arquivo público", "arquivo publico", "inteligência artificial", "ia generativa")
+
+
+def _limpar(texto: str) -> str:
+    return " ".join(texto.split()).strip().strip('"')
+
+
+def _historia(filme: dict, segundos: int, fio: str, fecho: str) -> str:
+    """Pede a história ao modelo: cena, o que aparece na tela e o que fica."""
+    import asyncio
+
+    import brain
+
+    montado = brain._client()
+    if not montado:
+        return ""
+    cliente, modelo = montado
+    palavras = max(40, int(segundos * 2.3))
+    pedido = (
+        "Você narra o Cinema de Arquivo do Pracinha, personagem que apresenta a pesquisa "
+        "do Dr. John A. sobre exclusão civil e eugenia burocrática no Brasil.\n"
+        f"Filme: {filme['titulo']} ({filme['ano']}). Pista do acervo: {filme.get('gancho', '')}\n"
+        f"Fato do acervo: {filme.get('fato', '')}\n"
+        f"Fio da temporada: {fio}\n"
+        f"Fecho pedido: {fecho}\n"
+        f"Escreva a narração falada, {palavras} palavras no máximo, em português do Brasil.\n"
+        "Regras: comece por uma CENA concreta do que a imagem mostra; conte o que acontece "
+        "na tela em ordem; ligue a cena ao tema da pesquisa com um exemplo do presente; "
+        "termine com uma pergunta curta ou uma lição. Frases curtas, tom de conversa.\n"
+        "Não escreva 'domínio público', 'acervo', 'arquivo', 'inteligência artificial' nem "
+        "fale de si mesmo. Não invente número, data, lei ou nome que não esteja acima. "
+        "Devolva só a narração, sem título e sem marcação."
+    )
+    try:
+        resposta = asyncio.run(
+            cliente.chat.completions.create(
+                model=modelo,
+                messages=[{"role": "user", "content": pedido}],
+                temperature=0.8,
+            )
+        )
+        texto = _limpar(resposta.choices[0].message.content or "")
+    except Exception as exc:
+        print(f"[narracao] o modelo não escreveu a história: {exc}", flush=True)
+        return ""
+    baixo = texto.lower()
+    if len(texto) < 80 or any(palavra in baixo for palavra in PROIBIDAS):
+        return ""
+    return texto
+
+
+def _de_reserva(filme: dict, segundos: int, fio: str, fecho: str) -> str:
+    """Sem modelo: o fio, o fato e a dica, sem a etiqueta do acervo."""
+    partes = [fio, filme.get("gancho", ""), f"{filme['titulo']}, de {filme['ano']}.",
+              filme.get("fato", ""), filme.get("dica", ""), fecho or cinema.fecho("cinema")]
     texto = " ".join(parte for parte in partes if parte)
-    texto = _sem_repeticao(texto)
-    limite = int(segundos * 13)
+    limite = int(segundos * 14)
+    return texto if len(texto) <= limite else texto[: limite - 1].rsplit(" ", 1)[0] + "."
+
+
+def roteiro(filme: dict, segundos: int = 45, fio: str = "", fecho: str = "") -> str:
+    """Fala do corte: uma história com cena, o que está na tela e o que fica."""
+    texto = _sem_repeticao(_historia(filme, segundos, fio, fecho) or _de_reserva(filme, segundos, fio, fecho))
+    limite = int(segundos * 14)
     return texto if len(texto) <= limite else texto[: limite - 1].rsplit(" ", 1)[0] + "."
 
 
@@ -100,15 +153,25 @@ def misturar(video: Path, voz: Path, destino: Path) -> Path:
     Se a fala passar da imagem, o último quadro se estica — cortar o fim comeria
     justamente o fecho, que é onde está a palavra da série.
     """
-    folga = duracao(video) - duracao(voz)
-    sobra = -folga
-    # fala curta demais: estica de leve em vez de deixar o fim mudo
-    if folga > 0.8:
-        alvo = max(0.88, duracao(voz) / duracao(video))
+    d_video, d_voz = duracao(video), duracao(voz)
+    # fala curta: estica até 0,75 e, se ainda faltar, o vídeo acaba junto com ela.
+    # O fim mudo era o defeito mais reclamado: a voz morria e a imagem continuava.
+    if d_voz and d_video and d_voz < d_video - 0.6:
+        alvo = max(0.75, d_voz / d_video)
         esticada = destino.with_name(destino.stem + "-lenta.mp3")
         _rodar(["-i", str(voz), "-filter:a", f"atempo={alvo:.3f}", "-c:a", "libmp3lame", "-q:a", "4", str(esticada)])
-        voz = esticada
-        sobra = duracao(voz) - duracao(video)
+        voz, d_voz = esticada, duracao(esticada)
+    if d_voz and d_video and d_voz < d_video - 0.6:
+        curto = destino.with_name(destino.stem + "-curto.mp4")
+        _rodar(
+            [
+                "-i", str(video), "-t", f"{d_voz + 0.3:.2f}",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-an",
+                str(curto),
+            ]
+        )
+        video, d_video = curto, duracao(curto)
+    sobra = d_voz - d_video
     if sobra > 0.1:
         _rodar(
             [
