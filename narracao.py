@@ -17,7 +17,7 @@ import cinema
 
 VOZ_PADRAO = "pt-BR-AntonioNeural"
 # locutor veterano: passo firme, voz grave e sem pressa; o agudo saía de menino
-VOZ_RITMO = os.environ.get("VOZ_RATE") or "+4%"
+VOZ_RITMO = os.environ.get("VOZ_RATE") or "+12%"
 VOZ_TOM = os.environ.get("VOZ_PITCH") or "-8Hz"
 VOLUME_ORIGINAL = 0.22
 
@@ -64,7 +64,7 @@ def _historia(filme: dict, segundos: int, fio: str, fecho: str) -> str:
     if not montado:
         return ""
     cliente, modelo = montado
-    palavras = max(40, int(segundos * 2.3))
+    palavras = max(40, int(segundos * 2.4))
     pedido = (
         "Você narra o Cinema de Arquivo do Pracinha, personagem que apresenta a pesquisa "
         "do Dr. John A. sobre exclusão civil e eugenia burocrática no Brasil.\n"
@@ -122,6 +122,26 @@ def _quebrar(texto: str, limite: int = 30) -> list[str]:
     return linhas
 
 
+def _karaoke(frase: str, fatia: float) -> str:
+    """A palavra acende na hora em que é falada: legenda com efeito, não letreiro."""
+    linhas = _quebrar(frase)
+    total = sum(len(p) + 1 for p in frase.split()) or 1
+    centesimos = max(1, int(round(fatia * 100)))
+    partes, gastos, na_primeira = [], 0, True
+    palavras = frase.split()
+    for indice, palavra in enumerate(palavras):
+        if indice == len(palavras) - 1:
+            passo = max(1, centesimos - gastos)
+        else:
+            passo = max(1, int(round(centesimos * (len(palavra) + 1) / total)))
+        gastos += passo
+        partes.append(f"{{\\k{passo}}}{palavra}")
+        if na_primeira and indice < len(palavras) - 1 and len(" ".join(palavras[: indice + 1])) >= len(linhas[0]):
+            partes.append("\\N")
+            na_primeira = False
+    return " ".join(partes)
+
+
 def _marca(segundos: float) -> str:
     horas = int(segundos // 3600)
     minutos = int((segundos % 3600) // 60)
@@ -150,10 +170,10 @@ def legendas(texto: str, duracao_voz: float) -> str:
         "WrapStyle: 2",
         "",
         "[V4+ Styles]",
-        "Format: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, BackColour, Bold, "
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, "
         "Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, "
         "Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-        "Style: Pracinha,DejaVu Sans,36,&H00FFFFFF,&H00101010,&H80000000,-1,0,0,0,100,100,0,0,"
+        "Style: Pracinha,DejaVu Sans,36,&H00FFFFFF,&H00707070,&H00101010,&H80000000,-1,0,0,0,100,100,0,0,"
         "1,2,1,2,40,40,170,1",
         "",
         "[Events]",
@@ -164,7 +184,7 @@ def legendas(texto: str, duracao_voz: float) -> str:
         fatia = duracao_voz * len(frase) / total
         linhas.append(
             f"Dialogue: 0,{_marca(relogio)},{_marca(relogio + fatia)},Pracinha,,0,0,0,,"
-            + "\\N".join(_quebrar(frase))
+            + _karaoke(frase, fatia)
         )
         relogio += fatia
     return "\n".join(linhas) + "\n"
@@ -196,12 +216,61 @@ def roteiro(filme: dict, segundos: int = 45, fio: str = "", fecho: str = "") -> 
     return texto if len(texto) <= limite else texto[: limite - 1].rsplit(" ", 1)[0] + "."
 
 
+def _blocos(texto: str, limite: int = 140) -> list[str]:
+    """Junta as frases em blocos: entre um bloco e outro a fala respira."""
+    blocos, atual = [], ""
+    for frase in (f.strip() for f in re.split(r"(?<=[.!?])\s+", texto)):
+        if not frase:
+            continue
+        if len(atual) + len(frase) + 1 <= limite:
+            atual = f"{atual} {frase}".strip()
+        else:
+            if atual:
+                blocos.append(atual)
+            atual = frase
+    if atual:
+        blocos.append(atual)
+    return blocos or [texto]
+
+
+async def _falar_blocos(blocos: list[str], pasta: Path) -> list[Path]:
+    import edge_tts
+
+    pedacos = []
+    for indice, bloco in enumerate(blocos):
+        alvo = pasta / f"bloco-{indice}.mp3"
+        await edge_tts.Communicate(bloco, VOZ_PADRAO, rate=VOZ_RITMO, pitch=VOZ_TOM).save(str(alvo))
+        if alvo.exists() and alvo.stat().st_size > 500:
+            pedacos.append(alvo)
+    return pedacos
+
+
+def _emendar(pedacos: list[Path], destino: Path, pausa: float = 0.45) -> bool:
+    """Concatena os blocos com um silêncio curto: é a pausa que faltava na fala."""
+    if not pedacos:
+        return False
+    if len(pedacos) == 1:
+        destino.write_bytes(pedacos[0].read_bytes())
+        return True
+    pasta = pedacos[0].parent
+    silencio = pasta / "pausa.mp3"
+    _rodar(["-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono", "-t", f"{pausa}", str(silencio)])
+    lista = pasta / "lista.txt"
+    linhas = []
+    for indice, pedaco in enumerate(pedacos):
+        linhas.append(f"file '{pedaco}'")
+        if indice < len(pedacos) - 1:
+            linhas.append(f"file '{silencio}'")
+    lista.write_text("\n".join(linhas) + "\n")
+    _rodar(["-f", "concat", "-safe", "0", "-i", str(lista), "-c:a", "libmp3lame", "-q:a", "4", str(destino)])
+    return destino.exists() and destino.stat().st_size > 1000
+
+
 async def falar(texto: str, destino: Path) -> bool:
     try:
-        import edge_tts
-
-        await edge_tts.Communicate(texto, VOZ_PADRAO, rate=VOZ_RITMO, pitch=VOZ_TOM).save(str(destino))
-        return destino.exists() and destino.stat().st_size > 1000
+        with tempfile.TemporaryDirectory() as pasta:
+            pedacos = await _falar_blocos(_blocos(texto), Path(pasta))
+            return _emendar(pedacos, destino)
     except Exception as exc:
         print(f"[narracao] voz não saiu: {exc}", flush=True)
         return False
@@ -239,7 +308,7 @@ def misturar(video: Path, voz: Path, destino: Path) -> Path:
     # fala curta: estica até 0,75 e, se ainda faltar, o vídeo acaba junto com ela.
     # O fim mudo era o defeito mais reclamado: a voz morria e a imagem continuava.
     if d_voz and d_video and d_voz < d_video - 0.6:
-        alvo = max(0.75, d_voz / d_video)
+        alvo = max(0.92, d_voz / d_video)
         esticada = destino.with_name(destino.stem + "-lenta.mp3")
         _rodar(["-i", str(voz), "-filter:a", f"atempo={alvo:.3f}", "-c:a", "libmp3lame", "-q:a", "4", str(esticada)])
         voz, d_voz = esticada, duracao(esticada)

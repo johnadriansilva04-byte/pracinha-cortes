@@ -6,12 +6,13 @@ Vale para o reel das séries e para o corte do Cinema de Arquivo.
 
 import hashlib
 import io
+import random
 import subprocess
 import tempfile
 from pathlib import Path
 
 import imageio_ffmpeg
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 import questao
 import series
@@ -33,43 +34,65 @@ def _rodar(argumentos: list[str]) -> None:
         raise RuntimeError(resultado.stderr[-400:] or "ffmpeg falhou")
 
 
-def _veu(imagem: Image.Image) -> Image.Image:
-    """Grão e vinheta: a capa deixa de ser um retângulo chapado."""
-    grao = Image.effect_noise((LARGURA, ALTURA), 18).convert("L")
-    imagem = Image.composite(imagem, imagem.point(lambda v: int(v * 0.94)), grao)
-    mascara = Image.radial_gradient("L").resize((LARGURA, ALTURA)).point(lambda v: 255 - int(v * 0.55))
-    escuro = Image.new("RGB", (LARGURA, ALTURA), "#000000")
-    return Image.composite(imagem, escuro, mascara)
+GRAFOS = "01<>[]{}/\\|=+-*#$%&@アカサタナハマヤラワイキシチニヒミリギジヂビピ"
 
 
-def _faixa(imagem: Image.Image, acento: str, semente: int) -> Image.Image:
-    """Uma faixa de luz atravessa a capa: o olho encontra a peça no feed."""
+def _png(imagem: Image.Image) -> bytes:
+    saida = io.BytesIO()
+    imagem.save(saida, format="PNG", optimize=True)
+    return saida.getvalue()
+
+
+def _rgba(cor: str, alfa: int = 255) -> tuple[int, int, int, int]:
+    return (*Image.new("RGB", (1, 1), cor).getpixel((0, 0)), alfa)
+
+
+def _campo(acento: str, semente: int) -> Image.Image:
+    """Tela preta e colunas de código caindo, na cor da série. Rola como cortina."""
+    rnd = random.Random(semente)
+    altura = ALTURA * 3
+    imagem = Image.new("RGB", (LARGURA, altura), "#04070a")
+    desenho = ImageDraw.Draw(imagem)
+    fonte = questao._fonte("DejaVuSans-Bold.ttf", 24)
+    claro = _rgba("#ffffff")[:3]
+    passo = 32
+    for x in range(6, LARGURA, passo):
+        y = rnd.randint(-altura // 2, 0)
+        while y < altura:
+            tamanho = rnd.randint(8, 26)
+            for i in range(tamanho):
+                queda = i / tamanho
+                cor = tuple(int(claro[c] * (1 - queda) + _rgba(acento)[c] * queda) for c in range(3))
+                desenho.text((x, y + i * 26), rnd.choice(GRAFOS), font=fonte,
+                             fill=tuple(max(6, int(c * (1 - queda * 0.75))) for c in cor))
+            y += tamanho * 26 + rnd.randint(80, 320)
+    return imagem
+
+
+def _olhos(acento: str) -> Image.Image:
+    """O robô olha de volta: dois olhos finos e um sorriso, no neon da série."""
     camada = Image.new("RGBA", (LARGURA, ALTURA), (0, 0, 0, 0))
     desenho = ImageDraw.Draw(camada)
-    deslocamento = (semente % 7) * 90 - 260
-    desenho.polygon(
-        [
-            (deslocamento, 0), (deslocamento + 210, 0),
-            (deslocamento + 210 - 520, ALTURA), (deslocamento - 520, ALTURA),
-        ],
-        fill=(*Image.new("RGB", (1, 1), acento).getpixel((0, 0)), 46),
-    )
-    return Image.alpha_composite(imagem.convert("RGBA"), camada).convert("RGB")
+    cor = _rgba(acento)
+    meio_x, meio_y = LARGURA // 2, int(ALTURA * 0.44)
+    for lado in (-1, 1):
+        x = meio_x + lado * 118
+        desenho.arc([x - 66, meio_y - 34, x + 66, meio_y + 34], start=200, end=340, fill=cor, width=10)
+    desenho.arc([meio_x - 104, meio_y + 34, meio_x + 104, meio_y + 186], start=20, end=160, fill=cor, width=10)
+    brilho = camada.filter(ImageFilter.GaussianBlur(16))
+    return Image.alpha_composite(brilho, camada)
 
 
 def quadro(serie: str, semente: int = 0) -> bytes:
-    """A capa: arte gerada, sem uma palavra escrita. Muda a cada peça."""
+    """A capa parada: um quadro da chuva de código com o robô por cima."""
     import capas
-    import fundo
 
-    acento, escuro = capas._cores(serie)
-    arte = fundo.psicodelico(LARGURA, ALTURA, semente % 9973, veu=0.34)
-    # o tom da série doma o arco-íris: arte, não carnaval
-    arte = Image.blend(arte, Image.new("RGB", (LARGURA, ALTURA), escuro), 0.38)
-    arte = _faixa(arte, acento, semente)
-    arte = _veu(arte)
+    acento, _ = capas._cores(serie)
+    campo = _campo(acento, semente % 9973)
+    topo = (semente * 137) % (campo.height - ALTURA)
+    arte = campo.crop((0, topo, LARGURA, topo + ALTURA)).convert("RGBA")
+    arte = Image.alpha_composite(arte, _olhos(acento)).convert("RGB")
     desenho = ImageDraw.Draw(arte)
-    # só a marca, sem título nem bordão: quem lê a legenda sabe a série
     desenho.rectangle([0, ALTURA - 6, LARGURA, ALTURA], fill=acento)
     saida = io.BytesIO()
     arte.save(saida, format="PNG", optimize=True)
@@ -121,20 +144,25 @@ def gerar(serie: str, pasta: Path | None = None, semente: int = 0) -> Path:
     if destino.exists():
         return destino
 
-    cartao = pasta / f"{serie}-{marca}.png"
-    cartao.write_bytes(quadro(serie, semente))
-    quadros = int(DURACAO * FPS)
-    torcao = "0.35*sin(2.0*t)*max(0,1-t/1.0)"
+    import capas
+
+    acento, _ = capas._cores(serie)
+    cartao = pasta / f"{serie}-{marca}-campo.png"
+    cartao.write_bytes(_png(_campo(acento, semente % 9973)))
+    olhos = pasta / f"{serie}-{marca}-olhos.png"
+    olhos.write_bytes(_png(_olhos(acento)))
+    # o campo rola para baixo enquanto o robô fica parado: a tela ganha vida
     filtro = (
-        f"zoompan=z='min(zoom+0.0013,1.16)':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
-        f":s={LARGURA}x{ALTURA}:fps={FPS},"
-        f"rotate=a='{torcao}':fillcolor=black,"
-        f"fade=t=in:st=0:d=0.35,fade=t=out:st={DURACAO - 0.5:.2f}:d=0.5,format=yuv420p"
+        f"[0:v]crop={LARGURA}:{ALTURA}:0:'(in_h-{ALTURA})*(1-t/{DURACAO:.2f})',fps={FPS},"
+        f"vignette=PI/5[v0];"
+        f"[v0][1:v]overlay=0:0,fade=t=in:st=0:d=0.35,"
+        f"fade=t=out:st={DURACAO - 0.5:.2f}:d=0.5,format=yuv420p[v]"
     )
     _rodar(
         [
-            "-loop", "1", "-i", str(cartao), "-t", f"{DURACAO}",
-            "-vf", filtro, "-c:v", "libx264", "-preset", "veryfast", "-crf", "24", str(destino),
+            "-loop", "1", "-i", str(cartao), "-loop", "1", "-i", str(olhos), "-t", f"{DURACAO}",
+            "-filter_complex", filtro, "-map", "[v]",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "24", str(destino),
         ]
     )
     return destino
