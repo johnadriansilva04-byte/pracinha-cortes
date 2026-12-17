@@ -35,6 +35,13 @@ def _rodar(argumentos: list[str]) -> None:
 
 
 GRAFOS = "01<>[]{}/\\|=+-*#$%&@アカサタナハマヤラワイキシチニヒミリギジヂビピ"
+VERDE = "#12ff62"
+VERDE_CLARO = "#d8ffe8"
+AZUL = "#35c8ff"
+
+
+def _rgba(cor: str, alfa: int = 255) -> tuple[int, int, int, int]:
+    return (*Image.new("RGB", (1, 1), cor).getpixel((0, 0)), alfa)
 
 
 def _png(imagem: Image.Image) -> bytes:
@@ -43,57 +50,75 @@ def _png(imagem: Image.Image) -> bytes:
     return saida.getvalue()
 
 
-def _rgba(cor: str, alfa: int = 255) -> tuple[int, int, int, int]:
-    return (*Image.new("RGB", (1, 1), cor).getpixel((0, 0)), alfa)
-
-
-def _campo(acento: str, semente: int) -> Image.Image:
-    """Tela preta e colunas de código caindo, na cor da série. Rola como cortina."""
+def _campo(semente: int) -> Image.Image:
+    """Tela preta e colunas de código verde caindo, com a cabeça acesa."""
     rnd = random.Random(semente)
     altura = ALTURA * 3
-    imagem = Image.new("RGB", (LARGURA, altura), "#04070a")
+    imagem = Image.new("RGB", (LARGURA, altura), "#02060a")
     desenho = ImageDraw.Draw(imagem)
     fonte = questao._fonte("DejaVuSans-Bold.ttf", 24)
-    claro = _rgba("#ffffff")[:3]
-    passo = 32
-    for x in range(6, LARGURA, passo):
+    aceso, medio, fundo = _rgba(VERDE_CLARO)[:3], _rgba(VERDE)[:3], _rgba("#043d1c")[:3]
+    for x in range(6, LARGURA, 32):
         y = rnd.randint(-altura // 2, 0)
         while y < altura:
             tamanho = rnd.randint(8, 26)
             for i in range(tamanho):
                 queda = i / tamanho
-                cor = tuple(int(claro[c] * (1 - queda) + _rgba(acento)[c] * queda) for c in range(3))
-                desenho.text((x, y + i * 26), rnd.choice(GRAFOS), font=fonte,
-                             fill=tuple(max(6, int(c * (1 - queda * 0.75))) for c in cor))
+                if queda < 0.12:
+                    cor = aceso
+                else:
+                    cor = tuple(int(medio[c] * (1 - queda) + fundo[c] * queda) for c in range(3))
+                desenho.text((x, y + i * 26), rnd.choice(GRAFOS), font=fonte, fill=cor)
             y += tamanho * 26 + rnd.randint(80, 320)
-    return imagem
+    brilho = imagem.filter(ImageFilter.GaussianBlur(6))
+    return Image.blend(imagem, brilho, 0.55)
 
 
-def _olhos(acento: str) -> Image.Image:
-    """O robô olha de volta: dois olhos finos e um sorriso, no neon da série."""
+def _marca(serie: str, titulo: str = "") -> Image.Image:
+    """O robô e o título: camada parada por cima do código que cai."""
+    import series
+
     camada = Image.new("RGBA", (LARGURA, ALTURA), (0, 0, 0, 0))
     desenho = ImageDraw.Draw(camada)
-    cor = _rgba(acento)
-    meio_x, meio_y = LARGURA // 2, int(ALTURA * 0.44)
+    olho = _rgba(AZUL)
+    meio_x, meio_y = LARGURA // 2, int(ALTURA * 0.45)
     for lado in (-1, 1):
-        x = meio_x + lado * 118
-        desenho.arc([x - 66, meio_y - 34, x + 66, meio_y + 34], start=200, end=340, fill=cor, width=10)
-    desenho.arc([meio_x - 104, meio_y + 34, meio_x + 104, meio_y + 186], start=20, end=160, fill=cor, width=10)
-    brilho = camada.filter(ImageFilter.GaussianBlur(16))
+        x = meio_x + lado * 128
+        # olho em cunha: grosso na ponta de fora, fino no canto do nariz
+        cunha = [
+            (x + lado * 78, meio_y - 34), (x + lado * 86, meio_y - 14),
+            (x - lado * 62, meio_y + 26), (x - lado * 70, meio_y + 10),
+        ]
+        desenho.polygon(cunha, fill=olho)
+        desenho.line([(x - lado * 54, meio_y + 20), (x + lado * 72, meio_y - 26)], fill=_rgba("#eaf9ff"), width=4)
+    desenho.arc([meio_x - 148, meio_y + 58, meio_x + 148, meio_y + 244], start=28, end=152, fill=olho, width=17)
+    desenho.arc([meio_x - 138, meio_y + 66, meio_x + 138, meio_y + 234], start=32, end=148, fill=_rgba("#eaf9ff"), width=4)
+
+    # o título em cima e embaixo: a moldura é sempre a mesma em toda peça
+    ficha = series.dados(serie)
+    topo = (ficha.get("kicker") or ficha.get("nome") or "PRACINHA").upper()
+    base = (titulo or "PRACINHA").upper()
+    faixa = Image.new("RGBA", (LARGURA, ALTURA), (0, 0, 0, 0))
+    pincel = ImageDraw.Draw(faixa)
+    pincel.rectangle([0, 40, LARGURA, 170], fill=(0, 0, 0, 130))
+    pincel.rectangle([0, ALTURA - 190, LARGURA, ALTURA - 60], fill=(0, 0, 0, 130))
+    camada = Image.alpha_composite(camada, faixa)
+    desenho = ImageDraw.Draw(camada)
+    for texto, altura_alvo, tamanho in ((topo, 82, 44), (base, ALTURA - 168, 46)):
+        fonte = questao._fonte_do_titulo(desenho, texto, LARGURA - 110, tamanho)
+        largura = desenho.textlength(texto, font=fonte)
+        desenho.text(((LARGURA - largura) / 2, altura_alvo), texto, font=fonte, fill=_rgba("#ffffff"))
+
+    brilho = camada.filter(ImageFilter.GaussianBlur(14))
     return Image.alpha_composite(brilho, camada)
 
 
-def quadro(serie: str, semente: int = 0) -> bytes:
-    """A capa parada: um quadro da chuva de código com o robô por cima."""
-    import capas
-
-    acento, _ = capas._cores(serie)
-    campo = _campo(acento, semente % 9973)
+def quadro(serie: str, semente: int = 0, titulo: str = "") -> bytes:
+    """A capa parada: um quadro do código com o robô e o título por cima."""
+    campo = _campo(semente % 9973)
     topo = (semente * 137) % (campo.height - ALTURA)
     arte = campo.crop((0, topo, LARGURA, topo + ALTURA)).convert("RGBA")
-    arte = Image.alpha_composite(arte, _olhos(acento)).convert("RGB")
-    desenho = ImageDraw.Draw(arte)
-    desenho.rectangle([0, ALTURA - 6, LARGURA, ALTURA], fill=acento)
+    arte = Image.alpha_composite(arte, _marca(serie, titulo)).convert("RGB")
     saida = io.BytesIO()
     arte.save(saida, format="PNG", optimize=True)
     return saida.getvalue()
@@ -135,32 +160,29 @@ def quadro_antigo(serie: str) -> bytes:
     return saida.getvalue()
 
 
-def gerar(serie: str, pasta: Path | None = None, semente: int = 0) -> Path:
+def gerar(serie: str, pasta: Path | None = None, semente: int = 0, titulo: str = "") -> Path:
     """Grava a capa animada: a arte respira, a luz corre, o vídeo abre."""
     pasta = pasta or Path(tempfile.gettempdir()) / "vinhetas"
     pasta.mkdir(parents=True, exist_ok=True)
     marca = semente % 97
-    destino = pasta / f"{serie}-{marca}.mp4"
+    destino = pasta / f"{serie}-{marca}-{abs(hash(titulo)) % 97}.mp4"
     if destino.exists():
         return destino
 
-    import capas
-
-    acento, _ = capas._cores(serie)
     cartao = pasta / f"{serie}-{marca}-campo.png"
-    cartao.write_bytes(_png(_campo(acento, semente % 9973)))
-    olhos = pasta / f"{serie}-{marca}-olhos.png"
-    olhos.write_bytes(_png(_olhos(acento)))
-    # o campo rola para baixo enquanto o robô fica parado: a tela ganha vida
+    cartao.write_bytes(_png(_campo(semente % 9973)))
+    marca_png = pasta / f"{serie}-{marca}-marca.png"
+    marca_png.write_bytes(_png(_marca(serie, titulo)))
+    # o código cai, a tela pisca e o robô fica: a capa ganha vida
     filtro = (
         f"[0:v]crop={LARGURA}:{ALTURA}:0:'(in_h-{ALTURA})*(1-t/{DURACAO:.2f})',fps={FPS},"
-        f"vignette=PI/5[v0];"
+        f"eq=brightness='-0.05*sin(2*PI*t*3)':saturation=1.15[v0];"
         f"[v0][1:v]overlay=0:0,fade=t=in:st=0:d=0.35,"
         f"fade=t=out:st={DURACAO - 0.5:.2f}:d=0.5,format=yuv420p[v]"
     )
     _rodar(
         [
-            "-loop", "1", "-i", str(cartao), "-loop", "1", "-i", str(olhos), "-t", f"{DURACAO}",
+            "-loop", "1", "-i", str(cartao), "-loop", "1", "-i", str(marca_png), "-t", f"{DURACAO}",
             "-filter_complex", filtro, "-map", "[v]",
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "24", str(destino),
         ]
@@ -168,10 +190,10 @@ def gerar(serie: str, pasta: Path | None = None, semente: int = 0) -> Path:
     return destino
 
 
-def aplicar(conteudo: Path, serie: str, destino: Path) -> Path:
+def aplicar(conteudo: Path, serie: str, destino: Path, titulo: str = "") -> Path:
     """Põe a vinheta na frente do vídeo; se o vídeo tem voz, entra silêncio no mesmo tamanho."""
     semente = int(hashlib.md5(conteudo.read_bytes()[:2_000_000]).hexdigest()[:6], 16)
-    vinheta = gerar(serie, semente=semente)
+    vinheta = gerar(serie, semente=semente, titulo=titulo)
     tem_audio = bool(_duracao_audio(conteudo))
     if tem_audio:
         _rodar(

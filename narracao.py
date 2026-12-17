@@ -51,6 +51,14 @@ PROIBIDAS = ("domínio público", "dominio publico", "acervo", "arquivo público
 
 
 def _limpar(texto: str) -> str:
+    """Tira rótulo e numeração: o modelo vazava o pedido para dentro da fala."""
+    texto = re.sub(
+        r"(?im)^\s*(?:cena|abertura|introdução|desenvolvimento|conclusão|narração|roteiro|fecho)"
+        r"\s*\d*\s*[:\-–]\s*",
+        "",
+        texto,
+    )
+    texto = re.sub(r"(?m)^\s*(?:\d+[\.\)]|[-•*])\s+", "", texto)
     return " ".join(texto.split()).strip().strip('"')
 
 
@@ -66,8 +74,8 @@ def _historia(filme: dict, segundos: int, fio: str, fecho: str) -> str:
     cliente, modelo = montado
     palavras = max(40, int(segundos * 2.4))
     pedido = (
-        "Você narra o Cinema de Arquivo do Pracinha, personagem que apresenta a pesquisa "
-        "do Dr. John A. sobre exclusão civil e eugenia burocrática no Brasil.\n"
+        "Você narra o Cinema de Arquivo do Pracinha, que apresenta a pesquisa do Dr. John A. "
+        "sobre exclusão civil e eugenia burocrática no Brasil.\n"
         f"Filme: {filme['titulo']} ({filme['ano']}). Pista do acervo: {filme.get('gancho', '')}\n"
         f"Fato do acervo: {filme.get('fato', '')}\n"
         f"Fio da temporada: {fio}\n"
@@ -76,6 +84,13 @@ def _historia(filme: dict, segundos: int, fio: str, fecho: str) -> str:
         "Regras: comece por uma CENA concreta do que a imagem mostra; conte o que acontece "
         "na tela em ordem; ligue a cena ao tema da pesquisa com um exemplo do presente; "
         "termine com uma pergunta curta ou uma lição. Frases curtas, tom de conversa.\n"
+        "A pesquisa do Dr. John A. entra só quando a cena abre uma ponte de verdade com ela — "
+        "quem fica de fora, quem decide quem entra, o que o país ensinava e o que calava. "
+        "Sem ponte, não cite a pesquisa: uma narração só sobre o filme é melhor do que uma "
+        "citação fora de lugar. Nunca emende o nome dele no fim por emendar.\n"
+        "Escreva um parágrafo único e corrido: nada de títulos, rótulos, numeração, "
+        "marcadores ou listas. Nunca escreva as palavras cena, abertura, introdução, "
+        "desenvolvimento ou conclusão.\n"
         "Não escreva 'domínio público', 'acervo', 'arquivo', 'inteligência artificial' nem "
         "fale de si mesmo. Não invente número, data, lei ou nome que não esteja acima. "
         "Devolva só a narração, sem título e sem marcação."
@@ -94,6 +109,8 @@ def _historia(filme: dict, segundos: int, fio: str, fecho: str) -> str:
         return ""
     baixo = texto.lower()
     if len(texto) < 80 or any(palavra in baixo for palavra in PROIBIDAS):
+        return ""
+    if re.search(r"\b(cena|abertura|introdução|desenvolvimento|conclusão)\b", baixo):
         return ""
     return texto
 

@@ -110,7 +110,10 @@ def _processar(pedido: dict) -> dict:
             filme, corte, Path(pasta) / "corte-narrado.mp4", segundos,
             fio=cinema.fio(serie, episodio), fecho=cinema.fecho(serie),
         )
-        final = vinheta.aplicar(narrado, serie, Path(pasta) / "corte-com-vinheta.mp4")
+        final = vinheta.aplicar(
+            narrado, serie, Path(pasta) / "corte-com-vinheta.mp4",
+            titulo=str(filme.get("titulo") or ""),
+        )
         url = questao._subir(final.read_bytes(), "mp4", "video/mp4")
     fio = cinema.fio(serie, episodio)
     cortes.concluir(
