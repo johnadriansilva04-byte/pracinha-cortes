@@ -6,6 +6,7 @@ a voz original fica baixa e entra a narração nova por cima.
 
 import os
 import asyncio
+import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -31,6 +32,17 @@ def _rodar(argumentos: list[str]) -> None:
         raise RuntimeError(resultado.stderr[-400:] or "ffmpeg falhou")
 
 
+def _sem_repeticao(texto: str) -> str:
+    """O mesmo trecho dito duas vezes na abertura era o defeito mais ouvido."""
+    vistas: set[str] = set()
+    unicas: list[str] = []
+    for frase in re.split(r"(?<=[.!?])\s+", texto):
+        chave = re.sub(r"\W+", "", frase.lower())
+        if chave and chave in vistas:
+            continue
+        vistas.add(chave)
+        unicas.append(frase)
+    return " ".join(unicas)
 def roteiro(filme: dict, segundos: int = 45, fio: str = "", fecho: str = "") -> str:
     """Fala do corte: o fio da temporada, o que o filme é e por que aquilo importa."""
     partes = [
@@ -42,6 +54,7 @@ def roteiro(filme: dict, segundos: int = 45, fio: str = "", fecho: str = "") -> 
         fecho or cinema.fecho("cinema"),
     ]
     texto = " ".join(parte for parte in partes if parte)
+    texto = _sem_repeticao(texto)
     limite = int(segundos * 13)
     return texto if len(texto) <= limite else texto[: limite - 1].rsplit(" ", 1)[0] + "."
 
