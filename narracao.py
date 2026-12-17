@@ -289,6 +289,14 @@ def narrar(
         texto = roteiro(filme, segundos, fio, fecho)
         if not asyncio.run(falar(texto, voz)):
             return corte
+        # fala curta deixa o fim mudo: pede mais uma vez, agora sabendo quanto faltou
+        falado = duracao(voz)
+        if falado and falado < segundos * 0.85:
+            alvo = int(min(segundos * 1.5, segundos * segundos / max(falado, 1.0)))
+            maior = roteiro(filme, alvo, fio, fecho)
+            outra = Path(pasta) / "voz-longa.mp3"
+            if maior != texto and asyncio.run(falar(maior, outra)) and duracao(outra) > falado:
+                voz, texto = outra, maior
         misturado = misturar(corte, voz, destino)
         final = queimar_legendas(misturado, texto, destino.with_name(destino.stem + "-legenda.mp4"))
         return final if final != misturado else misturado
