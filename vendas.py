@@ -137,7 +137,7 @@ def bloco_oferta(texto: str = "") -> str:
     if citado is not None and not preco(citado) and not link(citado):
         return (
             f"Esta pessoa falou do item {citado['nome']}, que ainda não tem preço autorizado. "
-            "Diga em uma frase que o Dr. John passa o valor e peça nome e WhatsApp. "
+            "Diga em uma frase que o Dr. John passa o valor e peça nome e Telegram. "
             "Não invente preço, desconto nem prazo."
         )
 
@@ -152,7 +152,7 @@ def bloco_oferta(texto: str = "") -> str:
         f"Esta pessoa quer comprar. {alvo} Use SÓ estes valores, sem inventar desconto nem outro preço:\n"
         + "\n".join(itens)
         + "\nResponda em duas frases: diga o valor do que ela pediu e faça uma pergunta para saber o que ela precisa. "
-        "Se ela quiser fechar, peça nome e WhatsApp. Nunca prometa resultado nem dê orientação jurídica."
+        "Se ela quiser fechar, peça nome e Telegram. Nunca prometa resultado nem dê orientação jurídica."
     )
 
 

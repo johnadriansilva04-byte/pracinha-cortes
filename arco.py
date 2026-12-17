@@ -15,7 +15,7 @@ CORTE = 3
 
 # Cinco publicações por dia: o Instagram não aguenta mais que isso sem perder alcance.
 # A grade vive em grade.py; aqui ficam os papéis de cada horário no fio do dia.
-HORARIOS = ("09:00", "12:00", "15:00", "18:00", "21:00")
+HORARIOS = ("09:00", "12:00", "15:00", "18:00", "00:00")
 
 PAPEIS = (
     ("a abertura", "abre o fio do dia com o fato mais duro da manhã; quem lê aqui precisa querer saber o resto"),

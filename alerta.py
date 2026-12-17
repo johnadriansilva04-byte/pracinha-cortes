@@ -1,5 +1,6 @@
 """Avisa o dono no WhatsApp quando o bot falha, dizendo qual foi o erro."""
 
+import asyncio
 import os
 import time
 
@@ -79,7 +80,7 @@ async def mandar(titulo: str, detalhe: str = "", chave: str = "geral", dica: str
     _ultimo[chave] = agora
 
     texto = _texto(titulo, detalhe, dica)
-    for transporte in (_pelo_callmebot, _pelo_webhook):
+    for transporte in (_pelo_telegram, _pelo_callmebot, _pelo_webhook):
         try:
             if await transporte(texto):
                 return transporte.__name__.replace("_pelo_", "")
@@ -111,5 +112,19 @@ async def testar() -> dict:
     return saida
 
 
+async def _pelo_telegram(texto: str) -> bool:
+    """Telegram do dono: o canal mais estável para aviso e arquivo."""
+    dono = (os.environ.get("TELEGRAM_DONO") or "").strip()
+    if not dono or not (os.environ.get("TELEGRAM_TOKEN") or "").strip():
+        return False
+    import telegram
+
+    return await asyncio.to_thread(telegram.enviar, dono, texto)
+
+
 def configurado() -> bool:
-    return bool(os.environ.get("CALLMEBOT_KEY") or os.environ.get("ALERTA_WEBHOOK"))
+    return bool(
+        os.environ.get("CALLMEBOT_KEY")
+        or os.environ.get("ALERTA_WEBHOOK")
+        or ((os.environ.get("TELEGRAM_TOKEN") or "").strip() and (os.environ.get("TELEGRAM_DONO") or "").strip())
+    )

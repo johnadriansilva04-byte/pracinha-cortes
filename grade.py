@@ -17,9 +17,9 @@ import asyncio
 import os
 from datetime import date, datetime, time, timedelta
 
-HORARIOS = ("09:00", "12:00", "15:00", "18:00", "21:00")
+HORARIOS = ("09:00", "12:00", "15:00", "18:00", "00:00")
 COMERCIAL = "12:00"
-ESTUDO = "21:00"
+ESTUDO = "00:00"
 POSTS_POR_DIA = len(HORARIOS)
 ROTATIVAS = 3
 
@@ -102,106 +102,48 @@ def _alvo(dia: date, hora: str) -> datetime:
 
 
 def arrumar(dias: int = 7) -> dict:
-    """Põe a fila nos cinco horários fixos: um post por slot, nada perdido.
+    """Cada episódio no horário fixo da sua série, um por dia, sem perder nada.
 
-    O top das 02:30 fica onde está (é abertura de temporada, fora da grade).
-    Todo o resto é recolocado em ordem de chegada, respeitando a série do slot.
+    A série manda no relógio: cinema às 02:00, guerra às 11:00, comercial às 12:00.
+    O que a grade decide é o dia, nunca o horário.
     """
     import posts
 
     agora = _agora()
-    vagas: list[tuple[datetime, str]] = []
-    for passo in range(dias + 3):
-        dia = (agora + timedelta(days=passo)).date()
-        for hora, serie in zip(HORARIOS, (i["serie"] for i in do_dia(dia))):
-            instante = _alvo(dia, hora)
-            if instante > agora:
-                vagas.append((instante, serie))
-
-    pendentes = sorted(posts.fila(), key=lambda i: (i.get("criado_em") or "", i.get("quando") or ""))
-    intocaveis = [i for i in pendentes if (i.get("quando") or "")[11:16] == "02:30"]
-    fila = [i for i in pendentes if i not in intocaveis]
-
+    limite = agora + timedelta(days=dias)
+    pendentes = sorted(posts.fila(), key=lambda i: (i.get("quando") or "", i.get("criado_em") or ""))
+    usados: set[str] = set()
+    dias_da_serie: dict[str, set[str]] = {}
     movidos = 0
-    for vaga in vagas:
-        if not fila:
-            break
-        escolhido = next((i for i in fila if (i.get("serie") or "") == vaga[1]), fila[0])
-        fila.remove(escolhido)
-        quando = vaga[0].isoformat(timespec="seconds")
-        if escolhido.get("quando") != quando:
-            posts._atualizar(escolhido["id"], quando=quando)
-            movidos += 1
+    sobrando = 0
 
-    return {
-        "movidos": movidos,
-        "intocados": len(intocaveis),
-        "sobrando": len(fila),
-        "slots": len(vagas),
-    }
-
-
-def _estudo() -> str:
-    try:
-        import eugenia
-
-        return eugenia.SERIE
-    except Exception:
-        return "eugenia"
-
-
-def _serie_do_slot(dia: date, hora: str) -> str:
-    for item in do_dia(dia):
-        if item["hora"] == hora:
-            return item["serie"]
-    return ""
-
-
-async def completar(dias: int = 2, limite: int = 6) -> dict:
-    """Enche os buracos da grade antes da hora: o slot não pode chegar vazio.
-
-    Quem não tem episódio passa o horário para a próxima série da fila (rodízio),
-    então nenhum slot fica órfão. O Estudo de Caso fica de fora: ele sai no relógio.
-    """
-    import comercial
-    import posts
-    import questao
-    import rodizio
-
-    feitos, falhas, pulados = [], [], []
-    for alvo in buracos(dias)[:limite]:
-        dia_txt, hora = alvo.split()
-        serie = _serie_do_slot(date.fromisoformat(dia_txt), hora)
-        quando = _alvo(date.fromisoformat(dia_txt), hora).isoformat(timespec="seconds")
-        if not serie:
-            continue
-        if serie == _estudo():
-            pulados.append(f"{alvo} {serie}")
-            continue
-        try:
-            if serie == "comercial":
-                item = await asyncio.to_thread(comercial.do_comercial, hora, quando)
-            elif serie in ("cinema", "brasil", "guerra"):
-                item = await questao.do_dia_cinema(serie, quando=quando, hora=hora)
+    for item in pendentes:
+        serie = str(item.get("serie") or "")
+        chave = posts._sem_espaco(serie)
+        quando = str(item.get("quando") or "")
+        hora = posts._hora_da_serie(serie)
+        no_lugar = (
+            quando
+            and (not hora or quando[11:16] == hora)
+            and quando not in usados
+            and quando[:10] not in dias_da_serie.get(chave, set())
+        )
+        if not no_lugar:
+            novo = posts.proximo_horario_livre(
+                serie=serie, reservados=usados, dias_tomados=dias_da_serie.get(chave, set())
+            )
+            instante = posts._instante(novo or "", agora.tzinfo)
+            if novo and instante and instante <= limite:
+                posts._atualizar(item["id"], quando=novo)
+                quando = novo
+                movidos += 1
             else:
-                item = await questao.gerar_e_agendar(quando=quando, serie=serie, hora=hora)
-        except Exception as exc:
-            falhas.append(f"{alvo} {serie}: {exc}")
-            item = None
-        if item is None and serie != "comercial":
-            # arquivo sem episódio não deixa o horário vazio: a próxima da fila assume
-            nova = rodizio.assumir(serie) or serie
-            try:
-                item = await questao.gerar_e_agendar(quando=quando, serie=nova, hora=hora)
-                serie = nova
-            except Exception as exc:
-                falhas.append(f"{alvo} {nova}: {exc}")
-                item = None
-        if item:
-            feitos.append(f"{alvo} {serie}")
-        else:
-            falhas.append(f"{alvo} {serie}: sem episódio")
-    return {"feitos": feitos, "falhas": falhas, "pulados": pulados, "faltando": len(buracos(dias))}
+                sobrando += 1
+        if quando:
+            usados.add(quando)
+            dias_da_serie.setdefault(chave, set()).add(quando[:10])
+
+    return {"ok": True, "movidos": movidos, "sobrando": sobrando}
 
 
 def buracos(dias: int = 7) -> list[str]:

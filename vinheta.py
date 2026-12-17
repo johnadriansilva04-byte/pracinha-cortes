@@ -45,14 +45,15 @@ def quadro(serie: str) -> bytes:
         desenho.line([(0, linha), (LARGURA, linha)], fill=(tom, tom + 3, tom + 6))
     desenho.rectangle([28, 28, LARGURA - 28, ALTURA - 28], outline=BORDAO, width=2)
 
-    titulo = dados["kicker"].upper()
+    # "comercial" não é série de conteúdo: o cartão dela é o intervalo
+    titulo = ("INTERVALO COMERCIAL" if serie == "comercial" else dados["kicker"]).upper()
     fonte = questao._fonte_do_titulo(desenho, titulo, LARGURA - 140, 96)
     while desenho.textlength(titulo, font=fonte) > LARGURA - 140 and fonte.size > 40:
         fonte = questao._fonte("DejaVuSans-Bold.ttf", fonte.size - 4)
     largura = desenho.textlength(titulo, font=fonte)
     desenho.text(((LARGURA - largura) / 2, ALTURA / 2 - fonte.size * 1.1), titulo, font=fonte, fill=TITULO)
 
-    bordao = dados["bordao"]
+    bordao = "Clica e vê os melhores preços do mercado." if serie == "comercial" else dados["bordao"]
     fonte_bordao = questao._fonte("DejaVuSans.ttf", 30)
     largura = desenho.textlength(bordao, font=fonte_bordao)
     desenho.text(((LARGURA - largura) / 2, ALTURA / 2 + 40), bordao, font=fonte_bordao, fill=BORDAO)
@@ -102,7 +103,11 @@ def aplicar(conteudo: Path, serie: str, destino: Path) -> Path:
                 "-i", str(vinheta), "-i", str(conteudo),
                 "-f", "lavfi", "-t", f"{DURACAO}", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100",
                 "-filter_complex",
-                "[0:v][1:v]concat=n=2:v=1:a=0[v];"
+                f"[0:v]scale={LARGURA}:{ALTURA}:force_original_aspect_ratio=decrease,"
+                f"pad={LARGURA}:{ALTURA}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={FPS}[v0];"
+                f"[1:v]scale={LARGURA}:{ALTURA}:force_original_aspect_ratio=decrease,"
+                f"pad={LARGURA}:{ALTURA}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={FPS}[v1];"
+                "[v0][v1]concat=n=2:v=1:a=0[v];"
                 "[2:a]aformat=sample_rates=44100:channel_layouts=stereo[s];"
                 "[1:a]aresample=44100,aformat=sample_rates=44100:channel_layouts=stereo[c];"
                 "[s][c]concat=n=2:v=0:a=1[a]",
@@ -115,7 +120,12 @@ def aplicar(conteudo: Path, serie: str, destino: Path) -> Path:
         _rodar(
             [
                 "-i", str(vinheta), "-i", str(conteudo),
-                "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0[v]",
+                "-filter_complex",
+                f"[0:v]scale={LARGURA}:{ALTURA}:force_original_aspect_ratio=decrease,"
+                f"pad={LARGURA}:{ALTURA}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={FPS}[v0];"
+                f"[1:v]scale={LARGURA}:{ALTURA}:force_original_aspect_ratio=decrease,"
+                f"pad={LARGURA}:{ALTURA}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={FPS}[v1];"
+                "[v0][v1]concat=n=2:v=1:a=0[v]",
                 "-map", "[v]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "26", str(destino),
             ]
         )

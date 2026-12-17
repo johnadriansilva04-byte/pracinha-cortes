@@ -27,7 +27,7 @@ import httpx
 SERIE = "eugenia"
 KICKER = "O ESTUDO DE CASO DA EUGENIA"
 PALAVRA = "EUGENIA"
-HORARIO = "21:00"  # último do dia: fica dez horas no ar até a abertura das 9
+HORARIO = "00:00"  # fecha o dia: fica no ar até a abertura das 9
 HORARIOS_DE_AUSENCIA = ("07:00", "10:00", "13:00", "16:00", "19:00")
 ARQUIVO = Path(os.environ.get("EUGENIA_ESTADO") or "eugenia.json")
 COFRE, OBJETO = "docs", "eugenia.json"  # o disco do Render é temporário: a memória mora no Supabase
@@ -712,6 +712,62 @@ def legenda_do_episodio(
     return texto, publico
 
 
+def _frases(texto: str, limite: int) -> str:
+    """Recorte que termina em ponto: narração não pode morrer no meio da ideia."""
+    texto = " ".join((texto or "").split())
+    if len(texto) <= limite:
+        return texto
+    recorte = texto[:limite]
+    ponto = max(recorte.rfind(". "), recorte.rfind("! "), recorte.rfind("? "))
+    return recorte[: ponto + 1] if ponto > 40 else recorte.rsplit(" ", 1)[0] + "."
+
+
+def pronto_do_reel(peca: dict) -> dict:
+    """O que o vídeo fala: abertura, caso e o que muda. O documento inteiro fica na legenda."""
+    blocos = [b.strip() for b in (peca.get("legenda") or "").split("\n\n") if b.strip()]
+
+    def bloco(*comecos: str) -> str:
+        for texto in blocos:
+            if any(texto.startswith(c) for c in comecos):
+                return texto
+        return ""
+
+    # trecho de documento é OCR de cabeçalho: não vira narração, fica na legenda
+    corpo = bloco("Temporada")
+    pergunta = bloco("Pergunta do episódio") or corpo
+    ressalva = bloco("O que este episódio não afirma")
+    return {
+        "gancho": peca.get("titulo") or "",
+        "pergunta": _frases(pergunta, 140),
+        "fato": _frases(corpo, 200),
+        "dica": _frases(ressalva, 190),
+        "dica_titulo": "O que este episódio não afirma",
+    }
+
+
+def video_do_slot(peca: dict, destino: Path) -> Path:
+    """O estudo de caso em vídeo: cartão, cenas de arquivo, voz e trilha."""
+    import musica
+    import series
+    import video
+    import vinheta
+
+    video.montar(
+        pronto_do_reel(peca),
+        destino,
+        True,
+        0,
+        int(peca.get("episodio") or 1),
+        KICKER,
+        series.bordao(SERIE),
+        SERIE,
+    )
+    com_musica = destino.with_name(destino.stem + "-musica.mp4")
+    if musica.trilha(destino, com_musica, abertura=vinheta.DURACAO):
+        return com_musica
+    return destino
+
+
 def post_do_slot(hora: str = HORARIO, publico: list[dict] | None = None) -> dict:
     """A peça do horário, pronta para a fila."""
     ep = proximo_episodio()
@@ -746,12 +802,23 @@ def publicar_slot(hora: str = HORARIO) -> dict | None:
     if chave in (dados.get("slots") or []):
         return None  # este horário já saiu hoje: o relógio bate a cada cinco minutos
     peca = post_do_slot(hora)
+    url = ""
     try:
-        png = questao._card(peca["titulo"], KICKER, (peca["temporada"] + peca["episodio"]) % 5)
-        url = questao._subir(png)
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as pasta:
+            arquivo = Path(pasta) / "eugenia.mp4"
+            video_do_slot(peca, arquivo)
+            url = questao._subir(arquivo.read_bytes(), "mp4", "video/mp4")
     except Exception as exc:
-        print(f"[eugenia] card não saiu: {exc}", flush=True)
-        url = ""
+        print(f"[eugenia] vídeo não saiu, vai o card: {exc}", flush=True)
+    if not url:
+        try:
+            png = questao._card(peca["titulo"], KICKER, (peca["temporada"] + peca["episodio"]) % 5)
+            url = questao._subir(png)
+        except Exception as exc:
+            print(f"[eugenia] card não saiu: {exc}", flush=True)
+            url = ""
     if not url:
         _anotar_pendencia(peca, "card não subiu")
         return None

@@ -474,6 +474,36 @@ def _video_so_no_worker() -> bool:
     return (os.environ.get("VIDEO_NO_APP") or "").strip() == "1"
 
 
+async def _com_trilha(url: str) -> str:
+    """Reel do motor volta sem música: a trilha entra aqui, com a curva da casa."""
+    import asyncio
+    import tempfile
+    from pathlib import Path
+
+    import httpx
+    import musica
+    import vinheta
+
+    with tempfile.TemporaryDirectory() as pasta:
+        bruto = Path(pasta) / "reel.mp4"
+        async with httpx.AsyncClient(timeout=300) as http:
+            resposta = await http.get(url)
+        if resposta.status_code >= 300 or not resposta.content:
+            return url
+        bruto.write_bytes(resposta.content)
+        final = Path(pasta) / "reel-musica.mp4"
+        try:
+            feito = await asyncio.to_thread(
+                musica.trilha, bruto, final, abertura=vinheta.DURACAO
+            )
+        except Exception as exc:
+            print(f"[video] trilha não entrou: {exc}", flush=True)
+            return url
+        if not feito:
+            return url
+        return _subir(final.read_bytes(), "mp4", "video/mp4")
+
+
 async def _video_no_motor(
     texto: dict,
     estilo: int = 0,
@@ -509,7 +539,7 @@ async def _video_no_motor(
     dados = resposta.json()
     if not dados.get("ok") or not dados.get("video"):
         raise RuntimeError(dados.get("erro") or "motor não devolveu vídeo")
-    return dados["video"]
+    return await _com_trilha(dados["video"])
 
 
 async def _video(
@@ -527,12 +557,24 @@ async def _video(
 
     import video
 
+    import musica
+    import vinheta
+
     with tempfile.TemporaryDirectory() as pasta:
         arquivo = Path(pasta) / "reel.mp4"
         await asyncio.to_thread(
             video.montar, texto, arquivo, True, estilo, edicao, kicker, bordao, serie, final
         )
-        return _subir(arquivo.read_bytes(), "mp4", "video/mp4")
+        final = Path(pasta) / "reel-musica.mp4"
+        try:
+            feito = await asyncio.to_thread(
+                musica.trilha, arquivo, final, abertura=vinheta.DURACAO
+            )
+        except Exception as exc:
+            print(f"[video] trilha não entrou: {exc}", flush=True)
+            feito = None
+        pronto = final if feito else arquivo
+        return _subir(pronto.read_bytes(), "mp4", "video/mp4")
 
 
 async def _video_piloto(serie: str, estilo: int = 0) -> str:

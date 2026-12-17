@@ -6,10 +6,12 @@ e a lista de uso nasce só com CC0/domínio público.
 """
 
 import json
+import subprocess
 from datetime import datetime
 from pathlib import Path
 
 import httpx
+import imageio_ffmpeg
 
 PASTA = Path("musicas")
 ARQUIVO = "musicas.json"
@@ -100,6 +102,20 @@ def faixa_do_slot(hora: str = "") -> dict | None:
     return itens[(dia + len(hora)) % len(itens)]
 
 
+def _ffmpeg() -> str:
+    return imageio_ffmpeg.get_ffmpeg_exe()
+
+
+def _duracao(arquivo: Path) -> float:
+    import re
+
+    saida = subprocess.run([_ffmpeg(), "-i", str(arquivo)], capture_output=True, text=True)
+    achado = re.search(r"Duration: (\d+):(\d+):(\d+\.\d+)", saida.stderr)
+    if not achado:
+        return 0.0
+    return int(achado.group(1)) * 3600 + int(achado.group(2)) * 60 + float(achado.group(3))
+
+
 def _slug(texto: str) -> str:
     limpo = "".join(c if c.isalnum() else "-" for c in texto.lower())
     return "-".join(parte for parte in limpo.split("-") if parte)
@@ -109,7 +125,7 @@ def arquivo_local(faixa: dict | None) -> Path | None:
     """O arquivo baixado, se já estiver na pasta de músicas."""
     if not faixa:
         return None
-    alvo = PASTA / f"{_slug(faixa['titulo'])}.mp3"
+    alvo = PASTA / (faixa.get("arquivo") or f"{_slug(faixa['titulo'])}.mp3")
     return alvo if alvo.exists() else None
 
 
@@ -127,6 +143,154 @@ def baixar(faixa: dict, destino: Path | None = None) -> Path | None:
                 for pedaco in resposta.iter_bytes():
                     arquivo.write(pedaco)
     except Exception:
+        return None
+    return destino
+
+
+USO = Path("musicas-uso.json")
+
+
+def _proxima_faixa() -> dict | None:
+    """Rodízio: cada peça pega a faixa seguinte, para a abertura nunca repetir."""
+    itens = [i for i in listar() if arquivo_local(i)]
+    if not itens:
+        return None
+    try:
+        ultimo = int(json.loads(USO.read_text(encoding="utf-8")).get("ultimo", -1))
+    except Exception:
+        ultimo = -1
+    escolhida = itens[(ultimo + 1) % len(itens)]
+    try:
+        USO.write_text(json.dumps({"ultimo": (ultimo + 1) % len(itens)}), encoding="utf-8")
+    except OSError:
+        pass
+    return escolhida
+
+
+CONSULTA = (
+    'collection:78rpm AND (subject:"Brazil" OR subject:"samba" OR subject:"choro" '
+    'OR subject:"modinha" OR subject:"baiao") AND date:[1900-01-01 TO 1928-12-31]'
+)
+
+
+def repor(quantidade: int = 3) -> int:
+    """Baixa faixas novas para a abertura nunca repetir: o acervo cresce sozinho."""
+    import random
+
+    conhecidos = {i.get("fonte", "") for i in _carregar()}
+    try:
+        busca = httpx.get(
+            "https://archive.org/advancedsearch.php",
+            params={"q": CONSULTA, "fl[]": ["identifier", "title", "date"],
+                    "rows": 40, "output": "json"},
+            timeout=60,
+        ).json()
+    except Exception:
+        return 0
+    candidatos = [d for d in busca.get("response", {}).get("docs", [])
+                  if f"Internet Archive · {d['identifier']}" not in conhecidos]
+    random.shuffle(candidatos)
+    novos = 0
+    itens = _carregar()
+    for doc in candidatos:
+        if novos >= quantidade:
+            break
+        try:
+            meta = httpx.get(f"https://archive.org/metadata/{doc['identifier']}", timeout=60).json()
+        except Exception:
+            continue
+        licenca = ((meta.get("metadata") or {}).get("licenseurl") or "")
+        if "publicdomain" not in licenca:
+            continue  # só entra gravação liberada para uso comercial
+        audios = [f for f in meta.get("files", []) if f.get("name", "").endswith(".mp3")]
+        if not audios:
+            continue
+        arquivo = audios[0]["name"]
+        titulo = " ".join(str(meta["metadata"].get("title") or doc["identifier"]).split())[:60]
+        faixa = {
+            "titulo": titulo,
+            "autor": "gravação brasileira de 78 rpm",
+            "obra": str(meta["metadata"].get("date") or doc.get("date") or "")[:4],
+            "licenca": "dominio_publico",
+            "fonte": f"Internet Archive · {doc['identifier']}",
+            "url": f"https://archive.org/download/{doc['identifier']}/{arquivo}",
+            "uso": "abertura e fecho das peças, baixa por baixo da fala",
+            "arquivo": f"{_slug(titulo)}.mp3",
+        }
+        destino = baixar(faixa)
+        if not destino:
+            continue
+        itens.append(faixa)
+        novos += 1
+    if novos:
+        try:
+            Path(ARQUIVO).write_text(json.dumps(itens, ensure_ascii=False, indent=1), encoding="utf-8")
+        except OSError:
+            pass
+        print(f"[musica] {novos} faixa(s) nova(s) no acervo", flush=True)
+    return novos
+
+
+def trilha(
+    video: Path,
+    destino: Path,
+    abertura: float,
+    fecho: float = 3.0,
+    alto: float = 0.5,
+    baixo: float = 0.22,
+    fala: float = 0.0,
+) -> Path | None:
+    """Música de fundo: entra forte na vinheta, abaixa sob a fala e volta no fim.
+
+    `fala` é quanto tempo de voz existe no vídeo; sem fala, a música só embala a
+    abertura e o fecho, e o miolo fica no volume de conversa.
+    """
+    total = len(listar())
+    if total < 40 and (total < 12 or total % 5 == 0):
+        try:  # acervo cresce sozinho: cada cinco peças, entra faixa nova
+            import threading
+
+            threading.Thread(target=repor, args=(2 if total < 12 else 1,), daemon=True).start()
+        except Exception:
+            pass
+    faixa = _proxima_faixa()
+    if not faixa:
+        return None
+    # o Render tem disco temporário: a faixa vem da fonte na primeira vez
+    arquivo = arquivo_local(faixa) or baixar(faixa)
+    if not arquivo:
+        return None
+    total = _duracao(video)
+    if total <= 1:
+        return None
+    trecho = min(total + 1.0, _duracao(arquivo) - 0.5)
+    if trecho <= abertura:
+        return None
+    # cada peça começa num ponto diferente da mesma faixa: a abertura nunca é igual
+    inicio = (int(datetime.now().timestamp() * 7) % max(1, int(_duracao(arquivo) - trecho)))
+    fim_alto = max(abertura + 1.0, total - fecho)
+    curva = (
+        f"if(lt(t,{abertura}),{alto},"
+        f"if(lt(t,{abertura + 0.6}),{alto}-({alto}-{baixo})*(t-{abertura})/0.6,"
+        f"if(lt(t,{fim_alto - 0.8}),{baixo},"
+        f"if(lt(t,{fim_alto}),{baixo}+({alto}-{baixo})*(t-({fim_alto - 0.8}))/0.8,{alto}))))"
+    )
+    filtro = (
+        f"[1:a]atrim=start={inicio}:duration={trecho:.2f},asetpts=N/SR/TB,"
+        f"volume=8dB,"  # gravação de 78 rpm é fraca: sobe antes de entrar na curva
+        f"volume='{curva}':eval=frame,"
+        f"afade=t=in:st=0:d=0.5,afade=t=out:st={max(0.0, total - 1.2):.2f}:d=1.2[bed];"
+        f"[0:a][bed]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[a]"
+    )
+    try:
+        subprocess.run(
+            [_ffmpeg(), "-y", "-i", str(video), "-i", str(arquivo),
+             "-filter_complex", filtro, "-map", "0:v", "-map", "[a]",
+             "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-shortest", str(destino)],
+            capture_output=True, text=True, check=True,
+        )
+    except Exception as exc:
+        print(f"[musica] trilha não entrou: {exc}", flush=True)
         return None
     return destino
 

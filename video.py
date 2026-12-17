@@ -178,7 +178,7 @@ def roteiro(
     dica = pronto.get("dica") or ""
     abertura = series.saudacao(series.dados(serie)["horario"] if serie else "")
     return [
-        (abertura, f"Aqui é o Pracinha. {_gancho(pronto)}"),
+        (abertura, f"{series.entrada(serie)} {_gancho(pronto)}"),
         (f"{kicker} · episódio {edicao}", _curto(pergunta)),
         ("O caso", _curto(fato or pergunta)),
         ("O que muda pra você", _curto(dica or pergunta)),
@@ -209,6 +209,10 @@ def montar(
     final: bool = False,
 ) -> Path:
     cenas = roteiro(pronto, edicao, kicker, bordao, final, vinheta_serie)
+    if vinheta_serie:
+        # a vinheta já abre dizendo "Aqui é o Pracinha": repetir na primeira cena
+        # fazia a mesma capa aparecer duas vezes na frente do vídeo
+        cenas = cenas[1:]
     return _gravar_cenas(cenas, destino, voz, estilo, bordao, vinheta_serie)
 
 
@@ -222,12 +226,67 @@ def montar_piloto(serie: str, destino: Path, voz: bool = True, estilo: int = 0) 
     return _gravar_cenas(cenas, destino, voz, estilo, series.bordao(serie), serie)
 
 
-def _bruto(pasta: Path, indice: int, duracao: float, semente: int) -> Path | None:
+def _foto_da_serie(serie: str, semente: int) -> str:
+    """Foto do banco da própria série: cada série tem o seu acervo."""
+    if not serie:
+        return ""
+    try:
+        import random
+
+        import fotos
+
+        itens = fotos.por_serie(serie)
+        if not itens:
+            return ""
+        return random.Random(semente).choice(itens).get("link") or ""
+    except Exception:
+        return ""
+
+
+def _clipe_da_foto(pasta: Path, indice: int, duracao: float, link: str) -> Path | None:
+    import httpx
+
+    try:
+        dados = httpx.get(link, timeout=60, follow_redirects=True).content
+    except Exception:
+        return None
+    if not dados:
+        return None
+    foto = pasta / f"foto{indice}.jpg"
+    foto.write_bytes(dados)
+    saida = pasta / f"fotoclip{indice}.mp4"
+    quadros = max(2, int(duracao * FPS))
+    try:
+        _rodar(
+            [
+                "-loop", "1", "-i", str(foto), "-t", f"{duracao:.2f}",
+                "-vf", (
+                    f"scale={LARGURA}:{ALTURA}:force_original_aspect_ratio=increase,"
+                    f"crop={LARGURA}:{ALTURA},"
+                    f"zoompan=z='min(zoom+0.0006,1.09)':d={quadros}:s={LARGURA}x{ALTURA}:fps={FPS},"
+                    "format=yuv420p"
+                ),
+                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "30",
+                "-threads", "1", str(saida),
+            ]
+        )
+    except Exception:
+        return None
+    return saida if saida.exists() else None
+
+
+def _bruto(pasta: Path, indice: int, duracao: float, semente: int, serie: str = "") -> Path | None:
     """Pedaço curto de filme real, em 9:16, para a narração correr por cima.
 
     Não precisa da imagem inteira: cinco a dez segundos já dão movimento e cara de
     documento. O ffmpeg busca só o trecho, sem baixar o filme.
     """
+    foto = _foto_da_serie(serie, semente)
+    if foto:
+        clipe = _clipe_da_foto(pasta, indice, duracao, foto)
+        if clipe is not None:
+            return clipe
+
     import random
 
     import cinema
@@ -291,7 +350,7 @@ def _gravar_cenas(
             # a primeira e a última cena fecham no cartão; o miolo mostra o documento em movimento
             bruto = None
             if 1 < indice < len(cenas):
-                bruto = _bruto(pasta, indice, duracao, estilo * 31 + indice)
+                bruto = _bruto(pasta, indice, duracao, estilo * 31 + indice, vinheta_serie)
             if bruto is not None:
                 camada = pasta / f"cena{indice}.png"
                 camada.write_bytes(

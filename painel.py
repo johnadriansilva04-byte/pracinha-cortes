@@ -63,6 +63,85 @@ async def _contar(tabela: str) -> int | None:
     return int(faixa.split("/")[-1]) if "/" in faixa else None
 
 
+def vitrine_do_painel() -> dict:
+    """O que o painel mostra na aba de vídeos: espaço, fila numerada e por série."""
+    import inventario
+    import lotes
+    import nuvem
+    import posts
+    import series
+
+    espaco = nuvem.resumo()
+    itens = inventario.listar()
+    resumo = inventario.resumo()
+    livres = float(espaco.get("livre_mb") or 0)
+    cabem = int(livres // 6) if livres > 0 else 0
+
+    publicados = posts.publicados()
+    na_fila = posts.fila()
+    meta = int(os.environ.get("EPISODIOS_POR_SERIE") or getattr(series, "EPISODIOS", 10) or 10)
+    esteira = {c["serie"]: c for c in lotes.resumo()["por_serie"]}
+    por_serie = []
+    for posicao, nome in enumerate(series.ORDEM, 1):
+        prontos = len([p for p in publicados if str(p.get("serie") or "") == nome])
+        esperando = len([p for p in na_fila if str(p.get("serie") or "") == nome])
+        por_serie.append(
+            {
+                "numero": posicao,
+                "rotulo": f"série {posicao}",
+                "serie": nome,
+                "publicados": prontos,
+                "na_fila": esperando,
+                "total": prontos + esperando,
+                "meta": meta,
+                "reserva": (esteira.get(nome) or {}).get("reserva", 0),
+                "reserva_episodios": (esteira.get(nome) or {}).get("reserva_episodios", 0),
+                "montando": (esteira.get(nome) or {}).get("montando", 0),
+                "restam": max(0, meta - prontos - esperando),
+                "acabando": max(0, meta - prontos - esperando) <= 2,
+                "so_um": (prontos + esperando) == 1,
+            }
+        )
+
+    fila = [
+        {"numero": i.get("numero"), "situacao": i.get("situacao"), "nome": i.get("nome")}
+        for i in sorted(itens, key=lambda x: str(x.get("numero")), reverse=True)
+    ][:40]
+
+    return {
+        "espaco": espaco,
+        "resumo": resumo,
+        "cabem": cabem,
+        "fila": fila,
+        "series": por_serie,
+        "roteiros": _roteiros_por_serie(),
+        "tem_link": bool(os.environ.get("VITRINE_LINK")),
+        "motor": bool((os.environ.get("CORTES_URL") or "").strip()),
+    }
+
+
+def _roteiros_por_serie() -> list[dict]:
+    """Quanto cada série ainda tem de roteiro pronto — o painel desenha em pizza."""
+    try:
+        import roteiros as roteiros_module
+
+        resumo = roteiros_module.resumo()
+    except Exception as exc:
+        print(f"[painel] sem roteiros: {exc}", flush=True)
+        return []
+    linhas = []
+    for serie, conta in sorted(resumo.items()):
+        total = conta.get("total") or 0
+        restam = conta.get("restam") or 0
+        linhas.append({
+            "serie": serie,
+            "total": total,
+            "restam": restam,
+            "cheio": round(100 * restam / total) if total else 0,
+        })
+    return linhas
+
+
 def pausado() -> bool:
     try:
         return bool(json.loads(ESTADO.read_text(encoding="utf-8")).get("pausado"))
@@ -223,6 +302,171 @@ async def raio_x_resumido() -> dict:
     }
 
 
+
+def _esc(texto: object) -> str:
+    import html
+
+    return html.escape(str(texto or ""), quote=True)
+
+
+def _quando_curto(texto: object) -> str:
+    limpo = str(texto or "")
+    if len(limpo) < 16:
+        return "a definir"
+    return f"{limpo[8:10]}/{limpo[5:7]} {limpo[11:16]}"
+
+
+def _mb(bytes_: int) -> str:
+    return f"{bytes_ / 1024 / 1024:.1f} MB" if bytes_ else "—"
+
+
+def _combustivel(combustivel: dict) -> str:
+    """Quanto conteúdo existe e por quanto tempo ele cobre a grade."""
+    posts = int(combustivel.get("posts") or 0)
+    slots = max(1, int(combustivel.get("slots") or 5))
+    horas = posts * float(combustivel.get("segundos") or 30) / 3600
+    dias = posts / slots
+    series = combustivel.get("series") or []
+    fichas = "".join(
+        f'<span class="serie-chip"><b>{_esc(nome)}</b> {int(dados.get("prontos") or 0)}/{int(dados.get("total") or 10)}</span>'
+        for nome, dados in series
+    )
+    return f'''<section class="combustivel">
+  <div class="tanque">
+    <span class="rotulo">combustível</span>
+    <strong>{posts}</strong>
+    <small>peça(s) na fila</small>
+  </div>
+  <div class="tanque"><span class="rotulo">no ar por</span><strong>{horas:.1f}h</strong><small>{posts} × {int(combustivel.get("segundos") or 30)}s</small></div>
+  <div class="tanque"><span class="rotulo">cobre</span><strong>{dias:.1f}</strong><small>dia(s) de grade</small></div>
+  <div class="tanque"><span class="rotulo">cofre</span><strong>{float(combustivel.get("uso_mb") or 0):.0f} MB</strong><small>de 1024 MB</small></div>
+  <div class="series">{fichas or '<span class="serie-chip">nenhuma série com episódio pronto</span>'}</div>
+</section>'''
+
+
+def fila_do_dono(itens: list[dict], uso_mb: float = 0.0, combustivel: dict | None = None) -> str:
+    """A fila do dono: o que ele mandou, o que furou a fila e o que já está cortado."""
+    def selo(item: dict) -> tuple[str, str]:
+        situacao = item.get("situacao") or "na fila"
+        if situacao == "cortado":
+            return "cortado", "ok"
+        if situacao == "erro":
+            return "erro", "ruim"
+        if situacao == "publicado":
+            return "publicado", "ok"
+        return "na fila", "espera"
+
+    cartoes = []
+    for item in itens:
+        texto_selo, classe = selo(item)
+        urgente = item.get("quando") == "agora"
+        cortes = item.get("cortes") or []
+        barra = min(100, round(100 * len(cortes) / 10)) if cortes else 0
+        publicar = (
+            f'''<form method="post" action="/painel/fila/publicar">
+      <input type="hidden" name="id" value="{_esc(item.get("id") or "")}">
+      <button type="submit">Publicar na grade</button>
+    </form>'''
+            if item.get("situacao") == "cortado" and cortes
+            else ""
+        )
+        cartoes.append(
+            f'''<article class="ficha {'urgente' if urgente else ''}">
+  <header>
+    <span class="serie">{_esc(item.get("serie") or "?")}</span>
+    <span class="selo {classe}">{texto_selo}</span>
+  </header>
+  {"<p class='fura'>Furou a fila — publica primeiro</p>" if urgente else ""}
+  <dl>
+    <div><dt>roteiro</dt><dd>{_esc(item.get("roteiro") or "pronto")}</dd></div>
+    <div><dt>tamanho</dt><dd>{_mb(int(item.get("tamanho") or 0))}</dd></div>
+    <div><dt>chegou</dt><dd>{_esc((item.get("criado_em") or "")[11:16] or "—")}</dd></div>
+    <div><dt>vai ao ar</dt><dd>{_quando_curto(item.get("publica_em"))}</dd></div>
+    <div><dt>cortes</dt><dd>{len(cortes)} de 10</dd></div>
+  </dl>
+  <div class="barra"><i style="width:{barra}%"></i></div>
+  {f'<p class="falha">{_esc(item.get("erro") or "")}</p>' if item.get("erro") else ""}
+  <footer>
+    <form method="post" action="/painel/fila/cortar">
+      <input type="hidden" name="id" value="{_esc(item.get("id") or "")}">
+      <button type="submit">Cortar agora</button>
+    </form>
+    {publicar}
+    <form method="post" action="/painel/fila/apagar">
+      <input type="hidden" name="id" value="{_esc(item.get("id") or "")}">
+      <button type="submit" class="leve">Apagar bruto</button>
+    </form>
+  </footer>
+</article>'''
+        )
+
+    corpo = "".join(cartoes) or (
+        '<div class="vazio"><b>Nada na fila.</b>'
+        "<p>Manda um vídeo no Telegram: oi, 1, 2, o vídeo, 2, e a série. Ele cai aqui.</p></div>"
+    )
+    return f"""<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Fila do dono · Pracinha</title>
+<style>
+:root{{--bg:#0a0d0b;--surface:#111613;--surface2:#171e1a;--line:#243029;--text:#eaf3ec;
+--muted:#8fa096;--accent:#35d07f;--warn:#ffd166;--danger:#ff6b6b;--mono:ui-monospace,SFMono-Regular,Menlo,monospace}}
+*{{box-sizing:border-box}}
+body{{margin:0;background:radial-gradient(1200px 600px at 20% -10%,#12251a 0%,var(--bg) 55%);
+color:var(--text);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;padding:28px 18px 60px}}
+.cabeca{{max-width:1080px;margin:0 auto 22px;display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}}
+.cabeca h1{{font-size:26px;margin:0;letter-spacing:-.02em}}
+.cabeca .sub{{color:var(--muted);font:12px/1 var(--mono);text-transform:uppercase;letter-spacing:.08em}}
+.cabeca a{{margin-left:auto;color:var(--accent);text-decoration:none;font-size:13px}}
+.grade{{max-width:1080px;margin:0 auto;display:grid;gap:14px;grid-template-columns:repeat(auto-fill,minmax(280px,1fr))}}
+.ficha{{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:16px;position:relative}}
+.ficha.fura{{border-color:rgba(53,208,127,.45);background:linear-gradient(160deg,rgba(53,208,127,.12),rgba(53,208,127,.02))}}
+.ficha header{{display:flex;align-items:center;justify-content:space-between;gap:10px}}
+.serie{{font:700 17px/1 var(--mono);text-transform:uppercase;letter-spacing:.04em}}
+.selo{{font:700 10px/1 var(--mono);text-transform:uppercase;letter-spacing:.08em;padding:5px 8px;border-radius:999px;
+border:1px solid var(--line);color:var(--muted)}}
+.selo.ok{{color:#062d18;background:var(--accent);border-color:var(--accent)}}
+.selo.espera{{color:var(--warn);border-color:rgba(255,209,102,.4)}}
+.selo.ruim{{color:#2a0509;background:var(--danger);border-color:var(--danger)}}
+.fura-txt,.fura{{color:var(--accent);font:700 11px/1 var(--mono);text-transform:uppercase;letter-spacing:.08em;margin:10px 0 0}}
+dl{{display:grid;grid-template-columns:1fr 1fr;gap:8px 12px;margin:14px 0 0}}
+dt{{font:11px/1 var(--mono);text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}}
+dd{{margin:4px 0 0;font:600 14px/1 var(--mono)}}
+.barra{{height:6px;border-radius:999px;background:var(--surface2);overflow:hidden;margin-top:14px}}
+.barra i{{display:block;height:100%;background:var(--accent);border-radius:999px;transition:width .3s}}
+.falha{{color:var(--danger);font-size:12px;margin:10px 0 0}}
+footer{{display:flex;gap:8px;margin-top:16px}}
+form{{margin:0}}
+button{{font:600 13px/1 inherit;padding:10px 12px;border-radius:10px;border:1px solid var(--accent);
+background:var(--accent);color:#062d18;cursor:pointer}}
+button.leve{{background:transparent;color:var(--muted);border-color:var(--line)}}
+button:hover{{filter:brightness(1.08)}}
+.vazio{{grid-column:1/-1;background:var(--surface);border:1px dashed var(--line);border-radius:16px;padding:26px;text-align:center;color:var(--muted)}}
+.vazio b{{color:var(--text);display:block;margin-bottom:6px}}
+.uso{{max-width:1080px;margin:0 auto 14px;color:var(--muted);font:12px/1 var(--mono)}}
+.combustivel{{max-width:1080px;margin:0 auto 18px;display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));
+background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:14px}}
+.tanque{{display:flex;flex-direction:column;gap:3px}}
+.tanque .rotulo{{font:10px/1 var(--mono);text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}}
+.tanque strong{{font:700 22px/1.1 var(--mono);letter-spacing:-.02em}}
+.tanque small{{color:var(--muted);font-size:11px}}
+.series{{grid-column:1/-1;display:flex;gap:8px;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:10px}}
+.serie-chip{{font:600 11px/1 var(--mono);padding:6px 9px;border-radius:999px;background:var(--surface2);
+border:1px solid var(--line);color:var(--muted)}}
+.serie-chip b{{color:var(--text)}}
+</style></head>
+<body>
+<div class="cabeca">
+  <h1>Fila do dono</h1>
+  <span class="sub">{len(itens)} vídeo(s) · cofre {uso_mb:.1f} MB</span>
+  <a href="/painel">voltar ao painel</a>
+</div>
+{_combustivel(combustivel or {})}
+<div class="uso">Ordem de saída: "agora" primeiro, depois os seus por chegada. O bruto é apagado depois do corte.</div>
+<div class="grade">{corpo}</div>
+</body></html>"""
+
+
 def pagina() -> str:
     return PAGINA
 
@@ -288,8 +532,10 @@ PAGINA = """<!doctype html>
   --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html,body{margin:0;background:var(--bg);color:var(--text)}
-body{font:15px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;padding-bottom:env(safe-area-inset-bottom)}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--text)}
+body{font:15px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;display:flex;flex-direction:column}
+main{flex:1;min-height:0;display:flex;flex-direction:column}
+#tela{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}
 /* A cara é do painel: fica enorme e apagada atrás de tudo, como marca do lugar. */
 body::before{content:"";position:fixed;inset:0;z-index:0;pointer-events:none;opacity:.06;
   background-repeat:no-repeat;background-position:center calc(100% + 6%);background-size:min(78vw,78vh) auto;
@@ -299,9 +545,9 @@ a{color:var(--accent);text-decoration:none}
 header{position:sticky;top:0;z-index:20;background:linear-gradient(180deg,rgba(8,12,13,.98),rgba(8,12,13,.86));
   backdrop-filter:blur(10px);border-bottom:1px solid var(--line);padding:14px 16px 0}
 .linha-topo{display:flex;align-items:center;gap:12px}
-.marca{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;flex:0 0 auto;
-  background:var(--accent-soft);border:1px solid rgba(53,208,127,.35);color:var(--accent);
-  font:600 13px/1 var(--mono)}
+.marca{width:62px;height:62px;flex:0 0 auto;display:grid;place-items:center;background:transparent;
+  border:0;border-radius:50%;overflow:visible;filter:drop-shadow(0 0 12px rgba(53,208,127,.22))}
+.marca svg{width:100%;height:100%}
 h1{margin:0;font-size:16px;letter-spacing:-.01em}
 .sub{margin:1px 0 0;font-size:12px;color:var(--muted)}
 .chips{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 0}
@@ -353,6 +599,7 @@ main{padding:18px 16px 40px;max-width:1080px;margin:0 auto}
 h2{font-size:12px;text-transform:uppercase;letter-spacing:.09em;color:var(--muted);margin:26px 0 10px;font-weight:600}
 h2:first-child{margin-top:4px}
 .grade{display:grid;gap:10px;grid-template-columns:repeat(2,minmax(0,1fr))}
+@media(max-width:619px){.dock .atalho:not([data-aba="posts"]):not([data-aba="mais"]){display:none}}
 @media(min-width:680px){.grade{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(min-width:960px){.grade{grid-template-columns:repeat(4,minmax(0,1fr))}}
 .cartao{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:14px 15px}
@@ -479,6 +726,15 @@ footer{color:var(--muted);font-size:11px;text-align:center;padding:26px 16px 34p
   color:#ff6b77;font:700 20px/1.2 ui-sans-serif,system-ui;letter-spacing:-.01em}
 .botao-grande.calmo{border-color:#2f6b4d;background:#0c1613;color:#35d07f}
 .botao-grande small{display:block;font:400 12px/1.4 ui-sans-serif;color:#8ba19b;margin-top:8px}
+.item .detalhe{display:none}
+.item.aberto .detalhe{display:block}
+.item{cursor:pointer}
+.item .previa{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.folha{position:fixed;inset:0;z-index:60;display:grid;align-items:end;justify-items:center;
+  background:rgba(3,7,5,.7);backdrop-filter:blur(6px)}
+.folha .caixa{width:min(760px,100%);max-height:78vh;overflow:auto;background:var(--surface);
+  border:1px solid var(--line);border-radius:18px 18px 0 0;padding:18px 18px 26px}
+.folha .fechar{float:right;background:none;border:0;color:var(--muted);font-size:20px;cursor:pointer}
 </style>
 </head>
 <body>
@@ -556,12 +812,12 @@ function ico(nome) {
 // [aba, título, linha de contexto, alerta, principal]
 // Principal fica na tela inicial; o resto vive na aba "Outros", cada um na própria aba.
 const ATALHOS = [
-  ['central', 'Comando', 'pausar, retomar, testar', 0, 1],
+  ['central', 'Comando', 'pausar, retomar, testar', 0, 0],
   ['conversas', 'Conversas', 'quem falou e o que pediu', 0, 1],
   ['chamados', 'Me responder', 'gente esperando o doutor', 1, 1],
-  ['presenca', 'Presença', 'conferência e ausência', 0, 1],
-  ['eugenia', 'Eugenia', 'o processo, episódio por episódio', 0, 1],
-  ['emergencia', 'Emergência', 'chaves e aviso público', 1, 1],
+  ['presenca', 'Presença', 'conferência e ausência', 0, 0],
+  ['eugenia', 'Eugenia', 'o processo, episódio por episódio', 0, 0],
+  ['emergencia', 'Emergência', 'chaves e aviso público', 1, 0],
   ['posts', 'Posts', 'o que vai ao ar e quando', 0, 0],
   ['agenda', 'Agenda', 'horários livres e marcados', 0, 0],
   ['raiox', 'Raio-x', 'números do dia', 0, 0],
@@ -573,7 +829,7 @@ const ATALHOS = [
 ];
 
 function cartaoDeAtalho(a) {
-  return '<a class="atalho' + (a[3] ? ' alerta' : '') + '" href="#' + a[0] + '" target="_blank" rel="noopener"' +
+  return '<a class="atalho' + (a[3] ? ' alerta' : '') + '" data-aba="' + a[0] + '" href="#' + a[0] + '"' +
     ' title="' + a[1] + ': ' + a[2] + '">' +
     '<span class="seta">\u2197</span>' +
     '<span class="topo"><span class="ico">' + ico(a[0]) + '</span><b>' + a[1] + '</b></span>' +
@@ -581,12 +837,13 @@ function cartaoDeAtalho(a) {
 }
 
 function atalhos() {
+  const posts = ATALHOS.filter(function (a) { return a[0] === 'posts'; }).map(cartaoDeAtalho).join('');
   const principais = ATALHOS.filter(function (a) { return a[4]; }).map(cartaoDeAtalho).join('');
-  const outros = '<a class="atalho" href="#mais" title="Ver os outros: todas as outras opções">' +
+  const outros = '<a class="atalho" data-aba="mais" href="#mais" title="Ver os outros: todas as outras opções">' +
     '<span class="seta">\u2197</span>' +
     '<span class="topo"><span class="ico">' + ico('mais') + '</span><b>Ver os outros</b></span>' +
     '<span class="txt">todas as outras opções, cada uma na sua aba</span></a>';
-  return principais + outros;
+  return posts + principais + outros;
 }
 
 document.querySelectorAll('nav button').forEach(function (b) {
@@ -981,6 +1238,17 @@ async function telaPosts() {
         esc(x.kicker.toLowerCase()) + ' · ' + esc(x.horario) + '</button>' +
         '<button class="temporada" type="button" data-serie="' + esc(x.id) + '">5 episódios</button>';
     }).join('') + '</div></div>' +
+    '<h2>Roteiros na reserva</h2><div class="cartao" style="margin-bottom:14px">' +
+    '<div style="display:flex;gap:12px;flex-wrap:wrap">' +
+    ((s.roteiros || []).length ? (s.roteiros || []).map(function (r) {
+      const cor = r.cheio > 50 ? 'var(--accent)' : (r.cheio > 20 ? '#ffd166' : 'var(--danger)');
+      return '<div style="text-align:center;width:74px">' +
+        '<div style="width:62px;height:62px;border-radius:50%;margin:0 auto;background:conic-gradient(' + cor + ' ' + r.cheio + '%, var(--line) 0)">' +
+        '<div style="width:42px;height:42px;border-radius:50%;background:var(--surface);margin:10px auto"></div></div>' +
+        '<div style="font-size:11px;color:var(--muted);margin-top:7px">' + esc(r.serie) + '</div>' +
+        '<div style="font-size:10px;color:var(--muted)">até ' + esc((r.ate || '').slice(8, 10) + '/' + (r.ate || '').slice(5, 7)) + '</div></div>';
+    }).join('') : '<p class="vazio" style="margin:0">Nenhum roteiro na reserva.</p>') + '</div>' +
+    '<p style="margin:12px 0 0;font-size:12px;color:var(--muted)">A roda é o que ainda tem roteiro pronto e a data é até quando a reserva cobre, no ritmo de um episódio por dia. Cada roteiro vira uma série fechada e não volta. Quando a roda esvazia, o bot escreve roteiro novo sozinho.</p></div>' +
     '<h2>Fila e histórico (' + itens.length + ')</h2><div class="lista">' +
     (itens.length ? itens.map(linha).join('') : '<p class="vazio">Nenhum post ainda. Joga o primeiro acima.</p>') + '</div>';
   const botao = document.getElementById('enviar-post');
@@ -1397,18 +1665,64 @@ async function telaVideos() {
       (i.url ? '<br><a href="' + esc(i.url) + '" target="_blank" rel="noopener">abrir</a>' : '') + '</span></div>';
   }).join('') || '<p class="vazio">Nenhum vídeo seu ainda.</p>';
 
+  const vt = v.vitrine || {};
+  const vtResumo = vt.resumo || {};
+  const vtEspaco = vt.espaco || {};
+  const vtFila = (vt.fila || []).map(function (i) {
+    return '<div class="item"><span class="corpo"><span class="nome">' + esc(i.numero) + '</span>' +
+      '<span class="previa">' + esc(i.situacao || '') + ' · ' + esc(i.nome || '') + '</span></span></div>';
+  }).join('') || '<p class="vazio">nada na fila</p>';
+  const vtSeries = (vt.series || []).map(function (s) {
+    return '<div class="item"><span class="corpo"><span class="nome">' + esc(s.rotulo) + '</span>' +
+      '<span class="previa">' + s.total + ' de ' + s.meta + ' · ' + s.publicados + ' publicado(s) · ' +
+      s.na_fila + ' na fila' +
+      (s.reserva ? ' · reserva: ' + s.reserva + ' série(s), ' + s.reserva_episodios + ' episódios' : '') +
+      (s.montando ? ' · montando ' + s.montando : '') +
+      (s.acabando ? ' · acabando, restam ' + s.restam : '') +
+      (s.so_um ? ' · só um vídeo, manda link' : '') + '</span></span>' +
+      '<span class="lado">' + esc(s.serie) + '</span></div>';
+  }).join('');
+  const vtOpcoes = '<option value="">escolhe a série</option>' + (vt.series || []).map(function (s) {
+    return '<option value="' + s.numero + '">' + esc(s.rotulo) + ' · ' + s.total + '/' + s.meta + '</option>';
+  }).join('');
+
   tela.innerHTML =
-    '<h2>Meus vídeos</h2><div class="cartao" style="margin-bottom:14px">' +
+    '<h2>Vitrine</h2><div class="cartao" style="margin-bottom:14px">' +
+    '<p class="previa" style="margin:0 0 10px">Cola o link do vídeo. O motor baixa, corta em 30 s e 15 s, põe capa e chamada, e numera.</p>' +
+    '<div class="compor-linha">' +
+    '<input id="vit-link" placeholder="cola o link aqui" style="flex:1;min-width:180px;background:var(--bg);border:1px solid var(--line);border-radius:8px;color:var(--text);padding:8px">' +
+    '<input id="vit-cat" placeholder="categoria" style="max-width:110px;background:var(--bg);border:1px solid var(--line);border-radius:8px;color:var(--text);padding:8px">' +
+    '<select id="vit-serie" style="background:var(--bg);border:1px solid var(--line);border-radius:8px;color:var(--text);padding:8px">' + vtOpcoes + '</select>' +
+    '<button id="vit-soltar" type="button">soltar</button></div>' +
+    '<textarea id="vit-ideia" rows="2" placeholder="a ideia: o que mostrar e em que ordem (uma frase por corte). Sem isso, ele faz sozinho." style="width:100%;margin-top:8px;background:var(--bg);border:1px solid var(--line);border-radius:8px;color:var(--text);padding:8px;resize:vertical"></textarea>' +
+    '<p id="vit-status" style="margin:8px 0 0;font-size:12px;color:var(--muted)"></p>' +
+    (vt.motor ? '' : '<p class="previa" style="margin:8px 0 0;color:var(--danger)">motor de corte não configurado: falta CORTES_URL</p>') +
+    '<details><summary>fila: ' + (vt.fila || []).length + '</summary><div class="lista">' + vtFila + '</div></details>' +
+    '<details><summary>por série</summary>' +
+    '<p class="previa" style="margin:6px 0">' + (vtResumo.prontos || 0) + ' prontos · ' +
+    (vtResumo.publicados || 0) + ' publicados · faltam ' + (vtResumo.faltam || 0) +
+    ' · cabem ' + (vt.cabem || 0) + ' cortes (' + (vtEspaco.livre_mb || 0) + ' MB livres)' +
+    (vt.tem_link ? '' : ' · sem link da vitrine') + '</p>' +
+    '<div class="lista">' + vtSeries + '</div></details>' +
+    '</div>' +
+    '<details><summary>meus vídeos (' + (v.videos || []).length + ')</summary><div class="cartao" style="margin-bottom:14px">' +
     '<p class="previa" style="margin:0 0 10px">Acervo separado: só o que você gravou. Os agentes leem para contextualizar.</p>' +
     '<div class="compor-linha" style="flex-wrap:wrap">' +
     '<input id="vid-arquivo" type="file" accept="video/*,audio/*">' +
     '<input id="vid-titulo" placeholder="título" style="background:var(--bg);border:1px solid var(--line);border-radius:8px;color:var(--text);padding:6px">' +
     '<input id="vid-desc" placeholder="descrição" style="background:var(--bg);border:1px solid var(--line);border-radius:8px;color:var(--text);padding:6px">' +
     '<input id="vid-tags" placeholder="tags, separadas" style="background:var(--bg);border:1px solid var(--line);border-radius:8px;color:var(--text);padding:6px">' +
+    '<select id="vid-serie" style="background:var(--bg);border:1px solid var(--line);border-radius:8px;color:var(--text);padding:6px">' +
+    '<option value="">só guardar no acervo</option>' +
+    '<option value="1">virar série 1</option><option value="2">virar série 2</option>' +
+    '<option value="3">virar série 3</option><option value="4">virar série 4</option>' +
+    '<option value="5">virar série 5</option><option value="6">virar série 6</option>' +
+    '<option value="7">virar série 7</option><option value="8">virar série 8</option></select>' +
     '<button id="vid-enviar" type="button">subir</button></div>' +
+    '<textarea id="vid-ideia" rows="2" placeholder="a ideia da série (opcional): uma frase por corte" style="width:100%;margin-top:8px;background:var(--bg);border:1px solid var(--line);border-radius:8px;color:var(--text);padding:8px;resize:vertical"></textarea>' +
     '<p id="vid-status" style="margin:8px 0 0;font-size:12px;color:var(--muted)"></p></div>' +
-    '<div class="lista">' + linhas + '</div>' +
-    '<h2>Áudios salvos</h2><div class="cartao" style="margin-bottom:14px">' +
+    '<div class="lista">' + linhas + '</div></details>' +
+    '<details><summary>áudios salvos (' + (v.audios || []).length + ')</summary><div class="cartao" style="margin-bottom:14px">' +
     '<p class="previa" style="margin:0 0 10px">O Instagram não deixa baixar o áudio. Aqui fica a referência para usar no app; se você tiver o id do áudio, ele vai junto na publicação.</p>' +
     '<div class="compor-linha" style="flex-wrap:wrap">' +
     '<input id="aud-nome" placeholder="nome do áudio" style="background:var(--bg);border:1px solid var(--line);border-radius:8px;color:var(--text);padding:6px">' +
@@ -1416,8 +1730,33 @@ async function telaVideos() {
     '<input id="aud-id" placeholder="id do áudio (opcional)" style="background:var(--bg);border:1px solid var(--line);border-radius:8px;color:var(--text);padding:6px">' +
     '<button id="aud-salvar" type="button">salvar</button></div>' +
     '<p id="aud-status" style="margin:8px 0 0;font-size:12px;color:var(--muted)"></p></div>' +
-    '<div class="lista">' + sons + '</div>' +
-    '<h2>Música clássica de uso livre</h2><div class="lista">' + classica + '</div>';
+    '<div class="lista">' + sons + '</div></details>' +
+    '<details><summary>música clássica de uso livre (' + (v.classica || []).length + ')</summary>' +
+    '<div class="lista">' + classica + '</div></details>';
+
+  document.getElementById('vit-soltar').onclick = async function () {
+    const st = document.getElementById('vit-status');
+    const link = document.getElementById('vit-link').value.trim();
+    if (!link) { st.textContent = 'cola o link primeiro'; return; }
+    if (!document.getElementById('vit-serie').value) { st.textContent = 'escolhe a série primeiro'; return; }
+    st.textContent = 'mandando pro motor...';
+    const r = await pedir('/painel/vitrine', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        link: link,
+        categoria: document.getElementById('vit-cat').value,
+        serie: document.getElementById('vit-serie').value,
+        ideia: document.getElementById('vit-ideia').value
+      })
+    });
+    const j = await r.json();
+    st.textContent = j.ok ? (j.recado || 'foi') : (j.erro || 'não deu');
+    if (j.ok) {
+      document.getElementById('vit-link').value = '';
+      document.getElementById('vit-ideia').value = '';
+      setTimeout(desenhar, 5000);
+    }
+  };
 
   document.getElementById('aud-salvar').onclick = async function () {
     const st = document.getElementById('aud-status');
@@ -1443,10 +1782,12 @@ async function telaVideos() {
     corpo.append('titulo', document.getElementById('vid-titulo').value);
     corpo.append('descricao', document.getElementById('vid-desc').value);
     corpo.append('tags', document.getElementById('vid-tags').value);
+    corpo.append('serie', document.getElementById('vid-serie').value);
+    corpo.append('ideia', document.getElementById('vid-ideia').value);
     st.textContent = 'subindo...';
     const r = await pedir('/painel/videos', { method: 'POST', body: corpo });
     const j = await r.json();
-    st.textContent = j.ok ? 'subiu' : (j.erro || 'não deu');
+    st.textContent = j.ok ? (j.recado || 'subiu') : (j.erro || 'não deu');
     if (j.ok) setTimeout(desenhar, 900);
   };
 }
@@ -1469,9 +1810,9 @@ async function telaSimples() {
     (solto ? 'RECOLHER OS CACHORROS' : 'SOLTAR OS CACHORROS') +
     '<small>' + (solto ? 'volta ao normal e encerra a ausência' : 'avisa que você sumiu, publica e pede ajuda') + '</small></button>' +
     '<p id="simples-status" style="margin:10px 0 0;font-size:12px;color:var(--muted)"></p>' +
-    '</div>' +
-    '<p class="previa" style="font-size:12px;color:var(--muted)">Para ver tudo, abre <a href="#central">Comando</a> · ' +
-    '<a href="#presenca">Presença</a> · <a href="#emergencia">Emergência</a></p>';
+    '<p style="margin:8px 0 0"><a href="/painel/zap" ' +
+    'style="font-size:12px;color:var(--muted)">testar o aviso no zap</a></p>' +
+    '</div>';
 
   const st = document.getElementById('simples-status');
   document.getElementById('botao-solta').onclick = async function () {
@@ -1620,6 +1961,16 @@ document.querySelectorAll('nav button').forEach(function (b) {
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(function () {});
 document.querySelectorAll('nav button').forEach(function (b) {
   b.onclick = function () { location.hash = b.dataset.aba; };
+});
+document.addEventListener('click', function (ev) {
+  const atalho = ev.target.closest('[data-aba]');
+  if (atalho && atalho.tagName === 'A') {
+    ev.preventDefault();
+    location.hash = atalho.dataset.aba;
+    return;
+  }
+  const item = ev.target.closest('.item');
+  if (item && !ev.target.closest('a,button,input,textarea,select')) item.classList.toggle('aberto');
 });
 document.getElementById('pausar').onclick = async function () {
   const r = await pedir('/painel/pausar', { method: 'POST' });

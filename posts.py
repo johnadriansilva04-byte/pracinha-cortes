@@ -29,7 +29,7 @@ _TRAVA = threading.Lock()
 
 # Horários do dia no fuso de Brasília (UTC-3 fixo; o Brasil não tem horário de verão).
 FUSO = timezone(timedelta(hours=-3))
-HORARIOS_PADRAO = "02:00,07:00,12:00,18:00"
+HORARIOS_PADRAO = "02:00,07:00,12:00,18:00,21:00"
 
 
 def _agora() -> datetime:
@@ -148,13 +148,61 @@ def _ocupados() -> set[str]:
     return ativos | saidos
 
 
-def proximo_horario_livre(depois_de: datetime | None = None) -> str | None:
-    """Próximo slot configurado que ainda não tem post na fila."""
+def _hora_da_serie(serie: str) -> str:
+    """A hora fixa da série, se ela tiver uma."""
+    if not _sem_espaco(serie):
+        return ""
+    try:
+        import series as series_module
+
+        return series_module.horario_de(serie)
+    except Exception as exc:
+        print(f"[posts] série sem hora fixa: {exc}", flush=True)
+        return ""
+
+
+def _slots_da_serie(dia: datetime, serie: str) -> list[datetime]:
+    """Série com hora fixa só concorre no próprio horário."""
+    hora = _hora_da_serie(serie)
+    if not hora:
+        return _slots_do_dia(dia)
+    try:
+        partes = [int(p) for p in hora.split(":")[:2]]
+    except ValueError:
+        return _slots_do_dia(dia)
+    return [dia.replace(hour=partes[0], minute=partes[1] if len(partes) > 1 else 0)]
+
+
+def _dias_da_serie(serie: str) -> set[str]:
+    """Um episódio por dia: o dia que já tem post desta série fica fechado para ela."""
+    alvo = _sem_espaco(serie)
+    if not alvo:
+        return set()
+    dias = set()
+    for item in _ler() + _ler_publicados():
+        if _sem_espaco(str(item.get("serie") or "")) != alvo:
+            continue
+        quando = str(item.get("quando") or "")
+        if len(quando) >= 10:
+            dias.add(quando[:10])
+    return dias
+
+
+def proximo_horario_livre(
+    depois_de: datetime | None = None,
+    reservados: set[str] | None = None,
+    serie: str = "",
+    dias_tomados: set[str] | None = None,
+) -> str | None:
+    """Próximo slot livre do dia, respeitando um episódio por dia da mesma série."""
     base = depois_de or _agora()
-    ocupados = _ocupados()
+    ocupados = _ocupados() | {str(r) for r in (reservados or set())}
+    dias_tomados = _dias_da_serie(serie) | {str(d) for d in (dias_tomados or set())}
     for passo in range(0, 60):
         dia = (base + timedelta(days=passo)).replace(hour=0, minute=0, second=0, microsecond=0)
-        for slot in _slots_do_dia(dia):
+        if dia.date().isoformat() in dias_tomados:
+            continue
+        for slot in _slots_da_serie(dia, serie):
             if slot <= base:
                 continue
             iso = slot.isoformat(timespec="seconds")
@@ -237,17 +285,18 @@ def por_id(post_id: str) -> dict | None:
 
 def _com_rodape(legenda: str, serie: str) -> str:
     """Legenda curta: o texto, o pedido da palavra, o convite e as etiquetas. Só isso."""
-    if serie in ("ausencia", "emergencia"):
+    # peça da vitrine já fecha com a palavra, o link e o aviso de afiliado
+    if serie in ("ausencia", "emergencia", "comercial"):
         return legenda
     try:
         import series as series_module
 
-        blocos = [
-            series_module.pedido_de_palavra(serie),
-            _convite(serie),
-            series_module.gancho_do_caso(serie),
-            " ".join(series_module.hashtags(serie)),
-        ]
+        # uma ação por peça: a palavra no comentário abre o direct, e é a única
+        # chamada da legenda — empilhar convite, gancho e etiqueta derruba o alcance
+        pedido = series_module.pedido_de_palavra(serie) or series_module.chamada_do_dia(
+            serie, _agora().date().isoformat()
+        )
+        blocos = [pedido, " ".join(series_module.hashtags(serie))]
     except Exception:
         blocos = []
     for bloco in blocos:
@@ -305,6 +354,21 @@ def _agendar(imagem: str, legenda: str, quando: str | None, serie: str = "") -> 
     if repetido:
         estado = "já foi publicado" if repetido[0].get("status") == "publicado" else "já está na fila"
         raise ValueError(f"essa imagem {estado}")
+    instante = _instante(quando, _agora().tzinfo) if quando else None
+    if quando and instante and instante > _agora():
+        # episódio futuro só entra no horário fixo da série, em dia que ela ainda não tem
+        hora = _hora_da_serie(serie)
+        while (
+            quando in _ocupados()
+            or quando[:10] in _dias_da_serie(serie)
+            or (hora and quando[11:16] != hora)
+        ):
+            seguinte = proximo_horario_livre(
+                depois_de=_instante(quando, _agora().tzinfo), serie=serie
+            )
+            if seguinte is None or seguinte == quando:
+                break
+            quando = seguinte
     if not quando:
         quando = proximo_horario_livre()
         if quando is None:
@@ -409,3 +473,131 @@ def reordenar(post_id: str) -> str | None:
             return None
         _atualizar_sem_trava(post_id, status="fila", quando=novo, erro="")
         return novo
+
+
+def subir_bytes(objeto: str, dados: bytes, tipo: str = "application/octet-stream") -> str:
+    """Sobe um arquivo binário no cofre e devolve o caminho lógico."""
+    url, chave = _cofre()
+    if not url:
+        return ""
+    try:
+        resposta = httpx.post(
+            f"{url}/storage/v1/object/{COFRE}/{objeto}",
+            content=dados,
+            headers={
+                "apikey": chave,
+                "Authorization": f"Bearer {chave}",
+                "Content-Type": tipo,
+                "x-upsert": "true",
+            },
+            timeout=60,
+        )
+        if resposta.status_code >= 300:
+            print(f"[cofre] upload recusado: {resposta.status_code} {resposta.text[:160]}", flush=True)
+            return ""
+    except Exception as exc:
+        print(f"[cofre] falha no upload: {exc}", flush=True)
+        return ""
+    return objeto
+
+
+def baixar_bytes(objeto: str) -> bytes | None:
+    """Traz de volta o que está no cofre."""
+    url, chave = _cofre()
+    if not url:
+        return None
+    try:
+        resposta = httpx.get(
+            f"{url}/storage/v1/object/{COFRE}/{objeto}",
+            headers={"apikey": chave, "Authorization": f"Bearer {chave}"},
+            timeout=300,
+        )
+        if resposta.status_code >= 300:
+            print(f"[cofre] download recusado: {resposta.status_code}", flush=True)
+            return None
+        return resposta.content
+    except Exception as exc:
+        print(f"[cofre] falha no download: {exc}", flush=True)
+        return None
+
+
+def apagar_bytes(objeto: str) -> bool:
+    """Tira do cofre o que já foi copiado para outro lugar."""
+    url, chave = _cofre()
+    if not url:
+        return False
+    try:
+        resposta = httpx.request(
+            "DELETE",
+            f"{url}/storage/v1/object/{COFRE}/{objeto}",
+            headers={"apikey": chave, "Authorization": f"Bearer {chave}"},
+            json={"prefixes": [objeto]},
+            timeout=60,
+        )
+        return resposta.status_code < 300
+    except Exception as exc:
+        print(f"[cofre] falha ao apagar: {exc}", flush=True)
+        return False
+
+
+def url_publica(objeto: str) -> str:
+    """O Instagram não busca link assinado: mídia de post mora no balde público.
+
+    Copia o arquivo do cofre privado para o balde público e devolve o link direto.
+    """
+    caminho = str(objeto or "").strip().lstrip("/")
+    if not caminho:
+        return ""
+    if caminho.startswith("http"):
+        return caminho
+    url, chave = _cofre()
+    if not url:
+        return ""
+    balde = os.environ.get("POSTS_BUCKET_PUBLICO", "posts")
+    tipo = "video/mp4" if caminho.lower().endswith((".mp4", ".mov", ".m4v")) else "image/jpeg"
+    cabecalhos = {"apikey": chave, "Authorization": f"Bearer {chave}"}
+    try:
+        baixado = httpx.get(f"{url}/storage/v1/object/{COFRE}/{caminho}", headers=cabecalhos, timeout=180)
+        if baixado.status_code >= 300:
+            print(f"[posts] não baixei {caminho}: {baixado.status_code}", flush=True)
+            return ""
+        subido = httpx.post(
+            f"{url}/storage/v1/object/{balde}/{caminho}",
+            content=baixado.content,
+            headers={**cabecalhos, "Content-Type": tipo, "x-upsert": "true"},
+            timeout=300,
+        )
+        if subido.status_code >= 300:
+            print(f"[posts] não subi {caminho}: {subido.status_code} {subido.text[:120]}", flush=True)
+            return ""
+        return f"{url}/storage/v1/object/public/{balde}/{caminho}"
+    except Exception as exc:
+        print(f"[posts] cópia para o balde público falhou: {exc}", flush=True)
+        return ""
+
+
+def link_temporario(objeto: str, horas: int = 3) -> str:
+    """Link assinado para o cofre privado: o Instagram busca na hora de publicar."""
+    caminho = str(objeto or "").strip()
+    if not caminho:
+        return ""
+    if caminho.startswith("http"):
+        return caminho
+    url, chave = _cofre()
+    if not url:
+        return ""
+    try:
+        resposta = httpx.post(
+            f"{url}/storage/v1/object/sign/{COFRE}/{caminho.lstrip('/')}",
+            headers={"apikey": chave, "Authorization": f"Bearer {chave}"},
+            json={"expiresIn": int(horas * 3600)},
+            timeout=60,
+        )
+        if resposta.status_code >= 300:
+            print(f"[cofre] sem link assinado ({resposta.status_code}): {resposta.text[:120]}", flush=True)
+            return ""
+        assinado = (resposta.json() or {}).get("signedURL") or ""
+        return f"{url}/storage/v1{assinado}" if assinado.startswith("/") else assinado
+    except Exception as exc:
+        print(f"[cofre] falha no link assinado: {exc}", flush=True)
+        return ""

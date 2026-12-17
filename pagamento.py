@@ -53,8 +53,75 @@ def preco() -> float:
         return 0.0
 
 
+def preco_inscricao() -> float:
+    """Preço do beta: o valor cheio é o mensal, o antecipado é o da inscrição."""
+    bruto = (os.environ.get("INCRI_PRECO") or "19,99").strip().replace("R$", "").strip()
+    if "," in bruto:
+        bruto = bruto.replace(".", "").replace(",", ".")
+    try:
+        return float(bruto)
+    except ValueError:
+        return 0.0
+
+
+def preco_cheio() -> float:
+    bruto = (os.environ.get("INCRI_PRECO_NORMAL") or "97,99").strip().replace("R$", "").strip()
+    if "," in bruto:
+        bruto = bruto.replace(".", "").replace(",", ".")
+    try:
+        return float(bruto)
+    except ValueError:
+        return 0.0
+
+
+def reais(valor: float) -> str:
+    return f"R$ {valor:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
 def _base_url() -> str:
     return os.environ.get("PUBLIC_URL", "").rstrip("/")
+
+
+def criar_link_inscricao(platform: str, sender: str, nome: str = "", email: str = "") -> str | None:
+    """Checkout do beta: valor de inscrição antecipada, com o e-mail de quem se inscreveu."""
+    if not _token() or preco_inscricao() <= 0:
+        return None
+    corpo = {
+        "items": [
+            {
+                "title": "Pracinha — o código, no valor do beta",
+                "description": "Código do Pracinha e manual de instalação, pagamento único",
+                "quantity": 1,
+                "currency_id": "BRL",
+                "unit_price": preco_inscricao(),
+            }
+        ],
+        "external_reference": f"inscricao:{platform}:{sender}",
+        "metadata": {"kind": "inscricao", "nome": nome[:60], "email": email[:80]},
+        "notification_url": f"{_base_url()}/mp/webhook",
+        "back_urls": {
+            "success": f"{_base_url()}/kit/obrigado",
+            "pending": f"{_base_url()}/kit/obrigado",
+            "failure": f"{_base_url()}/kit/obrigado",
+        },
+        "auto_return": "approved",
+    }
+    if email:
+        corpo["payer"] = {"email": email}
+    try:
+        resposta = httpx.post(
+            f"{MP_API}/checkout/preferences",
+            headers={"Authorization": f"Bearer {_token()}"},
+            json=corpo,
+            timeout=20,
+        )
+    except Exception as exc:
+        print(f"[mp] falha ao criar inscrição: {exc}", flush=True)
+        return None
+    if resposta.status_code >= 300:
+        print(f"[mp] inscrição recusada: {resposta.status_code} {resposta.text[:200]}", flush=True)
+        return None
+    return (resposta.json() or {}).get("init_point")
 
 
 def criar_link(platform: str, sender: str) -> str | None:
