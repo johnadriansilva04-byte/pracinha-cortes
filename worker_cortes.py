@@ -109,6 +109,7 @@ def _processar(pedido: dict) -> dict:
         narrado = narracao.narrar(
             filme, corte, Path(pasta) / "corte-narrado.mp4", segundos,
             fio=cinema.fio(serie, episodio), fecho=cinema.fecho(serie),
+            dossie=cinema.dossie(filme, serie),
         )
         final = vinheta.aplicar(
             narrado, serie, Path(pasta) / "corte-com-vinheta.mp4",
