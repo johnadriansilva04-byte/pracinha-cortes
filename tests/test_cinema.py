@@ -240,3 +240,18 @@ def test_corte_pronto_troca_o_card_no_mesmo_horario(limpo):
     assert posts.por_id(card["id"])["imagem"] == "https://x.test/corte-orquideas.mp4"
     assert posts.por_id(card["id"])["quando"] == quando
     assert cortes.prontos("cinema") == []
+
+def test_legenda_do_video_tem_no_maximo_duas_linhas():
+    """Legenda que cobre meia tela não deixa ver o filme."""
+    import narracao
+
+    texto = (
+        "Em 1938 o caminhão do INCE parava na porta da escola. "
+        "A criançada via a aranha na tela antes de ver a aranha de verdade."
+    )
+    ass = narracao.legendas(texto, 12.0)
+    falas = [linha for linha in ass.splitlines() if linha.startswith("Dialogue:")]
+    assert len(falas) >= 2
+    for fala in falas:
+        assert fala.count("\\N") <= 1
+    assert "0:00:00.00" in falas[0]

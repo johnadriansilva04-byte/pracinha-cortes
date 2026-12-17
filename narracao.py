@@ -107,6 +107,88 @@ def _de_reserva(filme: dict, segundos: int, fio: str, fecho: str) -> str:
     return texto if len(texto) <= limite else texto[: limite - 1].rsplit(" ", 1)[0] + "."
 
 
+def _quebrar(texto: str, limite: int = 30) -> list[str]:
+    """Duas linhas no máximo por legenda: o olho lê no meio do vídeo."""
+    palavras = texto.split()
+    linhas, atual = [], ""
+    for palavra in palavras:
+        if len(atual) + len(palavra) + 1 <= limite:
+            atual = f"{atual} {palavra}".strip()
+        else:
+            linhas.append(atual)
+            atual = palavra
+    if atual:
+        linhas.append(atual)
+    return linhas
+
+
+def _marca(segundos: float) -> str:
+    horas = int(segundos // 3600)
+    minutos = int((segundos % 3600) // 60)
+    resto = segundos % 60
+    return f"{horas}:{minutos:02d}:{resto:05.2f}"
+
+
+def legendas(texto: str, duracao_voz: float) -> str:
+    """ASS pronto para queimar: frases curtas, tempo proporcional ao tamanho."""
+    # no máximo duas linhas por legenda: três linhas cobrem o vídeo e poluem
+    frases = []
+    for frase in (f.strip() for f in re.split(r"(?<=[.!?])\s+", texto)):
+        if not frase:
+            continue
+        linhas = _quebrar(frase)
+        for inicio in range(0, len(linhas), 2):
+            frases.append(" ".join(linhas[inicio:inicio + 2]))
+    if not frases or duracao_voz <= 0:
+        return ""
+    total = sum(len(f) for f in frases)
+    linhas = [
+        "[Script Info]",
+        "ScriptType: v4.00+",
+        "PlayResX: 720",
+        "PlayResY: 1280",
+        "WrapStyle: 2",
+        "",
+        "[V4+ Styles]",
+        "Format: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, BackColour, Bold, "
+        "Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, "
+        "Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
+        "Style: Pracinha,DejaVu Sans,36,&H00FFFFFF,&H00101010,&H80000000,-1,0,0,0,100,100,0,0,"
+        "1,2,1,2,40,40,170,1",
+        "",
+        "[Events]",
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+    ]
+    relogio = 0.0
+    for frase in frases:
+        fatia = duracao_voz * len(frase) / total
+        linhas.append(
+            f"Dialogue: 0,{_marca(relogio)},{_marca(relogio + fatia)},Pracinha,,0,0,0,,"
+            + "\\N".join(_quebrar(frase))
+        )
+        relogio += fatia
+    return "\n".join(linhas) + "\n"
+
+
+def queimar_legendas(video: Path, texto: str, destino: Path) -> Path:
+    """Grava a legenda no próprio quadro: vale onde o app silencia o vídeo."""
+    if (os.environ.get("LEGENDAS_NO_VIDEO") or "1").strip() == "0":
+        return video
+    arquivo = destino.with_suffix(".ass")
+    ass = legendas(texto, duracao(video))
+    if not ass:
+        return video
+    arquivo.write_text(ass, encoding="utf-8")
+    _rodar(
+        [
+            "-i", str(video), "-vf", f"ass={arquivo}",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
+            "-c:a", "copy", str(destino),
+        ]
+    )
+    return destino
+
+
 def roteiro(filme: dict, segundos: int = 45, fio: str = "", fecho: str = "") -> str:
     """Fala do corte: uma história com cena, o que está na tela e o que fica."""
     texto = _sem_repeticao(_historia(filme, segundos, fio, fecho) or _de_reserva(filme, segundos, fio, fecho))
@@ -177,7 +259,8 @@ def misturar(video: Path, voz: Path, destino: Path) -> Path:
             [
                 "-i", str(video), "-i", str(voz),
                 "-filter_complex",
-                f"[0:v]tpad=stop_mode=clone:stop_duration={sobra + 0.3:.2f},setsar=1[v];[1:a]apad[a]",
+                f"[0:v]tpad=stop_mode=clone:stop_duration={sobra + 0.3:.2f},setsar=1[v];"
+                f"[1:a]loudnorm=I=-16:TP=-1.5:LRA=11,apad[a]",
                 "-map", "[v]", "-map", "[a]",
                 "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
                 "-c:a", "aac", "-b:a", "128k", "-shortest", str(destino),
@@ -188,7 +271,7 @@ def misturar(video: Path, voz: Path, destino: Path) -> Path:
     _rodar(
         [
             "-i", str(video), "-i", str(voz),
-            "-filter_complex", "[1:a]apad[voz]",
+            "-filter_complex", "[1:a]loudnorm=I=-16:TP=-1.5:LRA=11,apad[voz]",
             "-map", "0:v", "-map", "[voz]",
             "-c:v", "copy", "-c:a", "aac", "-b:a", "128k", "-shortest", str(destino),
         ]
@@ -206,7 +289,9 @@ def narrar(
         texto = roteiro(filme, segundos, fio, fecho)
         if not asyncio.run(falar(texto, voz)):
             return corte
-        return misturar(corte, voz, destino)
+        misturado = misturar(corte, voz, destino)
+        final = queimar_legendas(misturado, texto, destino.with_name(destino.stem + "-legenda.mp4"))
+        return final if final != misturado else misturado
 
 
 def transcrever(video: Path) -> str:
