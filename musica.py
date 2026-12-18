@@ -231,20 +231,68 @@ def repor(quantidade: int = 3) -> int:
     return novos
 
 
+# alvo de loudness do padrão: -14 LUFS, pico verdadeiro em -1 dB
+ALVO_LUFS = -14
+ALVO_TP = -1
+
+
+def _mixagem_final() -> str:
+    """Voz em primeiro plano: a cama abaixa sozinha quando a fala entra (ducking)
+    e o conjunto fecha no alvo de loudness, sem clipping."""
+    return (
+        "[0:a]asplit=2[voz][sc];"
+        "[bed][sc]sidechaincompress=threshold=0.02:ratio=8:attack=20:release=300[duck];"
+        f"[voz][duck]amix=inputs=2:duration=first:normalize=0,"
+        f"loudnorm=I={ALVO_LUFS}:TP={ALVO_TP}:LRA=11,aresample=44100[a]"
+    )
+
+
+def _cama_sintetica(video: Path, destino: Path, total: float) -> Path | None:
+    """Sem faixa no acervo, cama gerada na hora: vídeo nunca sai com silêncio morto.
+
+    Era o defeito ouvido: vinheta de 2,8s muda, pausas mudas entre frases e fim
+    mudo, porque a trilha dependia de faixa baixada e simplesmente não entrava.
+    Acorde grave discreto, bem abaixo da voz, com ducking por cima.
+    """
+    filtro = (
+        "[1:a][2:a][3:a]amix=inputs=3:normalize=0,volume=0.05,lowpass=f=800,"
+        "tremolo=f=0.2:d=0.4,afade=t=in:st=0:d=0.5,"
+        f"afade=t=out:st={max(0.0, total - 1.2):.2f}:d=1.2[bed];" + _mixagem_final()
+    )
+    try:
+        subprocess.run(
+            [_ffmpeg(), "-y", "-i", str(video),
+             "-f", "lavfi", "-i", "sine=frequency=110:sample_rate=44100",
+             "-f", "lavfi", "-i", "sine=frequency=164.81:sample_rate=44100",
+             "-f", "lavfi", "-i", "sine=frequency=220:sample_rate=44100",
+             "-filter_complex", filtro, "-map", "0:v", "-map", "[a]",
+             "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest", str(destino)],
+            capture_output=True, text=True, check=True, timeout=180,
+        )
+    except Exception as exc:
+        print(f"[musica] cama de reserva não entrou: {exc}", flush=True)
+        return None
+    return destino
+
+
 def trilha(
     video: Path,
     destino: Path,
     abertura: float,
     fecho: float = 3.0,
-    alto: float = 0.5,
-    baixo: float = 0.22,
+    alto: float = 0.32,
+    baixo: float = 0.12,
     fala: float = 0.0,
 ) -> Path | None:
     """Música de fundo: entra forte na vinheta, abaixa sob a fala e volta no fim.
 
     `fala` é quanto tempo de voz existe no vídeo; sem fala, a música só embala a
-    abertura e o fecho, e o miolo fica no volume de conversa.
+    abertura e o fecho, e o miolo fica no volume de conversa. Sem faixa
+    disponível entra a cama sintética: silêncio morto não é opção.
     """
+    total_video = _duracao(video)
+    if total_video <= 1:
+        return None
     total = len(listar())
     if total < 40 and (total < 12 or total % 5 == 0):
         try:  # acervo cresce sozinho: cada cinco peças, entra faixa nova
@@ -254,18 +302,13 @@ def trilha(
         except Exception:
             pass
     faixa = _proxima_faixa()
-    if not faixa:
-        return None
-    # o Render tem disco temporário: a faixa vem da fonte na primeira vez
-    arquivo = arquivo_local(faixa) or baixar(faixa)
+    arquivo = (arquivo_local(faixa) or baixar(faixa)) if faixa else None
     if not arquivo:
-        return None
-    total = _duracao(video)
-    if total <= 1:
-        return None
+        return _cama_sintetica(video, destino, total_video)
+    total = total_video
     trecho = min(total + 1.0, _duracao(arquivo) - 0.5)
     if trecho <= abertura:
-        return None
+        return _cama_sintetica(video, destino, total_video)
     # cada peça começa num ponto diferente da mesma faixa: a abertura nunca é igual
     inicio = (int(datetime.now().timestamp() * 7) % max(1, int(_duracao(arquivo) - trecho)))
     fim_alto = max(abertura + 1.0, total - fecho)
@@ -277,23 +320,23 @@ def trilha(
     )
     filtro = (
         f"[1:a]atrim=start={inicio}:duration={trecho:.2f},asetpts=N/SR/TB,"
-        f"volume=8dB,"  # gravação de 78 rpm é fraca: sobe antes de entrar na curva
+        "highpass=f=80,lowpass=f=6000,"  # tira ronco e chiado da gravação antiga
+        f"volume=3dB,"
         f"volume='{curva}':eval=frame,"
         f"afade=t=in:st=0:d=0.5,afade=t=out:st={max(0.0, total - 1.2):.2f}:d=1.2[bed];"
-        f"[0:a][bed]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[a]"
+        + _mixagem_final()
     )
     try:
         subprocess.run(
             [_ffmpeg(), "-y", "-i", str(video), "-i", str(arquivo),
              "-filter_complex", filtro, "-map", "0:v", "-map", "[a]",
-             "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-shortest", str(destino)],
+             "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest", str(destino)],
             capture_output=True, text=True, check=True, timeout=180,
         )
     except Exception as exc:
         print(f"[musica] trilha não entrou: {exc}", flush=True)
-        return None
+        return _cama_sintetica(video, destino, total_video)
     return destino
-
 
 def contexto() -> str:
     itens = listar()

@@ -68,3 +68,27 @@ def test_catalogo_brasileiro_e_todo_de_uso_livre():
     assert len(itens) >= 3
     assert all(musica.pode_usar(i) for i in itens)
     assert all(i.get("arquivo") for i in itens)
+
+
+def test_alvo_de_loudness_e_ducking_sob_a_voz():
+    # padrão do dono: voz a -14 LUFS, pico -1, cama abaixa quando a fala entra
+    assert musica.ALVO_LUFS == -14
+    assert musica.ALVO_TP == -1
+    filtro = musica._mixagem_final()
+    assert "loudnorm=I=-14:TP=-1" in filtro
+    assert "sidechaincompress" in filtro
+
+
+def test_sem_faixa_entra_cama_de_reserva(monkeypatch, tmp_path):
+    # sem faixa baixada o vídeo saía com vinheta e pausas mudas: nunca mais
+    chamado = {}
+    monkeypatch.setattr(musica, "_duracao", lambda v: 21.0)
+    monkeypatch.setattr(musica, "listar", lambda somente_livres=True: [{}] * 50)
+    monkeypatch.setattr(musica, "_proxima_faixa", lambda: None)
+    monkeypatch.setattr(
+        musica, "_cama_sintetica",
+        lambda video, destino, total: chamado.update(total=total) or destino,
+    )
+    destino = tmp_path / "reel.mp4"
+    assert musica.trilha(tmp_path / "video.mp4", destino, abertura=2.8) == destino
+    assert chamado["total"] == 21.0

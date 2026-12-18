@@ -154,5 +154,5 @@ def test_voz_do_reel_e_a_mesma_da_narracao(tmp_path, monkeypatch):
     monkeypatch.delenv("VOZ_PITCH", raising=False)
 
     assert asyncio.run(video._voz("Aqui é o Pracinha.", tmp_path / "voz.mp3"))
-    assert visto["rate"] == "+12%"
-    assert visto["pitch"] == "-8Hz"
+    assert visto["rate"] == "+4%"
+    assert visto["pitch"] == "-4Hz"

@@ -18,8 +18,8 @@ import cinema
 
 VOZ_PADRAO = "pt-BR-AntonioNeural"
 # locutor veterano: passo firme, voz grave e sem pressa; o agudo saía de menino
-VOZ_RITMO = os.environ.get("VOZ_RATE") or "+12%"
-VOZ_TOM = os.environ.get("VOZ_PITCH") or "-8Hz"
+VOZ_RITMO = os.environ.get("VOZ_RATE") or "+4%"
+VOZ_TOM = os.environ.get("VOZ_PITCH") or "-4Hz"
 VOLUME_ORIGINAL = 0.22
 
 
@@ -392,7 +392,7 @@ async def _falar_blocos(blocos: list[str], pasta: Path) -> list[Path]:
     return pedacos
 
 
-def _emendar(pedacos: list[Path], destino: Path, pausa: float = 0.45) -> bool:
+def _emendar(pedacos: list[Path], destino: Path, pausa: float = 0.22) -> bool:
     """Concatena os blocos com um silêncio curto: é a pausa que faltava na fala."""
     if not pedacos:
         return False
@@ -413,7 +413,7 @@ def _emendar(pedacos: list[Path], destino: Path, pausa: float = 0.45) -> bool:
     return destino.exists() and destino.stat().st_size > 1000
 
 
-def _gravar_marcas(pedacos: list[Path], destino: Path, pausa: float = 0.45) -> list[dict]:
+def _gravar_marcas(pedacos: list[Path], destino: Path, pausa: float = 0.22) -> list[dict]:
     """Marca de cada palavra no tempo do mp3 final: soma a duração dos blocos e as pausas."""
     marcas: list[dict] = []
     relogio = 0.0
@@ -513,10 +513,10 @@ def misturar(video: Path, voz: Path, destino: Path) -> Path:
                 "-i", str(video), "-i", str(voz),
                 "-filter_complex",
                 f"[0:v]tpad=stop_mode=clone:stop_duration={sobra + 0.3:.2f},setsar=1[v];"
-                f"[1:a]loudnorm=I=-14:TP=-1.5:LRA=11,apad[a]",
+                f"[1:a]loudnorm=I=-14:TP=-1:LRA=11,aresample=44100,apad[a]",
                 "-map", "[v]", "-map", "[a]",
                 "-c:v", "libx264", "-preset", "faster", "-crf", "20", "-pix_fmt", "yuv420p",
-                "-c:a", "aac", "-b:a", "128k", "-shortest", str(destino),
+                "-c:a", "aac", "-b:a", "192k", "-shortest", str(destino),
             ]
         )
         return destino
@@ -524,9 +524,9 @@ def misturar(video: Path, voz: Path, destino: Path) -> Path:
     _rodar(
         [
             "-i", str(video), "-i", str(voz),
-            "-filter_complex", "[1:a]loudnorm=I=-14:TP=-1.5:LRA=11,apad[voz]",
+            "-filter_complex", "[1:a]loudnorm=I=-14:TP=-1:LRA=11,aresample=44100,apad[voz]",
             "-map", "0:v", "-map", "[voz]",
-            "-c:v", "copy", "-c:a", "aac", "-b:a", "128k", "-shortest", str(destino),
+            "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest", str(destino),
         ]
     )
     return destino
