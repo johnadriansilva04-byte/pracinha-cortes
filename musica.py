@@ -287,7 +287,7 @@ def trilha(
             [_ffmpeg(), "-y", "-i", str(video), "-i", str(arquivo),
              "-filter_complex", filtro, "-map", "0:v", "-map", "[a]",
              "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-shortest", str(destino)],
-            capture_output=True, text=True, check=True,
+            capture_output=True, text=True, check=True, timeout=180,
         )
     except Exception as exc:
         print(f"[musica] trilha não entrou: {exc}", flush=True)

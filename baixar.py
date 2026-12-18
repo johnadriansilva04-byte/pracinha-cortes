@@ -5,8 +5,6 @@ de mp4 vai por HTTP. O que chega é sempre um arquivo local, porque o ffmpeg cor
 melhor em disco do que em fluxo de rede.
 """
 
-import subprocess
-import sys
 from pathlib import Path
 
 import httpx
@@ -29,11 +27,8 @@ def precisa_de_ytdlp(url: str) -> bool:
 def _ytdlp(url: str, destino: Path) -> Path:
     try:
         import yt_dlp
-    except ImportError:
-        subprocess.run(
-            [sys.executable, "-m", "pip", "install", "--quiet", "yt-dlp"], check=True
-        )
-        import yt_dlp
+    except ImportError as exc:
+        raise RuntimeError("yt-dlp não instalado no motor") from exc
 
     # O YouTube recusa IP de servidor em um cliente e entrega em outro: vale tentar os três.
     tentativas = (
@@ -49,6 +44,8 @@ def _ytdlp(url: str, destino: Path) -> Path:
             "quiet": True,
             "no_warnings": True,
             "noplaylist": True,
+            "socket_timeout": 30,
+            "max_filesize": 500 * 1024 * 1024,
             **extra,
         }
         try:
@@ -73,8 +70,12 @@ def _ytdlp(url: str, destino: Path) -> Path:
 def _direto(url: str, destino: Path) -> Path:
     with httpx.stream("GET", url, follow_redirects=True, timeout=120) as resposta:
         resposta.raise_for_status()
+        baixado = 0
         with destino.open("wb") as arquivo:
             for pedaco in resposta.iter_bytes(1024 * 256):
+                baixado += len(pedaco)
+                if baixado > 500 * 1024 * 1024:
+                    raise RuntimeError("vídeo grande demais para o motor free")
                 arquivo.write(pedaco)
     return destino
 

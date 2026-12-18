@@ -5,7 +5,6 @@ import pytest
 import cinema
 import cortes
 import posts
-import questao
 
 
 @pytest.fixture
@@ -73,35 +72,10 @@ def test_descartar_tira_dos_prontos(limpo):
     assert limpo["itens"][0]["status"] == "descartado"
 
 
-def test_video_pronto_assume_o_card_do_mesmo_episodio(limpo):
-    pedido = cortes.enfileirar("cinema:abc", "cinema", 45, "Aranhas", episodio=3)
-    cortes.concluir(pedido["id"], "https://x.test/corte.mp4", "Episódio 3 do Cinema de Arquivo.\nO vídeo.")
-    card = posts.agendar(
-        "https://x.test/card.png",
-        "Episódio 3 do Cinema de Arquivo.\nO card.",
-        (posts._agora() + timedelta(hours=3)).isoformat(timespec="seconds"),
-        serie="cinema",
-    )
-
-    trocado = questao.trocar_cards_por_cortes()
-
-    assert trocado and trocado["imagem"] == "https://x.test/corte.mp4"
-    atual = posts.por_id(card["id"])
-    assert atual["imagem"] == "https://x.test/corte.mp4"
-    assert "O vídeo." in atual["legenda"]
-    assert cortes.prontos("cinema") == []
-
-
-def test_video_sem_card_nao_mexe_na_fila(limpo):
-    pedido = cortes.enfileirar("cinema:abc", "cinema", 45, "Aranhas", episodio=9)
-    cortes.concluir(pedido["id"], "https://x.test/corte.mp4", "Episódio 9 do Cinema de Arquivo")
-    card = posts.agendar(
-        "https://x.test/card.png",
-        "Episódio 3 do Cinema de Arquivo.\nO card.",
-        (posts._agora() + timedelta(hours=3)).isoformat(timespec="seconds"),
-        serie="cinema",
-    )
-
-    assert questao.trocar_cards_por_cortes() is None
-    assert posts.por_id(card["id"])["imagem"] == "https://x.test/card.png"
-    assert len(cortes.prontos("cinema")) == 1
+def test_pedido_do_dono_vai_para_a_caixa_dele(limpo):
+    pedido = cortes.enfileirar_dono({"id": "x1", "serie": "cinema", "arquivo": "caixa-do-dono/cinema/x1.mp4", "roteiro": "pronto"})
+    assert pedido["tipo"] == "dono"
+    assert pedido["pasta"] == "caixa-do-dono/cinema"
+    cortes.concluir_dono(pedido["id"], [{"arquivo": "a.mp4", "link": "https://x.test/a.mp4"}])
+    prontos = cortes.prontos("cinema")
+    assert prontos[0]["blocos"][0]["link"] == "https://x.test/a.mp4"

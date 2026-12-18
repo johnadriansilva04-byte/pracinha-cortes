@@ -1,7 +1,13 @@
-"""Serviço de corte: roda em outro Render, com ffmpeg e memória para renderizar.
+"""Os dois motores do Pracinha, em sequência, num serviço só.
 
-O app principal só enfileira o pedido (`cortes.enfileirar`) e chama `POST /cortar`.
-Aqui o vídeo é baixado, cortado em 9:16, subido para o Storage e devolvido à fila.
+1. Coleta (`coleta.py`): baixa o material que já existe — filme, vídeo ou
+   foto — e corta em 9:16. Não edita: nada de narração, legenda ou vinheta.
+2. Edição (`editor.py`): recebe o corte bruto conferido e monta o final por
+   cima dele — roteiro, voz, legenda, cartões, vinheta e trilha. Não cria
+   imagem do nada nem baixa material.
+
+O editor só começa depois do OK da coleta. Um render por vez: a máquina é
+free e dois ffmpeg juntos estouram a memória.
 """
 
 import asyncio
@@ -16,11 +22,11 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
 
 import cinema
+import coleta
 import cortes
-import narracao
-import questao
+import editor
+import entrega
 import series
-import vinheta
 
 app = FastAPI(title="Pracinha — cortes")
 
@@ -35,6 +41,8 @@ def _anotar(tipo: str, texto: str) -> None:
     )
 
 LARGURA, ALTURA = 720, 1280
+
+_TRAVA_RENDER = asyncio.Lock()
 
 
 def _avisar_chave_repetida() -> None:
@@ -53,88 +61,54 @@ def _chave_ok(pedida: str) -> bool:
     return bool(esperada) and pedida == esperada
 
 
-def _rodar(comando: list[str]) -> None:
-    resultado = subprocess.run(comando, capture_output=True, text=True)
-    if resultado.returncode != 0:
-        raise RuntimeError(resultado.stderr[-400:] or "ffmpeg falhou")
+def _processar_dono(pedido: dict) -> dict:
+    """Caixa do dono: coleta corta os blocos, editor monta, entrega sobe."""
+    import baixar
+    import posts
 
-
-def _duracao(arquivo: Path) -> float:
-    ffprobe = shutil.which("ffprobe")
-    if ffprobe:
-        resultado = subprocess.run(
-            [ffprobe, "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(arquivo)],
-            capture_output=True,
-            text=True,
-        )
-        try:
-            return float(resultado.stdout.strip())
-        except ValueError:
-            pass
-    # imagem sem ffprobe no PATH: a duração sai do stderr do próprio ffmpeg
-    try:
-        return narracao.duracao(arquivo)
-    except Exception:
-        return 0.0
-
-
-def cortar_em_vertical(
-    origem: Path | str,
-    destino: Path,
-    segundos: int = 45,
-    inicio: float | None = None,
-    com_som: bool = True,
-) -> Path:
-    """Tira um pedaço do meio do filme e entrega em 9:16, sem tarja preta.
-
-    Aceita URL: o ffmpeg busca só o trecho, sem baixar o filme inteiro.
-    """
-    if inicio is None:
-        total = _duracao(origem) if isinstance(origem, Path) else 0.0
-        if total < segundos + 5:
-            raise RuntimeError("filme curto demais para cortar")
-        inicio = max(5.0, total * 0.35)
-    filtro = (
-        f"scale={LARGURA}:{ALTURA}:force_original_aspect_ratio=increase,"
-        f"crop={LARGURA}:{ALTURA},fps=30,format=yuv420p"
-    )
-    _rodar(
-        [
-            "ffmpeg", "-y", "-ss", f"{inicio:.1f}", "-i", str(origem), "-t", str(segundos),
-            "-vf", filtro, "-c:v", "libx264", "-preset", "veryfast", "-crf", "26",
-            *(["-c:a", "aac", "-b:a", "96k"] if com_som else ["-an"]),
-            "-movflags", "+faststart", str(destino),
-        ]
-    )
-    return destino
+    serie = str(pedido.get("serie") or "")
+    with tempfile.TemporaryDirectory() as pasta:
+        raiz = Path(pasta)
+        if pedido.get("link"):
+            bruto = baixar.de_url(str(pedido["link"]), raiz / "bruto.mp4")
+        else:
+            dados = posts.baixar_bytes(str(pedido.get("arquivo") or ""))
+            if not dados:
+                raise RuntimeError("não consegui trazer o bruto do cofre")
+            bruto = raiz / "bruto.mp4"; bruto.write_bytes(dados)
+        blocos = coleta.cortar_blocos(bruto, raiz / "cortes")
+        if not blocos:
+            raise RuntimeError("o corte não produziu nenhum bloco")
+        capa = coleta.capa_para(serie, raiz, bruto)
+        prontos = []
+        for bloco in blocos:
+            final = editor.finalizar_dono(bloco, str(pedido.get("roteiro") or ""), serie, capa=capa)
+            url = entrega.subir(final.read_bytes(), "mp4", "video/mp4")
+            prontos.append({"arquivo": url.rsplit("/", 1)[-1], "link": url})
+    cortes.concluir_dono(pedido["id"], prontos)
+    return {"ok": True, "corte": pedido["id"], "blocos": len(prontos), "video": prontos[0]["link"]}
 
 
 def _processar(pedido: dict) -> dict:
+    if pedido.get("tipo") == "dono":
+        return _processar_dono(pedido)
     serie, _, filme_id = (pedido.get("fonte") or "").partition(":")
     filme = cinema.filme_por_id(serie, filme_id)
     if filme is None:
         raise RuntimeError(f"fonte desconhecida: {pedido['fonte']}")
     episodio = int(pedido.get("episodio") or 1)
     with tempfile.TemporaryDirectory() as pasta:
+        pasta = Path(pasta)
         segundos = int(pedido.get("duracao") or 45)
-        url_filme, duracao = cinema.dados_do_arquivo(filme)
-        inicio = max(5.0, duracao * 0.35) if duracao > segundos + 5 else None
-        try:
-            corte = cortar_em_vertical(url_filme, Path(pasta) / "corte.mp4", segundos, inicio)
-        except RuntimeError:
-            origem = Path(pasta) / "filme.mp4"
-            cinema.baixar(filme, origem)
-            corte = cortar_em_vertical(origem, Path(pasta) / "corte.mp4", segundos)
-        narrado = narracao.narrar(
-            filme, corte, Path(pasta) / "corte-narrado.mp4", segundos,
+        bruto = coleta.corte_do_filme(filme, pasta, segundos)
+        coleta.conferir(bruto)
+        capa = coleta.capa_para(serie, pasta, bruto)
+        final = editor.finalizar_corte(
+            filme, bruto, pasta, segundos, serie,
             fio=cinema.fio(serie, episodio), fecho=cinema.fecho(serie),
-            dossie=cinema.dossie(filme, serie),
+            dossie=cinema.dossie(filme, serie), capa=capa,
         )
-        final = vinheta.aplicar(
-            narrado, serie, Path(pasta) / "corte-com-vinheta.mp4",
-            titulo=str(filme.get("titulo") or ""),
-        )
-        url = questao._subir(final.read_bytes(), "mp4", "video/mp4")
+        url = entrega.subir(final.read_bytes(), "mp4", "video/mp4")
     fio = cinema.fio(serie, episodio)
     cortes.concluir(
         pedido["id"],
@@ -143,6 +117,12 @@ def _processar(pedido: dict) -> dict:
     )
     cinema.marcar_episodio(episodio, serie)
     return {"ok": True, "corte": pedido["id"], "episodio": episodio, "video": url}
+
+
+async def _renderizar(funcao, *argumentos):
+    """Um render por vez, venha ele de qual motor vier."""
+    async with _TRAVA_RENDER:
+        return await asyncio.to_thread(funcao, *argumentos)
 
 
 @app.get("/")
@@ -207,7 +187,7 @@ async def cortar(request: Request) -> dict:
     if pedido is None:
         return {"ok": False, "erro": "pedido não está mais na fila"}
     try:
-        resultado = await asyncio.to_thread(_processar, pedido)
+        resultado = await _renderizar(_processar, pedido)
     except Exception as exc:
         cortes.falhar(pedido["id"], str(exc))
         _anotar("cortar", exc)
@@ -218,43 +198,15 @@ async def cortar(request: Request) -> dict:
 
 
 def _montar_reel(texto: dict, pedido: dict) -> str:
-    """Grava o reel aqui: o Render do bot não tem memória para isso."""
-    import musica
+    """O editor monta o reel sobre fotos e trechos existentes, aqui no motor."""
     import video
-    import vinheta
 
     if video._memoria_livre_mb() < 280:
         raise RuntimeError("memória curta no motor agora")
     with tempfile.TemporaryDirectory() as pasta:
-        arquivo = Path(pasta) / "reel.mp4"
-        if pedido.get("replica"):
-            video.montar_replica(
-                pedido.get("dados") or {}, arquivo, bool(pedido.get("voz", True)), int(pedido.get("estilo") or 0), 1
-            )
-            return questao._subir(arquivo.read_bytes(), "mp4", "video/mp4")
-        if pedido.get("piloto"):
-            video.montar_piloto(
-                str(pedido.get("serie") or ""), arquivo, bool(pedido.get("voz", True)), int(pedido.get("estilo") or 0)
-            )
-            return questao._subir(arquivo.read_bytes(), "mp4", "video/mp4")
-        video.montar(
-            texto,
-            arquivo,
-            bool(pedido.get("voz", True)),
-            int(pedido.get("estilo") or 0),
-            int(pedido.get("edicao") or 1),
-            str(pedido.get("kicker") or ""),
-            str(pedido.get("bordao") or ""),
-            str(pedido.get("serie") or ""),
-            bool(pedido.get("final")),
-        )
-        com_musica = Path(pasta) / "reel-musica.mp4"
-        try:
-            final = musica.trilha(arquivo, com_musica, abertura=vinheta.DURACAO) or arquivo
-        except Exception as exc:
-            print(f"[reel] trilha não entrou: {exc}", flush=True)
-            final = arquivo
-        return questao._subir(final.read_bytes(), "mp4", "video/mp4")
+        capa = coleta.capa_para(str(pedido.get("serie") or ""), Path(pasta))
+        final = editor.montar_reel(texto, pedido, Path(pasta), capa=capa)
+        return entrega.subir(final.read_bytes(), "mp4", "video/mp4")
 
 
 @app.post("/reel")
@@ -268,7 +220,7 @@ async def reel(request: Request) -> dict:
         if not isinstance(texto, dict) or not str(texto.get("pergunta") or "").strip():
             raise HTTPException(status_code=422, detail="sem pergunta para gravar")
     try:
-        endereco = await asyncio.to_thread(_montar_reel, texto, dados)
+        endereco = await _renderizar(_montar_reel, texto, dados)
     except Exception as exc:
         _anotar("reel", exc)
         print(f"[reel] falhou: {exc}", flush=True)
@@ -279,33 +231,32 @@ async def reel(request: Request) -> dict:
 
 def _cortar_vitrine(url: str, categoria: str, dados: dict) -> dict:
     """Baixa o vídeo de fora e devolve os cortes com capa e chamada."""
-    import baixar
     import inventario
-    import montagem
     import vitrine
 
     ideia = str(dados.get("ideia") or "").strip()
     with tempfile.TemporaryDirectory() as pasta:
-        fonte = baixar.de_url(url, Path(pasta) / "fonte.mp4")
-        duracao = _duracao(fonte)
-        if duracao < 20:
-            raise RuntimeError("vídeo curto demais para cortar")
+        fonte = coleta.fonte_de_url(url, Path(pasta))
+        duracao = coleta.duracao(fonte)
         plano = vitrine.plano(duracao, tuple(int(t) for t in dados.get("tamanhos") or (30, 15)))
         limite = int(dados.get("limite") or 0)
         if limite > 0:
             plano = plano[:limite]
+        capa = coleta.capa_para(categoria, Path(pasta), fonte)
         capa_url = ""
-        try:
-            capa_url = questao._subir(vitrine.capa("", categoria), "png", "image/png")
-        except Exception as exc:
-            print(f"[vitrine] capa não subiu: {exc}", flush=True)
+        if capa is not None:
+            try:
+                capa_url = entrega.subir(capa.read_bytes(), "jpg", "image/jpeg")
+            except Exception as exc:
+                print(f"[vitrine] capa não subiu: {exc}", flush=True)
         pecas = []
         for numero, corte in enumerate(plano, 1):
-            bruto = cortar_em_vertical(
+            bruto = coleta.cortar_em_vertical(
                 fonte, Path(pasta) / f"bruto-{numero}.mp4", corte["segundos"], corte["inicio"], com_som=True
             )
+            coleta.conferir(bruto)
             ultimo = numero == len(plano)
-            final = montagem.montar_corte(
+            final = editor.finalizar_vitrine(
                 bruto,
                 categoria,
                 corte["segundos"],
@@ -313,8 +264,9 @@ def _cortar_vitrine(url: str, categoria: str, dados: dict) -> dict:
                 ideia,
                 numero - 1,
                 ultimo,
+                capa=capa,
             )
-            endereco = questao._subir(final.read_bytes(), "mp4", "video/mp4")
+            endereco = entrega.subir(final.read_bytes(), "mp4", "video/mp4")
             peca = inventario.registrar("presente", f"{url}#{numero}", endereco, corte["segundos"])
             inventario.marcar(peca["numero"], "cortado")
             pecas.append(
@@ -340,7 +292,7 @@ async def vitrine_do_video(request: Request) -> dict:
     if not url.startswith("http"):
         raise HTTPException(status_code=422, detail="sem endereço do vídeo")
     try:
-        return await asyncio.to_thread(_cortar_vitrine, url, str(dados.get("categoria") or ""), dados)
+        return await _renderizar(_cortar_vitrine, url, str(dados.get("categoria") or ""), dados)
     except Exception as exc:
         _anotar("vitrine", exc)
         print(f"[vitrine] falhou: {exc}", flush=True)
@@ -363,7 +315,7 @@ async def trabalhar(request: Request) -> dict:
     if pedido is None:
         return {"ok": False, "erro": "pedido sumiu da fila"}
     try:
-        return await asyncio.to_thread(_processar, pedido)
+        return await _renderizar(_processar, pedido)
     except Exception as exc:
         cortes.falhar(pedido["id"], str(exc))
         return {"ok": False, "erro": str(exc)}

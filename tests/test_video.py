@@ -115,3 +115,44 @@ def test_a_cena_assina_pracinha_por_cima_do_filme():
     assert imagem.mode == "RGBA"
     assert imagem.size == (video.LARGURA, video.ALTURA)
     assert video.ASSINATURA == "Pracinha"
+
+
+def test_vinheta_fica_no_arquivo_do_destino(reel_curto, tmp_path, monkeypatch):
+    """Quem chama sobe o destino: a vinheta não pode morar num arquivo irmão."""
+    import vinheta
+
+    def aplicar(conteudo, serie, destino, titulo="", capa=None):
+        Path(destino).write_bytes(Path(conteudo).read_bytes() + b"COM-VINHETA")
+        return Path(destino)
+
+    monkeypatch.setattr(vinheta, "aplicar", aplicar)
+    destino = tmp_path / "reel.mp4"
+    retorno = video.montar(ROTEIRO, destino, voz=False, vinheta_serie="cinema")
+
+    assert retorno == destino
+    assert destino.read_bytes().endswith(b"COM-VINHETA")
+    assert not (tmp_path / "reel-vinheta.mp4").exists()
+
+
+def test_voz_do_reel_e_a_mesma_da_narracao(tmp_path, monkeypatch):
+    import asyncio
+    import sys
+    import types
+
+    visto = {}
+
+    class Comunicacao:
+        def __init__(self, texto, voz, rate=None, pitch=None):
+            visto.update(texto=texto, voz=voz, rate=rate, pitch=pitch)
+
+        async def save(self, destino):
+            Path(destino).write_bytes(b"x" * 2048)
+
+    falso = types.SimpleNamespace(Communicate=Comunicacao)
+    monkeypatch.setitem(sys.modules, "edge_tts", falso)
+    monkeypatch.delenv("VOZ_RATE", raising=False)
+    monkeypatch.delenv("VOZ_PITCH", raising=False)
+
+    assert asyncio.run(video._voz("Aqui é o Pracinha.", tmp_path / "voz.mp3"))
+    assert visto["rate"] == "+12%"
+    assert visto["pitch"] == "-8Hz"

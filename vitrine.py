@@ -12,7 +12,7 @@ import re
 
 from PIL import Image, ImageDraw
 
-import questao
+import fontes
 
 LARGURA, ALTURA = 720, 1280
 FUNDO = "#0b0d10"
@@ -284,16 +284,16 @@ def capa(titulo: str = "", categoria: str = "") -> bytes:
     desenho.rectangle([28, 28, LARGURA - 28, ALTURA - 28], outline=DESTAQUE, width=2)
 
     alto = titulo or "SALVE!"
-    fonte = questao._fonte_do_titulo(desenho, alto, LARGURA - 140, 96)
+    fonte = fontes._fonte_do_titulo(desenho, alto, LARGURA - 140, 96)
     largura = desenho.textlength(alto, font=fonte)
     desenho.text(((LARGURA - largura) / 2, meio - fonte.size * 1.2), alto, font=fonte, fill=TITULO)
 
     quem = "eu sou o Pracinha"
-    fonte_quem = questao._fonte("DejaVuSans.ttf", 44)
+    fonte_quem = fontes._fonte("DejaVuSans.ttf", 44)
     largura = desenho.textlength(quem, font=fonte_quem)
     desenho.text(((LARGURA - largura) / 2, meio - 24), quem, font=fonte_quem, fill=TITULO)
     convite = f"{categoria.upper()} · comenta {palavra(categoria)}" if categoria else f"comenta {palavra(categoria)}"
-    fonte_convite = questao._fonte("DejaVuSans.ttf", 38)
+    fonte_convite = fontes._fonte("DejaVuSans.ttf", 38)
     largura = desenho.textlength(convite, font=fonte_convite)
     desenho.text(((LARGURA - largura) / 2, meio + 40), convite, font=fonte_convite, fill=DESTAQUE)
 
@@ -332,7 +332,7 @@ def capa_animada(frase: str, destino, segundos: float = 3.0, cor: str = "") -> "
     L, A = LARGURA, ALTURA
     acento = cor or DESTAQUE
     palavras = [p for p in (frase or "SALVE!").split() if p]
-    fonte_base = questao._fonte("DejaVuSans-Bold.ttf", 96)
+    fonte_base = fontes._fonte("DejaVuSans-Bold.ttf", 96)
 
     # distribui as palavras em linhas que caibam na largura
     medida = ImageDraw.Draw(Image.new("RGB", (10, 10)))
@@ -381,7 +381,7 @@ def capa_animada(frase: str, destino, segundos: float = 3.0, cor: str = "") -> "
                     indice += 1
                     continue
                 escala = 1.0 + 0.55 * (1 - avanco) ** 3
-                fonte = questao._fonte("DejaVuSans-Bold.ttf", int(fonte_base.size * escala))
+                fonte = fontes._fonte("DejaVuSans-Bold.ttf", int(fonte_base.size * escala))
                 largura = medida.textlength(palavra, font=fonte)
                 cor_da_palavra = acento if indice == 0 else TITULO
                 desenho.text((x + (medida.textlength(palavra, font=fonte_base) - largura) / 2,
