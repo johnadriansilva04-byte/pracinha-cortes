@@ -69,7 +69,7 @@ def cortar_em_vertical(
     _rodar(
         [
             "ffmpeg", "-y", "-ss", f"{inicio:.1f}", "-i", str(origem), "-t", str(segundos),
-            "-vf", filtro, "-c:v", "libx264", "-preset", "veryfast", "-crf", "26",
+            "-vf", filtro, "-c:v", "libx264", "-preset", "medium", "-crf", "18",
             * (["-c:a", "aac", "-b:a", "96k"] if com_som else ["-an"]),
             "-movflags", "+faststart", str(destino),
         ]
