@@ -43,8 +43,8 @@ def test_reel_sobe_o_arquivo_com_vinheta(monkeypatch):
     monkeypatch.setattr(video, "montar", montar)
     monkeypatch.setattr(musica, "trilha", lambda *a, **k: None)
     monkeypatch.setattr(
-        worker_cortes.questao,
-        "_subir",
+        worker_cortes.entrega,
+        "subir",
         lambda dados, *a: subido.update(dados=dados) or "https://x.test/reel.mp4",
     )
 
@@ -92,7 +92,7 @@ def test_editor_so_comeca_depois_do_ok_da_coleta(monkeypatch):
 
     monkeypatch.setattr(worker_cortes.coleta, "corte_do_filme", corte_do_filme)
     monkeypatch.setattr(worker_cortes.editor, "finalizar_corte", finalizar)
-    monkeypatch.setattr(worker_cortes.questao, "_subir", lambda dados, *a: "https://x.test/v.mp4")
+    monkeypatch.setattr(worker_cortes.entrega, "subir", lambda dados, *a: "https://x.test/v.mp4")
     monkeypatch.setattr(worker_cortes.cortes, "concluir", lambda *a: None)
     monkeypatch.setattr(worker_cortes.cinema, "marcar_episodio", lambda *a: None)
 

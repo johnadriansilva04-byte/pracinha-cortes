@@ -25,7 +25,7 @@ import cinema
 import coleta
 import cortes
 import editor
-import questao
+import entrega
 import series
 
 app = FastAPI(title="Pracinha — cortes")
@@ -78,7 +78,7 @@ def _processar(pedido: dict) -> dict:
             fio=cinema.fio(serie, episodio), fecho=cinema.fecho(serie),
             dossie=cinema.dossie(filme, serie), capa=capa,
         )
-        url = questao._subir(final.read_bytes(), "mp4", "video/mp4")
+        url = entrega.subir(final.read_bytes(), "mp4", "video/mp4")
     fio = cinema.fio(serie, episodio)
     cortes.concluir(
         pedido["id"],
@@ -176,7 +176,7 @@ def _montar_reel(texto: dict, pedido: dict) -> str:
     with tempfile.TemporaryDirectory() as pasta:
         capa = coleta.capa_para(str(pedido.get("serie") or ""), Path(pasta))
         final = editor.montar_reel(texto, pedido, Path(pasta), capa=capa)
-        return questao._subir(final.read_bytes(), "mp4", "video/mp4")
+        return entrega.subir(final.read_bytes(), "mp4", "video/mp4")
 
 
 @app.post("/reel")
@@ -216,7 +216,7 @@ def _cortar_vitrine(url: str, categoria: str, dados: dict) -> dict:
         capa_url = ""
         if capa is not None:
             try:
-                capa_url = questao._subir(capa.read_bytes(), "jpg", "image/jpeg")
+                capa_url = entrega.subir(capa.read_bytes(), "jpg", "image/jpeg")
             except Exception as exc:
                 print(f"[vitrine] capa não subiu: {exc}", flush=True)
         pecas = []
@@ -236,7 +236,7 @@ def _cortar_vitrine(url: str, categoria: str, dados: dict) -> dict:
                 ultimo,
                 capa=capa,
             )
-            endereco = questao._subir(final.read_bytes(), "mp4", "video/mp4")
+            endereco = entrega.subir(final.read_bytes(), "mp4", "video/mp4")
             peca = inventario.registrar("presente", f"{url}#{numero}", endereco, corte["segundos"])
             inventario.marcar(peca["numero"], "cortado")
             pecas.append(
