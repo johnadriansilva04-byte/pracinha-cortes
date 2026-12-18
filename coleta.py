@@ -126,3 +126,116 @@ def trecho_de_fundo(pasta: Path, indice: int, segundos: float, semente: int, ser
             continue
         return saida
     return None
+
+
+# --- fotos de capa: primeiro a caixa do dono, depois a dos baixados ---
+
+def _fotos_registradas() -> list[dict]:
+    import posts
+
+    return posts._ler_de("fotos.json", Path("fotos.json"))
+
+
+def _caixa_da_foto(item: dict) -> str:
+    if item.get("caixa"):
+        return str(item["caixa"])
+    arquivo = str(item.get("arquivo") or "")
+    return "caixa-dos-baixados" if arquivo.startswith("caixa-dos-baixados/") else "caixa-do-dono"
+
+
+def foto_da_caixa(serie: str, pasta: Path) -> Path | None:
+    """Foto de capa que já existe: a do dono manda, a baixada é reserva."""
+    import posts
+
+    candidatas = [
+        item
+        for item in _fotos_registradas()
+        if str(item.get("serie") or "") == serie and (item.get("tipo") or "foto") == "foto"
+    ]
+    candidatas.sort(key=lambda i: 0 if _caixa_da_foto(i) == "caixa-do-dono" else 1)
+    for item in candidatas:
+        dados = posts.baixar_bytes(str(item.get("arquivo") or ""))
+        if dados:
+            destino = pasta / "capa.jpg"
+            destino.write_bytes(dados)
+            return destino
+    return None
+
+
+def _nota_do_quadro(caminho: Path) -> float:
+    """Parte boa do vídeo: clara sem estourar, com contraste e detalhe.
+
+    Quadro preto, branco, borrado ou de cartão de título perde feio aqui.
+    """
+    from PIL import Image, ImageFilter, ImageStat
+
+    try:
+        imagem = Image.open(caminho).convert("RGB")
+    except Exception:
+        return -1.0
+    cinza = imagem.convert("L")
+    brilho, contraste = ImageStat.Stat(cinza).mean[0], ImageStat.Stat(cinza).stddev[0]
+    if brilho < 25 or brilho > 235:
+        return -1.0
+    bordas = cinza.filter(ImageFilter.FIND_EDGES)
+    detalhe = ImageStat.Stat(bordas).mean[0]
+    cor = sum(ImageStat.Stat(imagem).stddev) / 3
+    luz_ideal = 1 - abs(brilho - 128) / 128
+    return contraste * 1.5 + detalhe * 4 + cor + luz_ideal * 30
+
+
+def extrair_foto_boa(video: Path, pasta: Path, serie: str = "") -> Path | None:
+    """Sem foto na caixa: tira a capa de uma parte boa do próprio vídeo."""
+    total = duracao(video)
+    if total < 3:
+        return None
+    candidatos = []
+    for fracao in (0.15, 0.3, 0.45, 0.6, 0.75, 0.9):
+        quadro = pasta / f"quadro-{int(fracao * 100)}.jpg"
+        try:
+            _rodar(
+                [
+                    "ffmpeg", "-y", "-ss", f"{total * fracao:.2f}", "-i", str(video),
+                    "-frames:v", "1", "-vf",
+                    f"scale={LARGURA}:{ALTURA}:force_original_aspect_ratio=increase,crop={LARGURA}:{ALTURA}",
+                    "-q:v", "3", str(quadro),
+                ]
+            )
+        except RuntimeError:
+            continue
+        if quadro.exists() and quadro.stat().st_size:
+            candidatos.append((_nota_do_quadro(quadro), quadro))
+    if not candidatos:
+        return None
+    nota, melhor = max(candidatos, key=lambda par: par[0])
+    if nota < 0:
+        return None
+    capa = pasta / "capa.jpg"
+    melhor.replace(capa)
+    _guardar_foto_baixada(capa, serie)
+    return capa
+
+
+def _guardar_foto_baixada(capa: Path, serie: str) -> None:
+    """A foto tirada do vídeo entra na caixa dos baixados, para a próxima vez."""
+    if not serie:
+        return
+    import uuid
+
+    import posts
+
+    objeto = f"caixa-dos-baixados/{serie}/fotos/{uuid.uuid4().hex[:10]}.jpg"
+    if not posts.subir_bytes(objeto, capa.read_bytes(), "image/jpeg"):
+        return
+    itens = _fotos_registradas()
+    itens.append(
+        {"arquivo": objeto, "serie": serie, "tipo": "foto", "caixa": "caixa-dos-baixados", "origem": "quadro-do-video"}
+    )
+    posts._gravar_em("fotos.json", Path("fotos.json"), itens)
+
+
+def capa_para(serie: str, pasta: Path, video: Path | None = None) -> Path | None:
+    """A capa é foto que já existe; sem foto, sai de uma parte boa do vídeo."""
+    return foto_da_caixa(serie, pasta) or (
+        extrair_foto_boa(video, pasta, serie) if video is not None else None
+    )

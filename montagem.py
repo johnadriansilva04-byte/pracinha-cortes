@@ -68,11 +68,13 @@ def montar_corte(
     ideia: str = "",
     indice: int = 0,
     venda: bool = False,
+    capa: Path | None = None,
 ) -> Path:
-    """Corte completo: capa, corpo e chamada falada, com a ideia do doutor na narração."""
+    """Corte completo: foto de capa, corpo e chamada falada."""
     with tempfile.TemporaryDirectory() as pasta:
-        cartao = Path(pasta) / "capa.png"
-        cartao.write_bytes(vitrine.capa("", categoria))
+        cartao = Path(capa) if capa is not None and Path(capa).exists() else Path(pasta) / "capa.png"
+        if cartao.parent == Path(pasta):
+            cartao.write_bytes(vitrine.capa("", categoria))
         com_capa(video, cartao, Path(pasta) / "com-capa.mp4")
         texto = vitrine.roteiro(segundos, indice, categoria, ideia, venda)
         final = com_narracao(Path(pasta) / "com-capa.mp4", texto, destino)

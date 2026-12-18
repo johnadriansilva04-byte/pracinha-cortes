@@ -21,6 +21,7 @@ def finalizar_corte(
     fio: str = "",
     fecho: str = "",
     dossie: dict | None = None,
+    capa: Path | None = None,
 ) -> Path:
     """Corte bruto + narração com legenda + vinheta = episódio pronto."""
     narrado = narracao.narrar(
@@ -29,7 +30,7 @@ def finalizar_corte(
     )
     return vinheta.aplicar(
         narrado, serie, pasta / "corte-com-vinheta.mp4",
-        titulo=str(filme.get("titulo") or ""),
+        titulo=str(filme.get("titulo") or ""), capa=capa,
     )
 
 
@@ -41,12 +42,13 @@ def finalizar_vitrine(
     ideia: str = "",
     indice: int = 0,
     ultimo: bool = False,
+    capa: Path | None = None,
 ) -> Path:
-    """Corte bruto da vitrine + capa + chamada falada."""
-    return montagem.montar_corte(bruto, categoria, segundos, destino, ideia, indice, ultimo)
+    """Corte bruto da vitrine + foto de capa + chamada falada."""
+    return montagem.montar_corte(bruto, categoria, segundos, destino, ideia, indice, ultimo, capa=capa)
 
 
-def montar_reel(texto: dict, pedido: dict, pasta: Path) -> Path:
+def montar_reel(texto: dict, pedido: dict, pasta: Path, capa: Path | None = None) -> Path:
     """Edita o episódio sobre fotos e trechos existentes: cenas, voz e trilha."""
     import musica
     import video
@@ -74,6 +76,7 @@ def montar_reel(texto: dict, pedido: dict, pasta: Path) -> Path:
         str(pedido.get("bordao") or ""),
         str(pedido.get("serie") or ""),
         bool(pedido.get("final")),
+        capa=capa,
     )
     com_musica = pasta / "reel-musica.mp4"
     try:

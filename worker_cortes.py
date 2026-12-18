@@ -72,10 +72,11 @@ def _processar(pedido: dict) -> dict:
         segundos = int(pedido.get("duracao") or 45)
         bruto = coleta.corte_do_filme(filme, pasta, segundos)
         coleta.conferir(bruto)
+        capa = coleta.capa_para(serie, pasta, bruto)
         final = editor.finalizar_corte(
             filme, bruto, pasta, segundos, serie,
             fio=cinema.fio(serie, episodio), fecho=cinema.fecho(serie),
-            dossie=cinema.dossie(filme, serie),
+            dossie=cinema.dossie(filme, serie), capa=capa,
         )
         url = questao._subir(final.read_bytes(), "mp4", "video/mp4")
     fio = cinema.fio(serie, episodio)
@@ -173,7 +174,8 @@ def _montar_reel(texto: dict, pedido: dict) -> str:
     if video._memoria_livre_mb() < 280:
         raise RuntimeError("memória curta no motor agora")
     with tempfile.TemporaryDirectory() as pasta:
-        final = editor.montar_reel(texto, pedido, Path(pasta))
+        capa = coleta.capa_para(str(pedido.get("serie") or ""), Path(pasta))
+        final = editor.montar_reel(texto, pedido, Path(pasta), capa=capa)
         return questao._subir(final.read_bytes(), "mp4", "video/mp4")
 
 
@@ -210,11 +212,13 @@ def _cortar_vitrine(url: str, categoria: str, dados: dict) -> dict:
         limite = int(dados.get("limite") or 0)
         if limite > 0:
             plano = plano[:limite]
+        capa = coleta.capa_para(categoria, Path(pasta), fonte)
         capa_url = ""
-        try:
-            capa_url = questao._subir(vitrine.capa("", categoria), "png", "image/png")
-        except Exception as exc:
-            print(f"[vitrine] capa não subiu: {exc}", flush=True)
+        if capa is not None:
+            try:
+                capa_url = questao._subir(capa.read_bytes(), "jpg", "image/jpeg")
+            except Exception as exc:
+                print(f"[vitrine] capa não subiu: {exc}", flush=True)
         pecas = []
         for numero, corte in enumerate(plano, 1):
             bruto = coleta.cortar_em_vertical(
@@ -230,6 +234,7 @@ def _cortar_vitrine(url: str, categoria: str, dados: dict) -> dict:
                 ideia,
                 numero - 1,
                 ultimo,
+                capa=capa,
             )
             endereco = questao._subir(final.read_bytes(), "mp4", "video/mp4")
             peca = inventario.registrar("presente", f"{url}#{numero}", endereco, corte["segundos"])

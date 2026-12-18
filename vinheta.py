@@ -195,10 +195,36 @@ def gerar(serie: str, pasta: Path | None = None, semente: int = 0, titulo: str =
     return destino
 
 
-def aplicar(conteudo: Path, serie: str, destino: Path, titulo: str = "") -> Path:
-    """Põe a vinheta na frente do vídeo; se o vídeo tem voz, entra silêncio no mesmo tamanho."""
-    semente = int(hashlib.md5(conteudo.read_bytes()[:2_000_000]).hexdigest()[:6], 16)
-    vinheta = gerar(serie, semente=semente, titulo=titulo)
+def gerar_com_foto(foto: Path, pasta: Path | None = None) -> Path:
+    """Capa é a foto da caixa, inteira e sem texto gerado por cima."""
+    pasta = pasta or Path(tempfile.gettempdir()) / "vinhetas"
+    pasta.mkdir(parents=True, exist_ok=True)
+    destino = pasta / f"capa-{hashlib.md5(foto.read_bytes()).hexdigest()[:12]}.mp4"
+    if destino.exists():
+        return destino
+    quadros = int(DURACAO * FPS)
+    _rodar(
+        [
+            "-loop", "1", "-i", str(foto), "-t", f"{DURACAO}",
+            "-vf",
+            f"scale={LARGURA}:{ALTURA}:force_original_aspect_ratio=increase,crop={LARGURA}:{ALTURA},"
+            f"zoompan=z='min(zoom+0.0008,1.08)':d={quadros}:s={LARGURA}x{ALTURA}:fps={FPS},"
+            "fade=t=in:st=0:d=0.35,fade=t=out:st=2.3:d=0.5,format=yuv420p",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "24", str(destino),
+        ]
+    )
+    return destino
+
+
+def aplicar(
+    conteudo: Path, serie: str, destino: Path, titulo: str = "", capa: Path | None = None
+) -> Path:
+    """Põe a abertura na frente do vídeo: foto da caixa, se tiver; senão a arte da série."""
+    if capa is not None and Path(capa).exists():
+        vinheta = gerar_com_foto(Path(capa))
+    else:
+        semente = int(hashlib.md5(conteudo.read_bytes()[:2_000_000]).hexdigest()[:6], 16)
+        vinheta = gerar(serie, semente=semente, titulo=titulo)
     tem_audio = bool(_duracao_audio(conteudo))
     if tem_audio:
         _rodar(

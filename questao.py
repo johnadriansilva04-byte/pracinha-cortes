@@ -1,5 +1,7 @@
 """A Questão do Dia: pega a notícia, formula a pergunta e desenha o card."""
 
+import asyncio
+import concurrent.futures
 import io
 import json
 import os
@@ -194,11 +196,56 @@ async def _material(tema: str) -> str:
         return ""
 
 
-async def _pedir(modelo, nome: str, conversa: list[dict]) -> dict:
+_ESPERA_ATE = 0.0
+
+
+def em_espera() -> bool:
+    """O provedor bateu no limite: não adianta insistir a cada tique."""
+    return time.time() < _ESPERA_ATE
+
+
+def _limite(exc: Exception) -> bool:
+    texto = f"{type(exc).__name__} {exc}".lower()
+    return "429" in texto or "ratelimit" in texto or "rate limit" in texto
+
+
+_ATE_RESERVA = 0.0
+
+
+async def _chamar(modelo, nome: str, conversa: list[dict]) -> dict:
     resposta = await modelo.chat.completions.create(
-        model=nome, temperature=0.7, max_tokens=700, messages=conversa
+        model=nome, temperature=0.7, max_tokens=1100, messages=conversa
     )
     return _ler_json(resposta.choices[0].message.content or "")
+
+
+async def _pedir(modelo, nome: str, conversa: list[dict]) -> dict:
+    global _ESPERA_ATE, _ATE_RESERVA
+
+    outro = brain.reserva()
+    if outro and time.time() < _ATE_RESERVA:
+        return await _chamar(outro[0], outro[1], conversa)
+
+    espera = 15
+    for tentativa in range(3):
+        try:
+            return await _chamar(modelo, nome, conversa)
+        except Exception as exc:
+            if not _limite(exc):
+                raise
+            if tentativa == 2:
+                if outro:
+                    print("[roteiro] cota estourada: entro com a conta de reserva", flush=True)
+                    _ATE_RESERVA = time.time() + 600
+                    return await _chamar(outro[0], outro[1], conversa)
+                _ESPERA_ATE = time.time() + 600
+                raise RuntimeError(
+                    "cota do modelo estourada (429): volto em dez minutos"
+                ) from exc
+            print(f"[roteiro] limite do modelo: espero {espera}s e tento de novo", flush=True)
+            await asyncio.sleep(espera)
+            espera *= 2
+    raise RuntimeError("o modelo não devolveu pergunta")
 
 
 def _corrigir(conversa: list[dict], dados: dict, recado: str) -> list[dict]:
@@ -209,6 +256,26 @@ def _corrigir(conversa: list[dict], dados: dict, recado: str) -> list[dict]:
         {"role": "assistant", "content": json.dumps(dados, ensure_ascii=False)},
         {"role": "user", "content": recado},
     ]
+
+
+async def _revisar(modelo, nome: str, conversa: list[dict], dados: dict) -> dict:
+    """Segunda passada: o editor cobra gancho, tese, virada e fecho antes de publicar."""
+    if os.environ.get("ROTEIRO_REVISAO", "1") != "1":
+        return dados
+    recado = (
+        "Você é o editor de mesa. Leia o roteiro abaixo e devolva o JSON inteiro melhorado, "
+        "com as mesmas chaves e os mesmos fatos: gancho nos primeiros três segundos, uma tese "
+        "clara, uma virada e fecho com pergunta olhando para a frente. Corte o que não trabalha. "
+        "Não invente número, data ou nome.\n\n" + json.dumps(dados, ensure_ascii=False)
+    )
+    try:
+        revisado = await _pedir(modelo, nome, _corrigir(conversa, dados, recado))
+    except Exception as exc:
+        print(f"[roteiro] revisão não saiu: {exc}", flush=True)
+        return dados
+    if not revisado.get("pergunta") or not (revisado.get("legenda") or revisado.get("historia")):
+        return dados
+    return revisado
 
 
 async def _formular(noticia: dict, serie: str = "questao", hora: str = "") -> dict:
@@ -233,6 +300,15 @@ async def _formular(noticia: dict, serie: str = "questao", hora: str = "") -> di
     fio = arco.contexto(hora, serie)
     if fio:
         pedido = f"{pedido}\n\n{fio}"
+    if serie == "maquinas":
+        try:
+            import maquinas
+
+            lembranca = maquinas.contexto()
+        except Exception:
+            lembranca = ""
+        if lembranca:
+            pedido = f"{pedido}\n\n{lembranca}"
     conversa = [
         {"role": "system", "content": series.dados(serie)["instrucao"] + "\n\n" + voz.VOZ},
         {"role": "user", "content": pedido},
@@ -260,7 +336,17 @@ async def _formular(noticia: dict, serie: str = "questao", hora: str = "") -> di
             "quantos, quando, onde, quem assinou. Devolva o JSON inteiro."
         )))
         historia = _historia(dados.get("historia")) or historia
+    if serie == "maquinas":
+        dados = await _revisar(modelo, nome, conversa, dados)
+        historia = _historia(dados.get("historia")) or historia
     pergunta = _limpar(dados.get("pergunta", ""))
+    if not pergunta:
+        # o modelo às vezes devolve prosa ou JSON cortado: cobra uma vez, só o JSON
+        dados = await _pedir(modelo, nome, _corrigir(conversa, dados, (
+            "Devolva SÓ o JSON, sem texto em volta, com as chaves \"pergunta\", \"legenda\", "
+            "\"historia\" (lista de cinco frases) e \"dica\". A pergunta olha para a frente."
+        )))
+        pergunta = _limpar(dados.get("pergunta", ""))
     legenda = (dados.get("legenda") or "").strip()
     if not pergunta:
         raise RuntimeError("o modelo não devolveu pergunta")
@@ -338,9 +424,16 @@ def _cabecalho(kicker: str, edicao: int) -> str:
 
 
 def _card(
-    pergunta: str, kicker: str = KICKER, estilo: int = 0, edicao: int | None = None, rodape: str = RODAPE
+    pergunta: str,
+    kicker: str = KICKER,
+    estilo: int = 0,
+    edicao: int | None = None,
+    rodape: str = RODAPE,
+    serie: str = "",
+    tema: str = "",
 ) -> bytes:
     titulo = _cabecalho(kicker, _edicao() if edicao is None else edicao)
+    # capa é foto da caixa, não arte gerada: o card cai no desenho da série
     nome = ESTILOS[estilo % len(ESTILOS)]
     if nome == "papel":
         return _card_papel(pergunta, titulo, rodape)
@@ -483,8 +576,69 @@ def _subir(png: bytes, extensao: str = "png", tipo: str = "image/png") -> str:
     return f"{url}/storage/v1/object/public/posts/{nome}"
 
 
+def _montar_e_subir(texto: dict, serie: str, estilo: int, edicao: int, final: bool) -> str:
+    import tempfile
+
+    import video
+
+    with tempfile.TemporaryDirectory() as pasta:
+        destino = Path(pasta) / "reel.mp4"
+        video.montar(
+            texto,
+            destino,
+            voz=True,
+            estilo=estilo,
+            edicao=edicao,
+            kicker=series.dados(serie)["kicker"] if serie else KICKER,
+            bordao=series.bordao(serie) if serie else RODAPE,
+            vinheta_serie=serie,
+            final=final,
+        )
+        return _subir(destino.read_bytes(), "mp4", "video/mp4")
+
+
+def montar_aqui(texto: dict, serie: str = "", estilo: int = 0, edicao: int = 1, final: bool = False) -> str:
+    """O reel: com motor configurado, quem monta é o motor — aqui não roda ffmpeg.
+
+    `video.montar` chama `asyncio.run` por dentro, então nunca pode rodar na
+    linha do laço: num pedido assíncrono a montagem vai para uma linha própria.
+    """
+    if _tem_motor():
+        return _reel_do_motor(texto, serie, estilo, edicao, final)
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return _montar_e_subir(texto, serie, estilo, edicao, final)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as linha:
+        return linha.submit(_montar_e_subir, texto, serie, estilo, edicao, final).result()
+
+
+_UM_POR_VEZ = asyncio.Lock()
+# O motor é uma instância só: dois trabalhos pesados ao mesmo tempo derrubam ele
+MOTOR = asyncio.Lock()
+
+# O que a forja está fazendo agora: o painel lê isto para dizer onde travou.
+ESTADO: dict = {"etapa": "parada", "serie": "", "desde": 0.0, "erro": ""}
+
+
 async def gerar(com_video: bool = False, serie: str = "questao", hora: str = "") -> dict:
-    """Monta um card da série sem agendar: devolve imagem (ou vídeo), pergunta e legenda."""
+    """Monta um card da série sem agendar: devolve imagem (ou vídeo), pergunta e legenda.
+
+    Um episódio por vez: dois ffmpeg ao mesmo tempo estouram a memória da instância.
+    """
+    ESTADO.update(etapa="esperando a vez", serie=serie, desde=time.time(), erro="")
+    async with _UM_POR_VEZ:
+        ESTADO.update(etapa="roteiro", desde=time.time())
+        try:
+            pronto = await _gerar(com_video=com_video, serie=serie, hora=hora)
+        except Exception as exc:
+            ESTADO.update(etapa="erro", erro=f"{type(exc).__name__}: {exc}")
+            raise
+        ESTADO.update(etapa="pronto", desde=time.time())
+        return pronto
+
+
+async def _gerar(com_video: bool = False, serie: str = "questao", hora: str = "") -> dict:
     noticia = _escolher_noticia()
     if noticia is None:
         raise RuntimeError("nenhuma notícia nova nos feeds")
@@ -494,17 +648,37 @@ async def gerar(com_video: bool = False, serie: str = "questao", hora: str = "")
     kicker = series.dados(serie)["kicker"]
     url = ""
     if com_video:
+        ESTADO["etapa"] = "video"
         try:
             url = await _video_no_motor(texto, estilo, edicao, kicker, series.bordao(serie), serie)
         except Exception as exc:
             print(f"[video] o motor não gravou o reel: {exc}", flush=True)
+    if not url and _tem_motor():
+        # com motor configurado, renderizar aqui estoura os 512 MB e mata o bot:
+        # a vaga fica para a próxima volta, que é barata
+        raise RuntimeError("o motor não entregou o reel agora; tento na próxima volta")
     if not url:
-        if com_video:
-            # card no lugar do vídeo é post de texto disfarçado: melhor não publicar
-            raise RuntimeError("o motor não entregou o vídeo; nada foi publicado")
-        png = _card(texto["pergunta"], kicker=kicker, estilo=estilo, edicao=edicao)
-        url = _subir(png)
+        # card é proibido: o reel é montado aqui mesmo, com o mesmo texto
+        try:
+            url = await _video(texto, estilo, edicao, kicker, series.bordao(serie), serie)
+        except Exception as exc:
+            raise RuntimeError(f"nem o motor nem o vídeo daqui entregaram: {exc}") from exc
     _marcar_usado(noticia["link"])
+    if serie == "maquinas":
+        try:
+            import maquinas
+
+            maquinas.anotar(
+                time.strftime("%Y-%m-%d"),
+                series.episodio_do_dia(serie),
+                noticia["titulo"],
+                noticia["link"],
+                noticia["fonte"],
+                texto.get("dica") or texto.get("fato") or texto["pergunta"],
+                texto["pergunta"],
+            )
+        except Exception as exc:
+            print(f"[maquinas] memória não gravou: {exc}", flush=True)
     legenda = texto["legenda"] or texto["pergunta"]
     cta = series.dados(serie)["cta"]
     if cta and cta not in legenda:
@@ -526,6 +700,9 @@ def _video_so_no_worker() -> bool:
 
 async def _com_trilha(url: str) -> str:
     """Reel do motor volta sem música: a trilha entra aqui, com a curva da casa."""
+    if _tem_motor():
+        # o motor já devolve o reel com a trilha; aqui não se mexe em vídeo
+        return url
     import asyncio
     import tempfile
     from pathlib import Path
@@ -567,6 +744,9 @@ async def _video_no_motor(
     """Quem grava é o serviço de cortes; aqui só se pede e se recebe o endereço."""
     import httpx
 
+    if not (os.environ.get("CORTES_URL") or "").strip():
+        raise RuntimeError("sem CORTES_URL: o bot não monta vídeo")
+
     endereco = (os.environ.get("CORTES_URL") or "").strip().rstrip("/")
     chave = (os.environ.get("CORTES_CHAVE") or os.environ.get("PAINEL_SENHA") or "").strip()
     if not (endereco and chave):
@@ -582,14 +762,113 @@ async def _video_no_motor(
         "final": final,
         "piloto": piloto,
     }
-    async with httpx.AsyncClient(timeout=600) as http:
-        resposta = await http.post(f"{endereco}/reel", json=pedido)
-    if resposta.status_code >= 300:
-        raise RuntimeError(f"motor recusou: {resposta.status_code} {resposta.text[:120]}")
-    dados = resposta.json()
-    if not dados.get("ok") or not dados.get("video"):
-        raise RuntimeError(dados.get("erro") or "motor não devolveu vídeo")
-    return await _com_trilha(dados["video"])
+    erro = ""
+    video_pronto = ""
+    async with MOTOR:
+        async with httpx.AsyncClient(timeout=600) as http:
+            for endereco in _motores():
+                try:
+                    resposta = await http.post(f"{endereco}/reel", json=pedido)
+                except Exception as exc:
+                    erro = f"{endereco}: {exc}"
+                    continue
+                if resposta.status_code >= 300:
+                    erro = f"{endereco}: {resposta.status_code} {resposta.text[:80]}"
+                    continue
+                dados = resposta.json()
+                if dados.get("ok") and dados.get("video"):
+                    video_pronto = dados["video"]
+                    break
+                erro = dados.get("erro") or "motor não devolveu vídeo"
+    if not video_pronto:
+        raise RuntimeError(f"motor não entregou o reel ({erro})")
+    return await _com_trilha(video_pronto)
+
+
+MOTOR_PADRAO = "https://pracinha-cortes.onrender.com"
+
+
+def _tem_motor() -> bool:
+    """Com chave ou endereço de motor, quem grava é o motor: o bot não tem memória para isso."""
+    return bool((os.environ.get("CORTES_URL") or "").strip() or (os.environ.get("CORTES_CHAVE") or "").strip())
+
+
+def _motores() -> list[str]:
+    """O endereço configurado e, atrás dele, o motor do Render.
+
+    O motor do Modal já saiu do ar sem avisar ("workspace is disabled") e o bot ficou
+    pedindo reel a um endereço morto; a segunda opção mantém a fila andando.
+    """
+    vistos: set[str] = set()
+    saida: list[str] = []
+    for endereco in ((os.environ.get("CORTES_URL") or "").strip().rstrip("/"), MOTOR_PADRAO):
+        if endereco and endereco not in vistos:
+            vistos.add(endereco)
+            saida.append(endereco)
+    return saida
+
+
+def _reel_do_motor(texto: dict, serie: str, estilo: int, edicao: int, final: bool) -> str:
+    """Pedido síncrono ao motor: o bot só espera o endereço, não grava nada."""
+    import httpx
+
+    endereco = (os.environ.get("CORTES_URL") or "").strip().rstrip("/")
+    chave = (os.environ.get("CORTES_CHAVE") or os.environ.get("PAINEL_SENHA") or "").strip()
+    if not (endereco and chave):
+        raise RuntimeError("sem CORTES_URL/CORTES_CHAVE")
+    pedido = {
+        "chave": chave,
+        "texto": texto,
+        "estilo": estilo,
+        "edicao": edicao,
+        "kicker": (series.dados(serie) or {}).get("kicker") or KICKER if serie else KICKER,
+        "bordao": series.bordao(serie) if serie else "",
+        "serie": serie,
+        "final": final,
+    }
+    erro = ""
+    for endereco in _motores():
+        try:
+            resposta = httpx.post(f"{endereco}/reel", json=pedido, timeout=900)
+        except Exception as exc:
+            erro = f"{endereco}: {exc}"
+            continue
+        if resposta.status_code >= 300:
+            erro = f"{endereco}: {resposta.status_code} {resposta.text[:80]}"
+            continue
+        dados = resposta.json()
+        if dados.get("ok") and dados.get("video"):
+            return dados["video"]
+        erro = dados.get("erro") or "motor não devolveu vídeo"
+    raise RuntimeError(f"motor não entregou o reel ({erro})")
+
+
+async def _replica_no_motor(dados: dict, estilo: int) -> str:
+    """A réplica é gravada no motor, com o mesmo desenho de cena do episódio."""
+    import httpx
+
+    endereco = (os.environ.get("CORTES_URL") or "").strip().rstrip("/")
+    chave = (os.environ.get("CORTES_CHAVE") or os.environ.get("PAINEL_SENHA") or "").strip()
+    if not (endereco and chave):
+        raise RuntimeError("sem CORTES_URL/CORTES_CHAVE")
+    pedido = {"chave": chave, "replica": True, "dados": dados, "estilo": estilo, "serie": "replica"}
+    erro = ""
+    async with MOTOR:
+        async with httpx.AsyncClient(timeout=900) as http:
+            for endereco in _motores():
+                try:
+                    resposta = await http.post(f"{endereco}/reel", json=pedido)
+                except Exception as exc:
+                    erro = f"{endereco}: {exc}"
+                    continue
+                if resposta.status_code >= 300:
+                    erro = f"{endereco}: {resposta.status_code} {resposta.text[:80]}"
+                    continue
+                corpo = resposta.json()
+                if corpo.get("ok") and corpo.get("video"):
+                    return corpo["video"]
+                erro = corpo.get("erro") or "motor não devolveu vídeo"
+    raise RuntimeError(f"motor não entregou a réplica ({erro})")
 
 
 async def _video(
@@ -633,6 +912,10 @@ async def _video_piloto(serie: str, estilo: int = 0) -> str:
     from pathlib import Path
 
     import video
+
+    if (os.environ.get("CORTES_URL") or "").strip():
+        kicker = (series.dados(serie) or {}).get("kicker") or KICKER
+        return await _video_no_motor({}, estilo, 1, kicker, "", serie, piloto=True)
 
     with tempfile.TemporaryDirectory() as pasta:
         arquivo = Path(pasta) / "piloto.mp4"
@@ -705,10 +988,13 @@ async def do_replica(quando: str | None = None) -> dict | None:
     material = await _material(desafio["texto"][:120])
     dados = await _formular_replica(desafio, material)
     estilo = len(posts.publicados()) % len(ESTILOS)
-    with tempfile.TemporaryDirectory() as pasta:
-        arquivo = Path(pasta) / "replica.mp4"
-        await asyncio.to_thread(video.montar_replica, dados, arquivo, True, estilo, 1)
-        url = _subir(arquivo.read_bytes(), "mp4", "video/mp4")
+    if (os.environ.get("CORTES_URL") or "").strip():
+        url = await _replica_no_motor(dados, estilo)
+    else:
+        with tempfile.TemporaryDirectory() as pasta:
+            arquivo = Path(pasta) / "replica.mp4"
+            await asyncio.to_thread(video.montar_replica, dados, arquivo, True, estilo, 1)
+            url = _subir(arquivo.read_bytes(), "mp4", "video/mp4")
     legenda = dados.get("legenda") or "\n".join(
         [f"@{desafio['autor']} me contestou.", dados.get("pergunta") or "", series.dados("replica")["cta"]]
     )
@@ -717,10 +1003,10 @@ async def do_replica(quando: str | None = None) -> dict | None:
     return {"post": post, "imagem": url, "desafio": desafio, "dados": dados}
 
 
-async def do_piloto(serie: str) -> dict | None:
-    """Primeiro post da série: explica o que ela é antes da história começar."""
-    slot = series.dados(serie)["horario"]
-    alvo = quando_da_serie(serie, hora=slot)
+async def do_piloto(serie: str, quando: str | None = None, hora: str | None = None) -> dict | None:
+    """Primeiro post da temporada: explica a série antes da história começar."""
+    slot = hora or series.dados(serie)["horario"]
+    alvo = quando or quando_da_serie(serie, hora=slot)
     if alvo is None:
         return None
     piloto = series.piloto(serie)
@@ -738,10 +1024,12 @@ async def do_piloto(serie: str) -> dict | None:
             estilo=len(posts.publicados()) % len(ESTILOS),
             edicao=0,
             rodape=series.bordao(serie),
+            serie=serie,
+            tema=piloto["titulo"],
         )
         url = _subir(png)
     item = posts.agendar(url, legenda, alvo, serie=serie)
-    _anotar_dia(slot, posts._agora().date().isoformat(), serie)
+    _anotar_dia(slot, str(alvo)[:10], serie)
     return {"serie": serie, "imagem": url, "legenda": legenda, "post": item}
 
 
@@ -773,10 +1061,11 @@ async def gerar_e_agendar(
     if com_video is None:
         com_video = series.dados(serie)["video"]
     slot = hora or series.dados(serie)["horario"]
+    alvo = quando or quando_da_serie(serie, hora=slot)
     pronto = await gerar(com_video=com_video, serie=serie, hora=slot)
-    item = posts.agendar(pronto["imagem"], pronto["legenda"], quando or quando_da_serie(serie, hora=slot), serie=serie)
+    item = posts.agendar(pronto["imagem"], pronto["legenda"], alvo, serie=serie)
     dados = _memoria()
-    dados[f"ultimo_dia:{serie}:{slot}"] = posts._agora().date().isoformat()
+    dados[f"ultimo_dia:{serie}:{slot}"] = str(alvo or posts._agora())[:10]
     _guardar_memoria(dados)
     return {**pronto, "post": item}
 
@@ -787,31 +1076,44 @@ async def do_dia(
     """Um episódio por slot, por dia: se o slot de hoje já saiu, não repete."""
     hoje = posts._agora().date().isoformat()
     slot = hora or series.dados(serie)["horario"]
+    # temporada é de dez episódios: sem total definido, o décimo fecha a conta
+    # (a Voz das Máquinas é eterna e não fecha temporada)
+    eterna = bool(series.dados(serie).get("eterna"))
+    if not eterna and not temporada.total(serie) and temporada.proximo_episodio(serie) > series.EPISODIOS:
+        temporada.definir_total(serie, series.EPISODIOS)
+    if not eterna and temporada.acabou(serie):
+        # o horário não fica vazio nem muda de dono: a mesma série abre
+        # temporada nova, com tema novo, começando pelo piloto
+        nova = rodizio.assumir(serie)
+        return await do_piloto(nova, quando=quando, hora=slot) if nova else None
     if serie in cinema.OBJETOS:
         return await do_dia_cinema(serie, quando, hora=slot)
-    if temporada.acabou(serie):
-        # o horário não fica vazio: a próxima da fila assume com o piloto dela
-        nova = rodizio.assumir(serie)
-        return await do_piloto(nova) if nova else None
-    if _memoria().get(f"ultimo_dia:{serie}:{slot}") == hoje:
+    alvo = quando or quando_da_serie(serie, hora=slot)
+    # a marca é o dia de publicação, não o dia em que a esteira rodou: senão o
+    # episódio de hoje bloqueia o de amanhã e o estoque nunca enche
+    if _memoria().get(f"ultimo_dia:{serie}:{slot}") == (str(alvo)[:10] if alvo else hoje):
         return None
     if temporada.guardados(serie):
         # temporada planejada: o dia continua a história do episódio anterior
-        return (await gerar_temporada(serie, 1, com_video=com_video, hora=slot))[0]
-    return await gerar_e_agendar(quando, com_video=com_video, serie=serie, hora=slot)
+        return (await gerar_temporada(serie, 1, com_video=com_video, hora=slot, quando=alvo))[0]
+    return await gerar_e_agendar(alvo, com_video=com_video, serie=serie, hora=slot)
 
 
 async def _pedir_corte(pedido: dict) -> None:
     """Chama o serviço de corte, que vive em outro Render e tem memória para renderizar."""
-    endereco = (os.environ.get("CORTES_URL") or "").strip().rstrip("/")
     chave = (os.environ.get("CORTES_CHAVE") or os.environ.get("PAINEL_SENHA") or "").strip()
-    if not (endereco and chave):
+    if not chave:
         return
-    try:
-        async with httpx.AsyncClient(timeout=10) as http:
-            await http.post(f"{endereco}/cortar", json={"id": pedido["id"], "chave": chave})
-    except Exception as exc:
-        print(f"[cinema] serviço de corte não respondeu: {exc}", flush=True)
+    # o corte do filme leva minutos (frio o motor leva mais): 10 s só dava timeout
+    for endereco in _motores():
+        try:
+            async with httpx.AsyncClient(timeout=900) as http:
+                resposta = await http.post(f"{endereco}/cortar", json={"id": pedido["id"], "chave": chave})
+            if resposta.status_code < 300:
+                return
+            print(f"[cinema] {endereco} não cortou: {resposta.status_code}", flush=True)
+        except Exception as exc:
+            print(f"[cinema] {endereco} não respondeu: {exc}", flush=True)
 
 
 def trocar_cards_por_cortes() -> dict | None:
@@ -852,7 +1154,7 @@ async def do_dia_cinema(serie: str = "cinema", quando: str | None = None, hora: 
     """Sai o próximo episódio da temporada de arquivo, na ordem (Cinema de Arquivo ou Brasil)."""
     slot = hora or series.dados(serie)["horario"]
     hoje = posts._agora().date().isoformat()
-    alvo = quando_da_serie(serie, hora=slot)
+    alvo = quando or quando_da_serie(serie, hora=slot)
     if alvo is None:
         return None
 
@@ -860,7 +1162,7 @@ async def do_dia_cinema(serie: str = "cinema", quando: str | None = None, hora: 
     if trocado:
         return trocado
 
-    if _memoria().get(f"ultimo_dia:{serie}:{slot}") == hoje:
+    if _memoria().get(f"ultimo_dia:{serie}:{slot}") == alvo[:10]:
         return None
     if any(item.get("serie") == serie and (item.get("quando") or "")[:10] == alvo[:10] for item in posts.listar()):
         return None
@@ -881,29 +1183,34 @@ async def do_dia_cinema(serie: str = "cinema", quando: str | None = None, hora: 
         item = posts.agendar(pronto["imagem"], pronto["legenda"], alvo, serie=serie)
         cortes.marcar_publicado(pronto["id"])
         cinema.marcar_episodio(episodio, serie)
-        _anotar_dia(slot, hoje, serie)
+        _anotar_dia(slot, alvo[:10], serie)
         return {"pergunta": pronto.get("rotulo", ""), "imagem": pronto["imagem"], "serie": serie, "post": item}
 
     pedido = cortes.enfileirar(f"{serie}:{filme['id']}", serie, 45, filme["titulo"], episodio=episodio)
-    await _pedir_corte(pedido)
+    # o corte segue no motor enquanto o episódio é gravado: não segura a fila
+    asyncio.create_task(_pedir_corte(pedido))
     pergunta = cinema.pergunta(filme)
-    png = _card(
-        pergunta,
-        kicker=series.dados(serie)["kicker"],
-        estilo=_estilo_do_dia(serie),
-        edicao=episodio,
-        rodape=series.bordao(serie),
+    dossie = cinema.dossie(filme, serie)
+    legenda = cinema.legenda(
+        filme, episodio, series.dados(serie)["cta"], cinema.fio(serie, episodio), series.pedido_de_voto(episodio)
     )
-    item = posts.agendar(
-        _subir(png),
-        cinema.legenda(
-            filme, episodio, series.dados(serie)["cta"], cinema.fio(serie, episodio), series.pedido_de_voto(episodio)
-        ),
-        alvo,
-        serie=serie,
+    # enquanto o motor corta o filme, o reel sai daqui: nada de card no feed
+    url = await _video(
+        {
+            "pergunta": pergunta,
+            "fato": next((f.get("fato") for f in (dossie.get("fatos") or []) if f.get("fato")), ""),
+            "dica": dossie.get("tese") or "",
+            "legenda": legenda,
+        },
+        _estilo_do_dia(serie),
+        episodio,
+        series.dados(serie)["kicker"],
+        series.bordao(serie),
+        serie,
     )
+    item = posts.agendar(url, legenda, alvo, serie=serie)
     cinema.marcar_episodio(episodio, serie)
-    _anotar_dia(slot, hoje, serie)
+    _anotar_dia(slot, alvo[:10], serie)
     return {"pergunta": pergunta, "imagem": item["imagem"], "serie": serie, "post": item, "corte": pedido["id"]}
 
 
@@ -934,7 +1241,11 @@ def _legenda_do_episodio(ep: dict, serie: str) -> str:
 
 
 async def gerar_temporada(
-    serie: str = "questao", quantos: int = 5, com_video: bool | None = None, hora: str | None = None
+    serie: str = "questao",
+    quantos: int = 5,
+    com_video: bool | None = None,
+    hora: str | None = None,
+    quando: str | None = None,
 ) -> list[dict]:
     slot = hora or series.dados(serie)["horario"]
     """Monta a temporada e deixa um episódio por dia na fila, na ordem da história."""
@@ -958,14 +1269,23 @@ async def gerar_temporada(
                 texto, estilo, ep["ep"], kicker, series.bordao(serie), serie, _fim_de_temporada(serie, int(ep["ep"]))
             )
         else:
-            png = _card(ep["pergunta"], kicker=kicker, estilo=estilo, edicao=ep["ep"], rodape=series.bordao(serie))
+            png = _card(
+                ep["pergunta"],
+                kicker=kicker,
+                estilo=estilo,
+                edicao=ep["ep"],
+                rodape=series.bordao(serie),
+                serie=serie,
+            )
             url = _subir(png)
-        item = posts.agendar(url, texto["legenda"], quando_da_serie(serie, indice, hora=slot), serie=serie)
+        alvo = quando if indice == 0 and quando else quando_da_serie(serie, indice, hora=slot)
+        item = posts.agendar(url, texto["legenda"], alvo, serie=serie)
         temporada.contar_episodio(serie, ep["ep"])
         feitos.append({**texto, "imagem": url, "serie": serie, "ep": ep["ep"], "post": item})
     temporada.guardar_resto(serie, episodios[quantos:])
     temporada.lembrar(serie, feitos)
     dados = _memoria()
-    dados[f"ultimo_dia:{serie}:{slot}"] = posts._agora().date().isoformat()
+    ultimo = feitos[-1]["post"].get("quando") if feitos else ""
+    dados[f"ultimo_dia:{serie}:{slot}"] = str(ultimo or posts._agora())[:10]
     _guardar_memoria(dados)
     return feitos

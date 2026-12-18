@@ -232,13 +232,14 @@ def montar(
     bordao: str = "",
     vinheta_serie: str = "",
     final: bool = False,
+    capa: Path | None = None,
 ) -> Path:
     cenas = roteiro(pronto, edicao, kicker, bordao, final, vinheta_serie)
     if vinheta_serie:
         # a vinheta já abre dizendo "Aqui é o Pracinha": repetir na primeira cena
         # fazia a mesma capa aparecer duas vezes na frente do vídeo
         cenas = cenas[1:]
-    return _gravar_cenas(cenas, destino, voz, estilo, bordao, vinheta_serie)
+    return _gravar_cenas(cenas, destino, voz, estilo, bordao, vinheta_serie, capa=capa)
 
 
 def montar_piloto(serie: str, destino: Path, voz: bool = True, estilo: int = 0) -> Path:
@@ -367,7 +368,13 @@ def _bruto(pasta: Path, indice: int, duracao: float, semente: int, serie: str = 
 
 
 def _gravar_cenas(
-    cenas: list[tuple[str, str]], destino: Path, voz: bool, estilo: int, bordao: str, vinheta_serie: str
+    cenas: list[tuple[str, str]],
+    destino: Path,
+    voz: bool,
+    estilo: int,
+    bordao: str,
+    vinheta_serie: str,
+    capa: Path | None = None,
 ) -> Path:
     # O Render free tem 512 MB: sem folga o processo é morto no meio da gravação.
     if _memoria_livre_mb() < 320:
@@ -441,6 +448,6 @@ def _gravar_cenas(
         # o arquivo final mora no destino pedido: quem chama sobe o destino,
         # então a vinheta tem que estar nele, não num arquivo irmão esquecido
         com_vinheta = destino.with_name(destino.stem + "-vinheta.mp4")
-        vinheta.aplicar(destino, vinheta_serie, com_vinheta)
+        vinheta.aplicar(destino, vinheta_serie, com_vinheta, capa=capa)
         com_vinheta.replace(destino)
     return destino

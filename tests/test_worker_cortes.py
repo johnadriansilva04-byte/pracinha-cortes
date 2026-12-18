@@ -36,7 +36,7 @@ def test_reel_sobe_o_arquivo_com_vinheta(monkeypatch):
 
     subido = {}
 
-    def montar(texto, destino, *argumentos):
+    def montar(texto, destino, *argumentos, capa=None):
         Path(destino).write_bytes(b"REEL-COM-VINHETA")
         return Path(destino)
 
@@ -101,3 +101,39 @@ def test_editor_so_comeca_depois_do_ok_da_coleta(monkeypatch):
     )
     assert resultado["ok"] is True
     assert ordem == ["coleta", "editor"]
+
+
+def test_capa_e_foto_da_caixa_do_dono_antes_da_baixada(monkeypatch, tmp_path):
+    import coleta
+    import posts
+
+    registros = [
+        {"arquivo": "caixa-dos-baixados/cinema/fotos/b.jpg", "serie": "cinema", "caixa": "caixa-dos-baixados"},
+        {"arquivo": "caixa-do-dono/cinema/fotos/a.jpg", "serie": "cinema", "caixa": "caixa-do-dono"},
+    ]
+    monkeypatch.setattr(coleta, "_fotos_registradas", lambda: registros)
+    monkeypatch.setattr(posts, "baixar_bytes", lambda objeto: objeto.encode())
+
+    capa = coleta.capa_para("cinema", tmp_path)
+    assert capa.read_bytes() == b"caixa-do-dono/cinema/fotos/a.jpg"
+
+
+def test_sem_foto_a_capa_sai_de_uma_parte_boa_do_video(monkeypatch, tmp_path):
+    import coleta
+
+    monkeypatch.setattr(coleta, "_fotos_registradas", lambda: [])
+    monkeypatch.setattr(coleta, "_guardar_foto_baixada", lambda capa, serie: None)
+    video = tmp_path / "video.mp4"
+    # metade preta, metade com detalhe: a capa tem que vir da parte boa
+    coleta._rodar(
+        [
+            "ffmpeg", "-y",
+            "-f", "lavfi", "-i", "color=c=black:s=720x1280:d=5:r=30",
+            "-f", "lavfi", "-i", "testsrc2=s=720x1280:d=5:r=30",
+            "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0[v]",
+            "-map", "[v]", "-c:v", "libx264", "-preset", "ultrafast", str(video),
+        ]
+    )
+    capa = coleta.capa_para("cinema", tmp_path, video)
+    assert capa is not None and capa.exists()
+    assert coleta._nota_do_quadro(capa) > 0

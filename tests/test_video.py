@@ -121,7 +121,7 @@ def test_vinheta_fica_no_arquivo_do_destino(reel_curto, tmp_path, monkeypatch):
     """Quem chama sobe o destino: a vinheta não pode morar num arquivo irmão."""
     import vinheta
 
-    def aplicar(conteudo, serie, destino, titulo=""):
+    def aplicar(conteudo, serie, destino, titulo="", capa=None):
         Path(destino).write_bytes(Path(conteudo).read_bytes() + b"COM-VINHETA")
         return Path(destino)
 
