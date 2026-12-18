@@ -291,7 +291,7 @@ def _clipe_da_foto(pasta: Path, indice: int, duracao: float, link: str) -> Path 
                     f"zoompan=z='min(zoom+0.0006,1.09)':d={quadros}:s={LARGURA}x{ALTURA}:fps={FPS},"
                     "format=yuv420p"
                 ),
-                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "30",
+                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "26",
                 "-threads", "1", str(saida),
             ]
         )
@@ -336,7 +336,7 @@ def _clipe_do_autor(pasta: Path, indice: int, duracao: float, serie: str) -> Pat
                     f"scale={LARGURA}:{ALTURA}:force_original_aspect_ratio=increase,"
                     f"crop={LARGURA}:{ALTURA},fps={FPS},format=yuv420p"
                 ),
-                "-an", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "28",
+                "-an", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "26",
                 "-threads", "1", str(saida),
             ]
         )
@@ -361,49 +361,9 @@ def _bruto(pasta: Path, indice: int, duracao: float, semente: int, serie: str = 
         if clipe is not None:
             return clipe
 
-    import random
+    import coleta
 
-    import cinema
-
-    try:
-        # o catálogo da série, não só os cinco filmes fixos: sem isso todo reel repetia
-        # as mesmas orquídeas e aranhas do INCE
-        catalogo = cinema.filmes(serie or "cinema") or list(cinema.FILMES)
-    except Exception:
-        catalogo = list(cinema.FILMES)
-    if not catalogo:
-        return None
-    sorte = random.Random(semente)
-    ordem = list(range(len(catalogo)))
-    sorte.shuffle(ordem)
-    for posicao in ordem[:4]:
-        filme = catalogo[posicao]
-        try:
-            endereco, total = cinema.dados_do_arquivo(filme)
-        except Exception as exc:
-            print(f"[video] sem filme para o fundo ({filme.get('id')}): {exc}", flush=True)
-            continue
-        if not total or total < duracao + 10:
-            continue
-        inicio = sorte.uniform(5.0, max(6.0, total - duracao - 5.0))
-        saida = pasta / f"bruto{indice}.mp4"
-        try:
-            _rodar(
-                [
-                    "-ss", f"{inicio:.1f}", "-i", endereco, "-t", f"{duracao:.2f}",
-                    "-vf", (
-                        f"scale={LARGURA}:{ALTURA}:force_original_aspect_ratio=increase,"
-                        f"crop={LARGURA}:{ALTURA},fps={FPS},format=yuv420p"
-                    ),
-                    "-an", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "30",
-                    "-threads", "1", str(saida),
-                ]
-            )
-        except Exception as exc:
-            print(f"[video] trecho de filme falhou ({filme.get('id')}): {exc}", flush=True)
-            continue
-        return saida
-    return None
+    return coleta.trecho_de_fundo(pasta, indice, duracao, semente, serie)
 
 
 def _gravar_cenas(
@@ -444,7 +404,7 @@ def _gravar_cenas(
                         "-i", str(bruto), "-i", str(camada),
                         "-filter_complex", "[0:v][1:v]overlay=0:0,format=yuv420p",
                         "-t", f"{duracao:.2f}", "-c:v", "libx264", "-preset", "ultrafast",
-                        "-crf", "30", "-threads", "1", str(pedaco),
+                        "-crf", "26", "-threads", "1", str(pedaco),
                     ]
                 )
             else:
@@ -455,7 +415,7 @@ def _gravar_cenas(
                     [
                         "-loop", "1", "-i", str(imagem), "-t", f"{duracao:.2f}",
                         "-vf", f"zoompan=z='min(zoom+0.0005,1.07)':d={quadros}:s={LARGURA}x{ALTURA}:fps={FPS},format=yuv420p",
-                        "-c:v", "libx264", "-preset", "ultrafast", "-crf", "30",
+                        "-c:v", "libx264", "-preset", "ultrafast", "-crf", "26",
                         "-threads", "1", str(pedaco),
                     ]
                 )

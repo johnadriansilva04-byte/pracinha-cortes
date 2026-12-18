@@ -1,12 +1,13 @@
-"""Os dois motores do Pracinha, num serviço só com ffmpeg e memória.
+"""Os dois motores do Pracinha, em sequência, num serviço só.
 
-Motor audiovisual (`/cortar`, `/trabalhar`, `/vitrine`): baixa o filme ou vídeo,
-corta em 9:16, narra por cima com legenda e devolve o corte pronto.
-Motor de vídeo (`/reel`): edita o episódio do zero a partir do texto — cenas,
-voz, vinheta e trilha — sem filme de origem.
+1. Coleta (`coleta.py`): baixa o material que já existe — filme, vídeo ou
+   foto — e corta em 9:16. Não edita: nada de narração, legenda ou vinheta.
+2. Edição (`editor.py`): recebe o corte bruto conferido e monta o final por
+   cima dele — roteiro, voz, legenda, cartões, vinheta e trilha. Não cria
+   imagem do nada nem baixa material.
 
-O app principal só pede e recebe o endereço do vídeo pronto no Storage.
-Um render por vez: a máquina é free e dois ffmpeg juntos estouram a memória.
+O editor só começa depois do OK da coleta. Um render por vez: a máquina é
+free e dois ffmpeg juntos estouram a memória.
 """
 
 import asyncio
@@ -21,11 +22,11 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
 
 import cinema
+import coleta
 import cortes
-import narracao
+import editor
 import questao
 import series
-import vinheta
 
 app = FastAPI(title="Pracinha — cortes")
 
@@ -60,66 +61,6 @@ def _chave_ok(pedida: str) -> bool:
     return bool(esperada) and pedida == esperada
 
 
-def _rodar(comando: list[str]) -> None:
-    try:
-        resultado = subprocess.run(comando, capture_output=True, text=True, timeout=600)
-    except subprocess.TimeoutExpired as exc:
-        raise RuntimeError("ffmpeg demorou demais e foi interrompido") from exc
-    if resultado.returncode != 0:
-        raise RuntimeError(resultado.stderr[-400:] or "ffmpeg falhou")
-
-
-def _duracao(arquivo: Path) -> float:
-    ffprobe = shutil.which("ffprobe")
-    if ffprobe:
-        try:
-            resultado = subprocess.run(
-                [ffprobe, "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(arquivo)],
-                capture_output=True,
-                text=True,
-                timeout=60,
-            )
-            return float(resultado.stdout.strip())
-        except (ValueError, subprocess.TimeoutExpired):
-            pass
-    # imagem sem ffprobe no PATH: a duração sai do stderr do próprio ffmpeg
-    try:
-        return narracao.duracao(arquivo)
-    except Exception:
-        return 0.0
-
-
-def cortar_em_vertical(
-    origem: Path | str,
-    destino: Path,
-    segundos: int = 45,
-    inicio: float | None = None,
-    com_som: bool = True,
-) -> Path:
-    """Tira um pedaço do meio do filme e entrega em 9:16, sem tarja preta.
-
-    Aceita URL: o ffmpeg busca só o trecho, sem baixar o filme inteiro.
-    """
-    if inicio is None:
-        total = _duracao(origem) if isinstance(origem, Path) else 0.0
-        if total < segundos + 5:
-            raise RuntimeError("filme curto demais para cortar")
-        inicio = max(5.0, total * 0.35)
-    filtro = (
-        f"scale={LARGURA}:{ALTURA}:force_original_aspect_ratio=increase,"
-        f"crop={LARGURA}:{ALTURA},fps=30,format=yuv420p"
-    )
-    _rodar(
-        [
-            "ffmpeg", "-y", "-ss", f"{inicio:.1f}", "-i", str(origem), "-t", str(segundos),
-            "-vf", filtro, "-c:v", "libx264", "-preset", "veryfast", "-crf", "26",
-            *(["-c:a", "aac", "-b:a", "96k"] if com_som else ["-an"]),
-            "-movflags", "+faststart", str(destino),
-        ]
-    )
-    return destino
-
-
 def _processar(pedido: dict) -> dict:
     serie, _, filme_id = (pedido.get("fonte") or "").partition(":")
     filme = cinema.filme_por_id(serie, filme_id)
@@ -127,23 +68,14 @@ def _processar(pedido: dict) -> dict:
         raise RuntimeError(f"fonte desconhecida: {pedido['fonte']}")
     episodio = int(pedido.get("episodio") or 1)
     with tempfile.TemporaryDirectory() as pasta:
+        pasta = Path(pasta)
         segundos = int(pedido.get("duracao") or 45)
-        url_filme, duracao = cinema.dados_do_arquivo(filme)
-        inicio = max(5.0, duracao * 0.35) if duracao > segundos + 5 else None
-        try:
-            corte = cortar_em_vertical(url_filme, Path(pasta) / "corte.mp4", segundos, inicio)
-        except RuntimeError:
-            origem = Path(pasta) / "filme.mp4"
-            cinema.baixar(filme, origem)
-            corte = cortar_em_vertical(origem, Path(pasta) / "corte.mp4", segundos)
-        narrado = narracao.narrar(
-            filme, corte, Path(pasta) / "corte-narrado.mp4", segundos,
+        bruto = coleta.corte_do_filme(filme, pasta, segundos)
+        coleta.conferir(bruto)
+        final = editor.finalizar_corte(
+            filme, bruto, pasta, segundos, serie,
             fio=cinema.fio(serie, episodio), fecho=cinema.fecho(serie),
             dossie=cinema.dossie(filme, serie),
-        )
-        final = vinheta.aplicar(
-            narrado, serie, Path(pasta) / "corte-com-vinheta.mp4",
-            titulo=str(filme.get("titulo") or ""),
         )
         url = questao._subir(final.read_bytes(), "mp4", "video/mp4")
     fio = cinema.fio(serie, episodio)
@@ -235,42 +167,13 @@ async def cortar(request: Request) -> dict:
 
 
 def _montar_reel(texto: dict, pedido: dict) -> str:
-    """Grava o reel aqui: o Render do bot não tem memória para isso."""
-    import musica
+    """O editor monta o reel sobre fotos e trechos existentes, aqui no motor."""
     import video
-    import vinheta
 
     if video._memoria_livre_mb() < 280:
         raise RuntimeError("memória curta no motor agora")
     with tempfile.TemporaryDirectory() as pasta:
-        arquivo = Path(pasta) / "reel.mp4"
-        if pedido.get("replica"):
-            video.montar_replica(
-                pedido.get("dados") or {}, arquivo, bool(pedido.get("voz", True)), int(pedido.get("estilo") or 0), 1
-            )
-            return questao._subir(arquivo.read_bytes(), "mp4", "video/mp4")
-        if pedido.get("piloto"):
-            video.montar_piloto(
-                str(pedido.get("serie") or ""), arquivo, bool(pedido.get("voz", True)), int(pedido.get("estilo") or 0)
-            )
-            return questao._subir(arquivo.read_bytes(), "mp4", "video/mp4")
-        video.montar(
-            texto,
-            arquivo,
-            bool(pedido.get("voz", True)),
-            int(pedido.get("estilo") or 0),
-            int(pedido.get("edicao") or 1),
-            str(pedido.get("kicker") or ""),
-            str(pedido.get("bordao") or ""),
-            str(pedido.get("serie") or ""),
-            bool(pedido.get("final")),
-        )
-        com_musica = Path(pasta) / "reel-musica.mp4"
-        try:
-            final = musica.trilha(arquivo, com_musica, abertura=vinheta.DURACAO) or arquivo
-        except Exception as exc:
-            print(f"[reel] trilha não entrou: {exc}", flush=True)
-            final = arquivo
+        final = editor.montar_reel(texto, pedido, Path(pasta))
         return questao._subir(final.read_bytes(), "mp4", "video/mp4")
 
 
@@ -296,17 +199,13 @@ async def reel(request: Request) -> dict:
 
 def _cortar_vitrine(url: str, categoria: str, dados: dict) -> dict:
     """Baixa o vídeo de fora e devolve os cortes com capa e chamada."""
-    import baixar
     import inventario
-    import montagem
     import vitrine
 
     ideia = str(dados.get("ideia") or "").strip()
     with tempfile.TemporaryDirectory() as pasta:
-        fonte = baixar.de_url(url, Path(pasta) / "fonte.mp4")
-        duracao = _duracao(fonte)
-        if duracao < 20:
-            raise RuntimeError("vídeo curto demais para cortar")
+        fonte = coleta.fonte_de_url(url, Path(pasta))
+        duracao = coleta.duracao(fonte)
         plano = vitrine.plano(duracao, tuple(int(t) for t in dados.get("tamanhos") or (30, 15)))
         limite = int(dados.get("limite") or 0)
         if limite > 0:
@@ -318,11 +217,12 @@ def _cortar_vitrine(url: str, categoria: str, dados: dict) -> dict:
             print(f"[vitrine] capa não subiu: {exc}", flush=True)
         pecas = []
         for numero, corte in enumerate(plano, 1):
-            bruto = cortar_em_vertical(
+            bruto = coleta.cortar_em_vertical(
                 fonte, Path(pasta) / f"bruto-{numero}.mp4", corte["segundos"], corte["inicio"], com_som=True
             )
+            coleta.conferir(bruto)
             ultimo = numero == len(plano)
-            final = montagem.montar_corte(
+            final = editor.finalizar_vitrine(
                 bruto,
                 categoria,
                 corte["segundos"],

@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 import cinema
+import coleta
 import cortes
 import posts
 import questao
@@ -85,12 +86,15 @@ def test_cinema_nao_repete_no_mesmo_dia(limpo):
 
 
 def test_corte_em_vertical(monkeypatch, tmp_path):
-    import worker_cortes
-
-    monkeypatch.setattr(worker_cortes, "_duracao", lambda _arquivo: 600.0)
+    monkeypatch.setattr(coleta, "duracao", lambda _arquivo: 600.0)
     chamadas = []
-    monkeypatch.setattr(worker_cortes, "_rodar", lambda comando: chamadas.append(comando))
-    worker_cortes.cortar_em_vertical(Path("/tmp/filme.mp4"), Path("/tmp/corte.mp4"), 45)
+
+    def rodar(comando):
+        chamadas.append(comando)
+        Path(comando[-1]).write_bytes(b"corte")
+
+    monkeypatch.setattr(coleta, "_rodar", rodar)
+    coleta.cortar_em_vertical(Path("/tmp/filme.mp4"), Path("/tmp/corte.mp4"), 45)
 
     comando = chamadas[0]
     assert "scale=720:1280:force_original_aspect_ratio=increase" in " ".join(comando)
@@ -98,11 +102,9 @@ def test_corte_em_vertical(monkeypatch, tmp_path):
 
 
 def test_corte_curto_demais_e_recusado(monkeypatch, tmp_path):
-    import worker_cortes
-
-    monkeypatch.setattr(worker_cortes, "_duracao", lambda _arquivo: 20.0)
+    monkeypatch.setattr(coleta, "duracao", lambda _arquivo: 20.0)
     with pytest.raises(RuntimeError):
-        worker_cortes.cortar_em_vertical(Path("/tmp/filme.mp4"), Path("/tmp/corte.mp4"), 45)
+        coleta.cortar_em_vertical(Path("/tmp/filme.mp4"), Path("/tmp/corte.mp4"), 45)
 
 
 def test_vinheta_abre_com_capa_gerada_e_sem_escrita():
