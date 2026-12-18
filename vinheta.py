@@ -1,7 +1,9 @@
-"""Vinheta: toda peça de vídeo abre do mesmo jeito.
+"""Vinheta: o Pracinha abre toda peça, mas cada série tem a sua cara.
 
-A tela torce, o título da série entra, o bordão aparece embaixo, e aí o vídeo começa.
-Vale para o reel das séries e para o corte do Cinema de Arquivo.
+Personagem oficial azul (a marca, igual sempre) sobre a chuva de código
+na cor da série, com um quadro do próprio episódio escurecido atrás e
+variação sutil por episódio. Vale para o reel das séries e para o corte
+do Cinema de Arquivo.
 """
 
 import hashlib
@@ -44,6 +46,25 @@ VERDE = "#12ff62"
 VERDE_CLARO = "#d8ffe8"
 AZUL = "#35c8ff"
 
+# Cada série tem a sua cor de chuva/acento; o personagem continua azul,
+# que é a marca. Sem tema conhecido, cai no verde clássico do Pracinha.
+TEMAS = {
+    "guerra":    {"chuva": "#e8590c", "clara": "#ffe8d6", "fundo": "#3d1404", "tela": "#0a0503", "acento": "#ff922b", "passo": 30},
+    "cinema":    {"chuva": "#d9a441", "clara": "#fff3d6", "fundo": "#3a2708", "tela": "#0b0703", "acento": "#e8b84b", "passo": 28},
+    "maquinas":  {"chuva": "#12ffc8", "clara": "#d8fff4", "fundo": "#043d33", "tela": "#020a08", "acento": "#12ffc8", "passo": 22},
+    "eugenia":   {"chuva": "#9775fa", "clara": "#e5dbff", "fundo": "#2b1650", "tela": "#06030d", "acento": "#b197fc", "passo": 26},
+    "brasil":    {"chuva": "#2fbf4f", "clara": "#fff9db", "fundo": "#0b3d1c", "tela": "#031007", "acento": "#ffd43b", "passo": 24},
+    "questao":   {"chuva": "#4dabf7", "clara": "#dbeafe", "fundo": "#0b2a4a", "tela": "#030a12", "acento": "#74c0fc", "passo": 24},
+    "replica":   {"chuva": "#ff922b", "clara": "#ffe8cc", "fundo": "#4a2403", "tela": "#0d0602", "acento": "#ffa94d", "passo": 20},
+    "comercial": {"chuva": "#f06595", "clara": "#ffe3ec", "fundo": "#4a0f28", "tela": "#0d0308", "acento": "#faa2c1", "passo": 24},
+}
+TEMA_PADRAO = {"chuva": "#12ff62", "clara": "#d8ffe8", "fundo": "#043d1c", "tela": "#02060a", "acento": "#12ff62", "passo": 24}
+
+
+def tema(serie: str) -> dict:
+    """A cor da série; série desconhecida usa o verde clássico."""
+    return TEMAS.get((serie or "").strip().lower(), TEMA_PADRAO)
+
 
 def _rgba(cor: str, alfa: int = 255) -> tuple[int, int, int, int]:
     return (*Image.new("RGB", (1, 1), cor).getpixel((0, 0)), alfa)
@@ -55,15 +76,29 @@ def _png(imagem: Image.Image) -> bytes:
     return saida.getvalue()
 
 
-def _campo(semente: int) -> Image.Image:
-    """Tela preta e colunas de código verde caindo, com a cabeça acesa."""
+def _campo(semente: int, serie: str = "", transparente: bool = False) -> Image.Image:
+    """Colunas de código caindo na cor da série, com a cabeça acesa.
+
+    Densidade e tamanho do glifo variam um pouco com a semente do
+    episódio: mesmo tema, nunca o mesmo frame dois dias seguidos.
+    Com `transparente`, só os glifos — pra chuva cair sobre o filme.
+    """
+    cores = tema(serie)
     rnd = random.Random(semente)
     altura = ALTURA * 3
-    imagem = Image.new("RGB", (LARGURA, altura), "#02060a")
+    if transparente:
+        imagem = Image.new("RGBA", (LARGURA, altura), (0, 0, 0, 0))
+    else:
+        imagem = Image.new("RGB", (LARGURA, altura), cores["tela"])
     desenho = ImageDraw.Draw(imagem)
-    fonte = fontes._fonte("DejaVuSans-Bold.ttf", 20)
-    aceso, medio, fundo = _rgba(VERDE_CLARO)[:3], _rgba(VERDE)[:3], _rgba("#043d1c")[:3]
-    for x in range(4, LARGURA, 24):
+    tamanho_glifo = 18 + semente % 5
+    passo_y = tamanho_glifo + 2
+    fonte = fontes._fonte("DejaVuSans-Bold.ttf", tamanho_glifo)
+    aceso = _rgba(cores["clara"])[:3]
+    medio = _rgba(cores["chuva"])[:3]
+    fundo = _rgba(cores["fundo"])[:3]
+    passo_x = max(16, cores["passo"] + (semente % 3 - 1) * 2)
+    for x in range(4, LARGURA, passo_x):
         y = rnd.randint(-altura // 2, 0)
         while y < altura:
             tamanho = rnd.randint(8, 26)
@@ -73,8 +108,10 @@ def _campo(semente: int) -> Image.Image:
                     cor = aceso
                 else:
                     cor = tuple(int(medio[c] * (1 - queda) + fundo[c] * queda) for c in range(3))
-                desenho.text((x, y + i * 22), rnd.choice(GRAFOS), font=fonte, fill=cor)
-            y += tamanho * 22 + rnd.randint(50, 220)
+                alfa = 215 if queda < 0.12 else 150
+                desenho.text((x, y + i * passo_y), rnd.choice(GRAFOS), font=fonte,
+                             fill=(*cor, alfa) if transparente else cor)
+            y += tamanho * passo_y + rnd.randint(50, 220)
     brilho = imagem.filter(ImageFilter.GaussianBlur(6))
     return Image.blend(imagem, brilho, 0.55)
 
@@ -93,7 +130,7 @@ def _gradiente_azul(largura: int, altura: int) -> Image.Image:
     return faixa.resize((largura, altura))
 
 
-def _marca(serie: str, titulo: str = "") -> Image.Image:
+def _marca(serie: str, titulo: str = "", semente: int = 0, tamanho: float = 0.92) -> Image.Image:
     """O personagem oficial, igual à foto de perfil: olhos lâmina azuis com
     núcleo claro, sorriso crescente segmentado, Cruzeiro do Sul miúdo e a
     fumacinha da cobra — sobre a chuva de código. Nome da série pequeno em
@@ -107,7 +144,7 @@ def _marca(serie: str, titulo: str = "") -> Image.Image:
 
     # rosto centrado um pouco acima do meio, largo como no vetor oficial
     # (marca/pracinha.svg, viewBox 512): coordenadas do vetor escaladas
-    largura_rosto = int(L * 0.92)
+    largura_rosto = int(L * tamanho)
     k = largura_rosto / 512
     ox = (L - largura_rosto) // 2
     oy = int(A * 0.40) - int(256 * k)
@@ -115,8 +152,12 @@ def _marca(serie: str, titulo: str = "") -> Image.Image:
     def pt(x: float, y: float) -> tuple[float, float]:
         return (ox + x * k, oy + y * k)
 
-    # Cruzeiro do Sul miúdo, dourado, acima dos olhos (referência FEB)
+    # Cruzeiro do Sul miúdo, dourado, acima dos olhos (referência FEB);
+    # a posição anda um pouco por episódio, sem sair do lugar dele
+    desvio_x = ((semente % 7) - 3) * 6
+    desvio_y = (((semente // 7) % 5) - 2) * 5
     for cx, cy, r in ((256, 96, 6), (256, 140, 6), (226, 120, 5), (286, 120, 5), (270, 128, 4)):
+        cx, cy = cx + desvio_x, cy + desvio_y
         x, y = pt(cx, cy)
         desenho.ellipse([x - r * k, y - r * k, x + r * k, y + r * k], fill=(255, 204, 102, 235))
 
@@ -173,16 +214,23 @@ def _marca(serie: str, titulo: str = "") -> Image.Image:
 
     # nome da série pequeno em cima; embaixo só a assinatura miúda
     ficha = series.dados(serie)
-    topo = (ficha.get("kicker") or ficha.get("nome") or "PRACINHA").upper()
+    # maquinas/comercial não vivem no series.py do motor: sem isto a capa
+    # delas saía com o nome da Questão, que é o fallback de series.dados
+    topo = {"maquinas": "A VOZ DAS MÁQUINAS", "comercial": "INTERVALO COMERCIAL"}.get(
+        (serie or "").strip().lower(),
+        ficha.get("kicker") or ficha.get("nome") or "PRACINHA",
+    ).upper()
     fonte_topo = fontes._fonte_do_titulo(desenho, topo, int(L * 0.8), 30 * escala)
     largura = desenho.textlength(topo, font=fonte_topo)
+    acento = _rgba(tema(serie)["acento"])[:3]
+    nome_cor = tuple(int(235 * 0.72 + acento[c] * 0.28) for c in range(3))
     desenho.text(((L - largura) / 2, int(A * 0.055)), topo, font=fonte_topo,
-                 fill=(235, 255, 245, 235))
-    # risquinho verde sob o nome, assinatura da série
+                 fill=(*nome_cor, 235))
+    # risquinho na cor da série sob o nome, assinatura dela
     meio = L // 2
     desenho.line([(meio - 34 * escala, int(A * 0.055) + 46 * escala),
                   (meio + 34 * escala, int(A * 0.055) + 46 * escala)],
-                 fill=_rgba(VERDE), width=3 * escala)
+                 fill=(*acento, 255), width=3 * escala)
     assinatura = "P R A C I N H A"
     fonte_base = fontes._fonte("DejaVuSans-Bold.ttf", 17 * escala)
     largura = desenho.textlength(assinatura, font=fonte_base)
@@ -194,12 +242,34 @@ def _marca(serie: str, titulo: str = "") -> Image.Image:
     return Image.alpha_composite(brilho, camada)
 
 
-def quadro(serie: str, semente: int = 0, titulo: str = "") -> bytes:
-    """A capa parada: um quadro do código com o robô e o título por cima."""
-    campo = _campo(semente % 9973)
-    topo = (semente * 137) % (campo.height - ALTURA)
-    arte = campo.crop((0, topo, LARGURA, topo + ALTURA)).convert("RGBA")
-    arte = Image.alpha_composite(arte, _marca(serie, titulo)).convert("RGB")
+def quadro(serie: str, semente: int = 0, titulo: str = "", fundo: Image.Image | None = None) -> bytes:
+    """A capa parada: chuva na cor da série + personagem oficial.
+
+    Com `fundo` (um quadro do próprio episódio), o filme aparece
+    escurecido atrás e o personagem entra menor: cada capa nasce do
+    material daquele vídeo, não de uma tela igual pra todo mundo.
+    """
+    if fundo is not None:
+        arte = fundo.convert("RGB")
+        escala = max(LARGURA / arte.width, ALTURA / arte.height)
+        arte = arte.resize((int(arte.width * escala) + 1, int(arte.height * escala) + 1), Image.LANCZOS)
+        x = (arte.width - LARGURA) // 2
+        y = (arte.height - ALTURA) // 2
+        arte = arte.crop((x, y, x + LARGURA, y + ALTURA))
+        arte = Image.blend(arte, Image.new("RGB", arte.size, tema(serie)["tela"]), 0.55)
+        campo = _campo(semente % 9973, serie, transparente=True)
+        topo = (semente * 137) % (campo.height - ALTURA)
+        arte = Image.alpha_composite(
+            arte.convert("RGBA"), campo.crop((0, topo, LARGURA, topo + ALTURA))
+        )
+        arte = Image.alpha_composite(
+            arte, _marca(serie, titulo, semente=semente, tamanho=0.66)
+        ).convert("RGB")
+    else:
+        campo = _campo(semente % 9973, serie)
+        topo = (semente * 137) % (campo.height - ALTURA)
+        arte = campo.crop((0, topo, LARGURA, topo + ALTURA)).convert("RGBA")
+        arte = Image.alpha_composite(arte, _marca(serie, titulo, semente=semente)).convert("RGB")
     saida = io.BytesIO()
     arte.save(saida, format="PNG", optimize=True)
     return saida.getvalue()
@@ -241,34 +311,79 @@ def quadro_antigo(serie: str) -> bytes:
     return saida.getvalue()
 
 
-def gerar(serie: str, pasta: Path | None = None, semente: int = 0, titulo: str = "") -> Path:
-    """Grava a capa animada: a arte respira, a luz corre, o vídeo abre."""
+def gerar(
+    serie: str, pasta: Path | None = None, semente: int = 0, titulo: str = "",
+    fundo: Path | None = None,
+) -> Path:
+    """Grava a capa animada na cor da série: a chuva cai, o Pracinha fica.
+
+    Com `fundo` (quadro do próprio episódio), o filme abre escurecido
+    atrás, a chuva da série cai por cima e o personagem entra menor —
+    primeiro quadro já é daquele vídeo, não uma tela igual pra todos.
+    """
     pasta = pasta or Path(tempfile.gettempdir()) / "vinhetas"
     pasta.mkdir(parents=True, exist_ok=True)
     marca = semente % 97
-    destino = pasta / f"{serie}-{marca}-{abs(hash(titulo)) % 97}.mp4"
+    tem_fundo = fundo is not None and Path(fundo).exists()
+    selo = hashlib.md5(Path(fundo).read_bytes()).hexdigest()[:8] if tem_fundo else "semfundo"
+    destino = pasta / f"{serie}-{marca}-{abs(hash(titulo)) % 97}-{selo}.mp4"
     if destino.exists():
         return destino
 
-    cartao = pasta / f"{serie}-{marca}-campo.png"
-    cartao.write_bytes(_png(_campo(semente % 9973)))
-    marca_png = pasta / f"{serie}-{marca}-marca.png"
-    marca_png.write_bytes(_png(_marca(serie, titulo)))
-    # o código cai, a tela pisca e o robô fica: a capa ganha vida
-    filtro = (
-        f"[0:v]crop={LARGURA}:{ALTURA}:0:'(in_h-{ALTURA})*(1-t/{DURACAO:.2f})',fps={FPS},"
-        f"eq=brightness='-0.05*sin(2*PI*t*3)':saturation=1.15[v0];"
-        f"[v0][1:v]overlay=0:0,fade=t=in:st=0:d=0.35,"
-        f"fade=t=out:st={DURACAO - 0.5:.2f}:d=0.5,format=yuv420p[v]"
-    )
+    cartao = pasta / f"{serie}-{marca}-campo-{selo}.png"
+    cartao.write_bytes(_png(_campo(semente % 9973, serie, transparente=tem_fundo)))
+    marca_png = pasta / f"{serie}-{marca}-marca-{selo}.png"
+    marca_png.write_bytes(_png(_marca(
+        serie, titulo, semente=semente, tamanho=0.66 if tem_fundo else 0.92
+    )))
+    if tem_fundo:
+        # filme escurecido andando devagar + chuva da série + personagem
+        filtro = (
+            f"[0:v]scale=864:1536:force_original_aspect_ratio=increase,crop=864:1536,"
+            f"crop={LARGURA}:{ALTURA}:'(in_w-{LARGURA})*t/{DURACAO:.2f}':'(in_h-{ALTURA})/2',"
+            f"fps={FPS},eq=brightness=-0.16:saturation=0.8[v0];"
+            f"[1:v]crop={LARGURA}:{ALTURA}:0:'(in_h-{ALTURA})*(1-t/{DURACAO:.2f})',fps={FPS}[v1];"
+            f"[v0][v1]overlay=0:0[v2];"
+            f"[v2][2:v]overlay=0:0,fade=t=in:st=0:d=0.35,"
+            f"fade=t=out:st={DURACAO - 0.5:.2f}:d=0.5,format=yuv420p[v]"
+        )
+        entradas = ["-loop", "1", "-i", str(fundo), "-loop", "1", "-i", str(cartao),
+                    "-loop", "1", "-i", str(marca_png)]
+    else:
+        # o código cai, a tela pisca e o robô fica: a capa ganha vida
+        filtro = (
+            f"[0:v]crop={LARGURA}:{ALTURA}:0:'(in_h-{ALTURA})*(1-t/{DURACAO:.2f})',fps={FPS},"
+            f"eq=brightness='-0.05*sin(2*PI*t*3)':saturation=1.15[v0];"
+            f"[v0][1:v]overlay=0:0,fade=t=in:st=0:d=0.35,"
+            f"fade=t=out:st={DURACAO - 0.5:.2f}:d=0.5,format=yuv420p[v]"
+        )
+        entradas = ["-loop", "1", "-i", str(cartao), "-loop", "1", "-i", str(marca_png)]
     _rodar(
         [
-            "-loop", "1", "-i", str(cartao), "-loop", "1", "-i", str(marca_png), "-t", f"{DURACAO}",
+            *entradas, "-t", f"{DURACAO}",
             "-filter_complex", filtro, "-map", "[v]",
             "-c:v", "libx264", "-preset", "faster", "-crf", "20", str(destino),
         ]
     )
     return destino
+
+
+def _quadro_do_video(conteudo: Path, pasta: Path) -> Path | None:
+    """Um quadro do próprio episódio pra abrir atrás da vinheta.
+
+    Pega perto dos 2,5s (já passou o cartão de abertura, é filme);
+    vídeo curto ou ilegível devolve None e a capa cai no tema puro.
+    """
+    destino = pasta / f"fundo-{hashlib.md5(str(conteudo).encode()).hexdigest()[:8]}.png"
+    for instante in ("2.5", "1.0", "0.2"):
+        resultado = subprocess.run(
+            [_ffmpeg(), "-y", "-ss", instante, "-i", str(conteudo),
+             "-frames:v", "1", str(destino)],
+            capture_output=True, text=True, timeout=60,
+        )
+        if resultado.returncode == 0 and destino.exists() and destino.stat().st_size > 0:
+            return destino
+    return None
 
 
 def gerar_com_foto(foto: Path, pasta: Path | None = None) -> Path:
@@ -300,7 +415,10 @@ def aplicar(
         vinheta = gerar_com_foto(Path(capa))
     else:
         semente = int(hashlib.md5(conteudo.read_bytes()[:2_000_000]).hexdigest()[:6], 16)
-        vinheta = gerar(serie, semente=semente, titulo=titulo)
+        pasta = Path(tempfile.gettempdir()) / "vinhetas"
+        pasta.mkdir(parents=True, exist_ok=True)
+        fundo = _quadro_do_video(conteudo, pasta)
+        vinheta = gerar(serie, pasta=pasta, semente=semente, titulo=titulo, fundo=fundo)
     tem_audio = bool(_duracao_audio(conteudo))
     if tem_audio:
         _rodar(
