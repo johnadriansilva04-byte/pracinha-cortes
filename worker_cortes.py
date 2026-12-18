@@ -6,8 +6,11 @@ Aqui o vídeo é baixado, cortado em 9:16, subido para o Storage e devolvido à 
 
 import asyncio
 import os
+import shutil
 import subprocess
 import tempfile
+from collections import deque
+from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
@@ -20,6 +23,16 @@ import series
 import vinheta
 
 app = FastAPI(title="Pracinha — cortes")
+
+# O log do Render free some rápido: guardar as últimas falhas aqui é o que permite
+# saber por que o reel não saiu, sem precisar de painel.
+_FALHAS: deque = deque(maxlen=20)
+
+
+def _anotar(tipo: str, texto: str) -> None:
+    _FALHAS.append(
+        {"quando": datetime.now(timezone.utc).isoformat(timespec="seconds"), "tipo": tipo, "texto": str(texto)[:400]}
+    )
 
 LARGURA, ALTURA = 720, 1280
 
@@ -47,14 +60,21 @@ def _rodar(comando: list[str]) -> None:
 
 
 def _duracao(arquivo: Path) -> float:
-    resultado = subprocess.run(
-        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(arquivo)],
-        capture_output=True,
-        text=True,
-    )
+    ffprobe = shutil.which("ffprobe")
+    if ffprobe:
+        resultado = subprocess.run(
+            [ffprobe, "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(arquivo)],
+            capture_output=True,
+            text=True,
+        )
+        try:
+            return float(resultado.stdout.strip())
+        except ValueError:
+            pass
+    # imagem sem ffprobe no PATH: a duração sai do stderr do próprio ffmpeg
     try:
-        return float(resultado.stdout.strip())
-    except ValueError:
+        return narracao.duracao(arquivo)
+    except Exception:
         return 0.0
 
 
@@ -140,6 +160,44 @@ def saude() -> dict:
     }
 
 
+@app.get("/diagnostico")
+def diagnostico(serie: str = "cinema") -> dict:
+    """O que o motor tem na mão agora: memória, ffmpeg, chaves e as últimas falhas."""
+    import sys
+
+    import imageio_ffmpeg
+
+    livre_mb = None
+    try:
+        import video as _video
+
+        livre_mb = round(_video._memoria_livre_mb())
+    except Exception as exc:
+        _anotar("memoria", exc)
+    _, _, livre = shutil.disk_usage("/tmp")
+    filmes = len(cinema.FILMES)
+    try:
+        filmes = len(cinema.filmes(serie))
+    except Exception as exc:
+        _anotar("catalogo", exc)
+    return {
+        "ok": True,
+        "commit": (os.environ.get("RENDER_GIT_COMMIT") or "")[:7],
+        "python": sys.version.split()[0],
+        "memoria_livre_mb": livre_mb,
+        "disco_tmp_livre_mb": round(livre / 1e6),
+        "ffmpeg_do_path": shutil.which("ffmpeg") or "",
+        "ffprobe_do_path": shutil.which("ffprobe") or "",
+        "ffmpeg_do_pacote": imageio_ffmpeg.get_ffmpeg_exe(),
+        "chave_do_motor": bool((os.environ.get("CORTES_CHAVE") or "").strip()),
+        "chave_do_painel": bool((os.environ.get("PAINEL_SENHA") or "").strip()),
+        "supabase": bool((os.environ.get("SUPABASE_URL") or "").strip()),
+        "serie": serie,
+        "filmes": filmes,
+        "falhas": list(_FALHAS)[-10:],
+    }
+
+
 @app.post("/cortar")
 async def cortar(request: Request) -> dict:
     dados = await request.json()
@@ -152,6 +210,7 @@ async def cortar(request: Request) -> dict:
         resultado = await asyncio.to_thread(_processar, pedido)
     except Exception as exc:
         cortes.falhar(pedido["id"], str(exc))
+        _anotar("cortar", exc)
         print(f"[cortes] {pedido['id']} falhou: {exc}", flush=True)
         return {"ok": False, "erro": str(exc)}
     print(f"[cortes] {pedido['id']} pronto: {resultado['video']}", flush=True)
@@ -164,6 +223,8 @@ def _montar_reel(texto: dict, pedido: dict) -> str:
     import video
     import vinheta
 
+    if video._memoria_livre_mb() < 280:
+        raise RuntimeError("memória curta no motor agora")
     with tempfile.TemporaryDirectory() as pasta:
         arquivo = Path(pasta) / "reel.mp4"
         if pedido.get("replica"):
@@ -209,6 +270,7 @@ async def reel(request: Request) -> dict:
     try:
         endereco = await asyncio.to_thread(_montar_reel, texto, dados)
     except Exception as exc:
+        _anotar("reel", exc)
         print(f"[reel] falhou: {exc}", flush=True)
         return {"ok": False, "erro": str(exc)[:300]}
     print(f"[reel] pronto: {endereco}", flush=True)
@@ -280,6 +342,7 @@ async def vitrine_do_video(request: Request) -> dict:
     try:
         return await asyncio.to_thread(_cortar_vitrine, url, str(dados.get("categoria") or ""), dados)
     except Exception as exc:
+        _anotar("vitrine", exc)
         print(f"[vitrine] falhou: {exc}", flush=True)
         return {"ok": False, "erro": str(exc)[:300]}
 
