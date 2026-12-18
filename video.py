@@ -20,8 +20,8 @@ import vinheta
 LARGURA, ALTURA = 720, 1280
 FPS = 30
 VOZ = "pt-BR-AntonioNeural"
-MINIMO = 18.0
-CENA_MINIMA = 3.2
+MINIMO = 15.0
+CENA_MINIMA = 2.0
 CTA = "Comente a frase da série"
 ASSINATURA = "Pracinha"
 
@@ -143,8 +143,8 @@ async def _voz(texto: str, destino: Path) -> bool:
         await edge_tts.Communicate(
             texto,
             VOZ,
-            rate=os.environ.get("VOZ_RATE") or "+12%",
-            pitch=os.environ.get("VOZ_PITCH") or "-8Hz",
+            rate=os.environ.get("VOZ_RATE") or "+4%",
+            pitch=os.environ.get("VOZ_PITCH") or "-4Hz",
         ).save(str(destino))
         return destino.exists() and destino.stat().st_size > 1000
     except Exception:
@@ -387,13 +387,26 @@ def _gravar_cenas(
         audio = pasta / "voz.mp3"
         tem_audio = asyncio.run(_voz(falas, audio)) if voz else False
 
-        total = _duracao(audio) + 0.8 if tem_audio else 0.0
+        total = _duracao(audio) + 0.4 if tem_audio else 0.0
         # O Reels precisa passar dos 15 segundos; abaixo disso a entrega cai.
+        # Fala curta estica um pouco em vez de deixar o fim mudo: era o defeito
+        # do vídeo que acabava a voz e a imagem continuava sozinha.
+        if tem_audio and 0 < total < MINIMO:
+            fator = max(0.85, (total - 0.4) / (MINIMO - 0.4))
+            lenta = pasta / "voz-lenta.mp3"
+            _rodar(["-i", str(audio), "-filter:a", f"atempo={fator:.3f}",
+                    "-c:a", "libmp3lame", "-q:a", "2", str(lenta)])
+            audio = lenta
+            total = _duracao(audio) + 0.4
         if total < MINIMO:
             total = MINIMO
         pesos = [max(len(texto), 20) for _, texto in cenas]
         soma = sum(pesos)
         duracoes = [max(CENA_MINIMA, total * peso / soma) for peso in pesos]
+        # a soma das cenas é o total, nunca mais: cena mínima estourando o total
+        # empurrava imagem muda para depois do fim da voz
+        escala = total / sum(duracoes)
+        duracoes = [d * escala for d in duracoes]
 
         pedacos = []
         for indice, ((kicker, texto), duracao) in enumerate(zip(cenas, duracoes), start=1):
@@ -438,9 +451,9 @@ def _gravar_cenas(
             _rodar(
                 [
                     "-i", str(mudo), "-i", str(audio),
-                    "-filter_complex", "[1:a]loudnorm=I=-14:TP=-1.5:LRA=11,apad[a]",
+                    "-filter_complex", "[1:a]loudnorm=I=-14:TP=-1:LRA=11,aresample=44100,apad[a]",
                     "-map", "0:v", "-map", "[a]",
-                    "-c:v", "copy", "-c:a", "aac", "-b:a", "128k", "-shortest", "-movflags", "+faststart", str(destino),
+                    "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart", str(destino),
                 ]
             )
         else:
