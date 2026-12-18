@@ -100,7 +100,7 @@ def _cena(kicker: str, texto: str, rodape: str, estilo: int = 0, semente: int = 
         desenho.text(((LARGURA - largura) / 2, y), linha, font=fonte, fill=cor["texto"])
         y += altura_linha
 
-    fonte_kicker = fontes._fonte_do_titulo(desenho, kicker.upper(), LARGURA - 220, 30)
+    fonte_kicker = fontes._fonte_do_titulo(desenho, kicker.upper(), LARGURA - 220, 21)
     largura_kicker = desenho.textlength(kicker.upper(), font=fonte_kicker)
     desenho.text(((LARGURA - largura_kicker) / 2, 104), kicker.upper(), font=fonte_kicker, fill=acento)
     desenho.rounded_rectangle(
