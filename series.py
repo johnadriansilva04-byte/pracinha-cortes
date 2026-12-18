@@ -591,8 +591,16 @@ Proibido encerrar com conselho mole. Nada de "é importante ficar atento", "tenh
 pessoa faz hoje: "desliga a ligação e retorna pelo número do cartão", "confere o nome do
 recebedor antes de confirmar o PIX"."""
 
+REGRA_DO_GANCHO = """REGRA DO GANCHO, vale para toda série:
+a primeira frase falada é a mais forte do roteiro — pergunta ou fato chocante,
+com número quando houver, no máximo 12 palavras. Proibido abrir com saudação,
+"Aqui é o Pracinha" ou nome da série: isso atrasa o gancho e o dedo pula.
+O campo "pergunta" é esse gancho. Vídeo de 35 a 50 segundos: fato e dica
+completos, sem enrolação.
+"""
+
 for _ficha in SERIES.values():
-    _ficha["instrucao"] = _ficha.get("instrucao", "") + REGRA_DA_HISTORIA
+    _ficha["instrucao"] = _ficha.get("instrucao", "") + REGRA_DA_HISTORIA + REGRA_DO_GANCHO
 
 
 def dados(serie: str) -> dict:

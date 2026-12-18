@@ -1,6 +1,7 @@
-"""Montagem do corte: capa na frente, narração por cima.
+"""Montagem do corte: filme em movimento de cara, narração por cima.
 
-Todo corte abre com a capa e fecha com a chamada da vitrine. O texto vem do
+Nada de capa parada na frente atrasando o gancho: o corte abre no corpo,
+com a chamada falada. A capa é do post, fora do vídeo. O texto vem do
 `vitrine.roteiro`, que já sabe a palavra e a loja.
 """
 
@@ -70,17 +71,10 @@ def montar_corte(
     venda: bool = False,
     capa: Path | None = None,
 ) -> Path:
-    """Corte completo: foto de capa, corpo e chamada falada."""
+    """Corte completo: corpo em movimento e chamada falada, sem capa na frente."""
     with tempfile.TemporaryDirectory() as pasta:
-        cartao = Path(capa) if capa is not None and Path(capa).exists() else Path(pasta) / "capa.png"
-        if cartao.parent == Path(pasta):
-            # capa é foto ou quadro bom do próprio vídeo, nunca arte escrita
-            _rodar(["-ss", "1", "-i", str(video), "-frames:v", "1",
-                    "-vf", f"scale={LARGURA}:{ALTURA}:force_original_aspect_ratio=increase,crop={LARGURA}:{ALTURA}",
-                    str(cartao)])
-        com_capa(video, cartao, Path(pasta) / "com-capa.mp4")
         texto = vitrine.roteiro(segundos, indice, categoria, ideia, venda)
-        final = com_narracao(Path(pasta) / "com-capa.mp4", texto, destino)
+        final = com_narracao(video, texto, destino)
         if final != destino:
             Path(final).replace(destino)
     return destino

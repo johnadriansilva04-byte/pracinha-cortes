@@ -1,4 +1,4 @@
-"""Reels de 20 segundos: quatro cenas, voz do Pracinha e o card da questão."""
+"""Reels de 35-50 segundos: gancho primeiro, filme em movimento, voz do Pracinha."""
 
 import asyncio
 import io
@@ -20,7 +20,7 @@ import vinheta
 LARGURA, ALTURA = 720, 1280
 FPS = 30
 VOZ = "pt-BR-AntonioNeural"
-MINIMO = 15.0
+MINIMO = 35.0
 CENA_MINIMA = 2.0
 CTA = "Comente a frase da série"
 ASSINATURA = "Pracinha"
@@ -124,9 +124,10 @@ def _cena(kicker: str, texto: str, rodape: str, estilo: int = 0, semente: int = 
 
 def montar_replica(dados: dict, destino: Path, voz: bool = True, estilo: int = 0, edicao: int = 1) -> Path:
     """Réplica: salve pelo nome, a crítica repetida, o documento e a fonte."""
+    # gancho primeiro: a pergunta abre, o salve vem depois dela
     cenas = [
-        (series.saudacao(series.dados("replica")["horario"]), f"Aqui é o Pracinha. {dados.get('salve') or ''}"),
         (series.dados("replica")["kicker"], dados.get("pergunta") or ""),
+        ("O salve", dados.get("salve") or ""),
         ("O documento", dados.get("fato") or ""),
         ("A fonte", dados.get("fonte") or ""),
         ("Sua vez", dados.get("convite") or ""),
@@ -143,7 +144,7 @@ async def _voz(texto: str, destino: Path) -> bool:
         await edge_tts.Communicate(
             texto,
             VOZ,
-            rate=os.environ.get("VOZ_RATE") or "+4%",
+            rate=os.environ.get("VOZ_RATE") or "+8%",
             pitch=os.environ.get("VOZ_PITCH") or "-4Hz",
         ).save(str(destino))
         return destino.exists() and destino.stat().st_size > 1000
@@ -173,13 +174,32 @@ def _curto(texto: str, limite: int = 100) -> str:
 
 
 def _gancho(pronto: dict) -> str:
-    """A primeira cena é o dedo no scroll: assunto curto e seco."""
-    pergunta = " ".join((pronto.get("gancho") or pronto.get("pergunta") or "").split())
-    for marca in ("?", "."):
-        if marca in pergunta:
-            pergunta = pergunta.split(marca)[0] + marca
-            break
-    return _curto(pergunta, 62)
+    """A frase mais forte do roteiro, nos 2 primeiros segundos.
+
+    Sem saudação nem nome da série antes: entre gancho, pergunta, fato e
+    a primeira frase da história, ganha a que tem número, pergunta ou
+    exclamação — e é curta o bastante pra caber no dedo no scroll.
+    """
+    historia = [f for f in (pronto.get("historia") or []) if f]
+    candidatos = [pronto.get("gancho"), pronto.get("pergunta"),
+                  pronto.get("fato"), historia[0] if historia else ""]
+    melhor, nota_melhor = "", -1
+    for candidato in candidatos:
+        frase = " ".join(str(candidato or "").split())
+        for marca in ("?", ".", "!"):
+            if marca in frase:
+                frase = frase.split(marca)[0] + marca
+                break
+        frase = _curto(frase, 80)
+        if not frase or frase.lower().startswith(
+                ("aqui é o pracinha", "bom dia", "boa tarde", "boa noite", "salve")):
+            continue
+        nota = (3 if any(c.isdigit() for c in frase) else 0)
+        nota += 2 if frase.endswith("?") else 1 if frase.endswith("!") else 0
+        nota += 1 if len(frase.split()) <= 14 else 0
+        if nota > nota_melhor:
+            melhor, nota_melhor = frase, nota
+    return melhor
 
 
 
@@ -212,17 +232,23 @@ def roteiro(
     fato = pronto.get("fato") or ""
     dica = pronto.get("dica") or ""
     historia = [f for f in (pronto.get("historia") or []) if f]
-    abertura = series.saudacao(series.dados(serie)["horario"] if serie else "")
-    cenas = [(abertura, f"{series.entrada(serie)} {_gancho(pronto)}")]
+    # primeiro quadro: filme em movimento e o gancho falado. Saudação e
+    # nome da série não atrasam a frase forte; a série vai escrita em cima.
+    cenas = [(kicker, _gancho(pronto))]
     if historia:
         # a história é o vídeo: começo, prova, virada, desfecho e lição, nesta ordem
         rotulos = ("O caso", "O documento", "A virada", "O desfecho", "A lição")
         cenas += [(rotulo, _curto(frase, 200)) for rotulo, frase in zip(rotulos, historia)]
+        # vídeo maior (35-50s): fato e dica entram como cena própria;
+        # o dedupe tira o que a história já disse
+        cenas += [("O fato", _curto(fato)), ("Na prática", _curto(dica))]
     else:
         cenas += [
-            (f"{kicker} · episódio {edicao}", _curto(pergunta)),
-            ("O caso", _curto(fato or pergunta)),
-            ("O que muda pra você", _curto(dica or pergunta)),
+            (f"{kicker} · episódio {edicao}", _curto(pergunta, 160)),
+            ("O caso", _curto(fato or pergunta, 160)),
+            ("O documento", _curto(pronto.get("fonte") or pronto.get("documento") or fato, 160)),
+            ("O que muda pra você", _curto(dica or pergunta, 160)),
+            ("Na prática", _curto(dica, 160)),
         ]
     cenas += [
         ("Sua vez", _curto(f"{bordao} Responde aqui embaixo: sim ou não?".strip(), 90)),
@@ -254,18 +280,13 @@ def montar(
     capa: Path | None = None,
 ) -> Path:
     cenas = roteiro(pronto, edicao, kicker, bordao, final, vinheta_serie)
-    if vinheta_serie:
-        # a vinheta já abre dizendo "Aqui é o Pracinha": repetir na primeira cena
-        # fazia a mesma capa aparecer duas vezes na frente do vídeo
-        cenas = cenas[1:]
     return _gravar_cenas(cenas, destino, voz, estilo, bordao, vinheta_serie, capa=capa)
 
 
 def montar_piloto(serie: str, destino: Path, voz: bool = True, estilo: int = 0) -> Path:
     """Episódio piloto: apresenta a série antes de começar a história."""
     piloto = series.piloto(serie)
-    abertura = series.saudacao(series.dados(serie)["horario"])
-    cenas = [(abertura, f"Aqui é o Pracinha. Série nova: {piloto['titulo']}")] + [
+    cenas = [(series.dados(serie)["kicker"], f"Série nova: {piloto['titulo']}.")] + [
         (series.dados(serie)["kicker"], linha) for linha in piloto["linhas"]
     ]
     return _gravar_cenas(cenas, destino, voz, estilo, series.bordao(serie), serie)
@@ -408,17 +429,17 @@ def _gravar_cenas(
         tem_audio = asyncio.run(_voz(falas, audio)) if voz else False
 
         total = _duracao(audio) + 0.4 if tem_audio else 0.0
-        # O Reels precisa passar dos 15 segundos; abaixo disso a entrega cai.
-        # Fala curta estica um pouco em vez de deixar o fim mudo: era o defeito
-        # do vídeo que acabava a voz e a imagem continuava sozinha.
-        if tem_audio and 0 < total < MINIMO:
-            fator = max(0.85, (total - 0.4) / (MINIMO - 0.4))
+        # Alvo 35-50s vem de roteiro com mais cena, não de voz arrastada:
+        # só estica um tiquinho (até 8%) quem já chegou perto do piso.
+        # Fala bem mais curta fica curta — fim mudo e voz lenta são piores.
+        if tem_audio and MINIMO * 0.92 <= total < MINIMO:
+            fator = max(0.92, (total - 0.4) / (MINIMO - 0.4))
             lenta = pasta / "voz-lenta.mp3"
             _rodar(["-i", str(audio), "-filter:a", f"atempo={fator:.3f}",
                     "-c:a", "libmp3lame", "-q:a", "2", str(lenta)])
             audio = lenta
             total = _duracao(audio) + 0.4
-        if total < MINIMO:
+        if not tem_audio and total < MINIMO:
             total = MINIMO
         pesos = [max(len(texto), 20) for _, texto in cenas]
         soma = sum(pesos)

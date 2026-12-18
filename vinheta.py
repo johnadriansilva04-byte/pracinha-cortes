@@ -1,9 +1,9 @@
-"""Vinheta: o Pracinha abre toda peça, mas cada série tem a sua cara.
+"""Assinatura discreta do Pracinha, sem tela colorida na frente.
 
-Personagem oficial azul (a marca, igual sempre) sobre a chuva de código
-na cor da série, com um quadro do próprio episódio escurecido atrás e
-variação sutil por episódio. Vale para o reel das séries e para o corte
-do Cinema de Arquivo.
+O primeiro quadro é o filme/foto do episódio em movimento, com o gancho
+falado por cima: o personagem oficial entra pequeno no canto, some em
+poucos segundos e não atrasa nada. A arte cheia (personagem sobre a
+chuva de código na cor da série) continua existindo como capa do post.
 """
 
 import hashlib
@@ -20,7 +20,10 @@ import fontes
 import series
 
 LARGURA, ALTURA, FPS = 720, 1280, 30
-DURACAO = 2.8
+# sem tela separada na frente: a "vinheta" não soma segundo nenhum ao vídeo
+DURACAO = 0.0
+DURACAO_CAPA = 2.8  # só a capa animada avulsa, fora do corpo do vídeo
+ASSINATURA_SEGUNDOS = 2.2  # personagem discreto no canto, depois some
 FUNDO = "#080b0e"
 TITULO = "#f4f7f5"
 BORDAO = "#b6ffd2"
@@ -340,27 +343,27 @@ def gerar(
         # filme escurecido andando devagar + chuva da série + personagem
         filtro = (
             f"[0:v]scale=864:1536:force_original_aspect_ratio=increase,crop=864:1536,"
-            f"crop={LARGURA}:{ALTURA}:'(in_w-{LARGURA})*t/{DURACAO:.2f}':'(in_h-{ALTURA})/2',"
+            f"crop={LARGURA}:{ALTURA}:'(in_w-{LARGURA})*t/{DURACAO_CAPA:.2f}':'(in_h-{ALTURA})/2',"
             f"fps={FPS},eq=brightness=-0.16:saturation=0.8[v0];"
-            f"[1:v]crop={LARGURA}:{ALTURA}:0:'(in_h-{ALTURA})*(1-t/{DURACAO:.2f})',fps={FPS}[v1];"
+            f"[1:v]crop={LARGURA}:{ALTURA}:0:'(in_h-{ALTURA})*(1-t/{DURACAO_CAPA:.2f})',fps={FPS}[v1];"
             f"[v0][v1]overlay=0:0[v2];"
             f"[v2][2:v]overlay=0:0,fade=t=in:st=0:d=0.35,"
-            f"fade=t=out:st={DURACAO - 0.5:.2f}:d=0.5,format=yuv420p[v]"
+            f"fade=t=out:st={DURACAO_CAPA - 0.5:.2f}:d=0.5,format=yuv420p[v]"
         )
         entradas = ["-loop", "1", "-i", str(fundo), "-loop", "1", "-i", str(cartao),
                     "-loop", "1", "-i", str(marca_png)]
     else:
         # o código cai, a tela pisca e o robô fica: a capa ganha vida
         filtro = (
-            f"[0:v]crop={LARGURA}:{ALTURA}:0:'(in_h-{ALTURA})*(1-t/{DURACAO:.2f})',fps={FPS},"
+            f"[0:v]crop={LARGURA}:{ALTURA}:0:'(in_h-{ALTURA})*(1-t/{DURACAO_CAPA:.2f})',fps={FPS},"
             f"eq=brightness='-0.05*sin(2*PI*t*3)':saturation=1.15[v0];"
             f"[v0][1:v]overlay=0:0,fade=t=in:st=0:d=0.35,"
-            f"fade=t=out:st={DURACAO - 0.5:.2f}:d=0.5,format=yuv420p[v]"
+            f"fade=t=out:st={DURACAO_CAPA - 0.5:.2f}:d=0.5,format=yuv420p[v]"
         )
         entradas = ["-loop", "1", "-i", str(cartao), "-loop", "1", "-i", str(marca_png)]
     _rodar(
         [
-            *entradas, "-t", f"{DURACAO}",
+            *entradas, "-t", f"{DURACAO_CAPA}",
             "-filter_complex", filtro, "-map", "[v]",
             "-c:v", "libx264", "-preset", "faster", "-crf", "20", str(destino),
         ]
@@ -393,10 +396,10 @@ def gerar_com_foto(foto: Path, pasta: Path | None = None) -> Path:
     destino = pasta / f"capa-{hashlib.md5(foto.read_bytes()).hexdigest()[:12]}.mp4"
     if destino.exists():
         return destino
-    quadros = int(DURACAO * FPS)
+    quadros = int(DURACAO_CAPA * FPS)
     _rodar(
         [
-            "-loop", "1", "-i", str(foto), "-t", f"{DURACAO}",
+            "-loop", "1", "-i", str(foto), "-t", f"{DURACAO_CAPA}",
             "-vf",
             f"scale={LARGURA}:{ALTURA}:force_original_aspect_ratio=increase,crop={LARGURA}:{ALTURA},"
             f"zoompan=z='min(zoom+0.0008,1.08)':d={quadros}:s={LARGURA}x{ALTURA}:fps={FPS},"
@@ -407,51 +410,51 @@ def gerar_com_foto(foto: Path, pasta: Path | None = None) -> Path:
     return destino
 
 
+def _assinatura(serie: str, semente: int = 0) -> bytes:
+    """Só o rosto do personagem, recortado da arte oficial, pra ir no canto."""
+    arte = _marca(serie, semente=semente, tamanho=0.92)
+    rosto = arte.crop((80, 300, LARGURA - 80, 860))
+    saida = io.BytesIO()
+    rosto.save(saida, format="PNG", optimize=True)
+    return saida.getvalue()
+
+
 def aplicar(
     conteudo: Path, serie: str, destino: Path, titulo: str = "", capa: Path | None = None
 ) -> Path:
-    """Põe a abertura na frente do vídeo: foto da caixa, se tiver; senão a arte da série."""
-    if capa is not None and Path(capa).exists():
-        vinheta = gerar_com_foto(Path(capa))
-    else:
-        semente = int(hashlib.md5(conteudo.read_bytes()[:2_000_000]).hexdigest()[:6], 16)
-        pasta = Path(tempfile.gettempdir()) / "vinhetas"
-        pasta.mkdir(parents=True, exist_ok=True)
-        fundo = _quadro_do_video(conteudo, pasta)
-        vinheta = gerar(serie, pasta=pasta, semente=semente, titulo=titulo, fundo=fundo)
+    """Assina o vídeo sem atrasar o gancho.
+
+    Nada de capa colorida parada na frente nem silêncio de abertura: o
+    filme do episódio abre em movimento, o gancho é falado de cara e o
+    personagem entra pequeno no canto superior, sumindo em poucos
+    segundos. A duração e o áudio do conteúdo ficam intactos. A foto de
+    capa segue sendo a capa do post, fora do corpo do vídeo.
+    """
+    semente = int(hashlib.md5(conteudo.read_bytes()[:2_000_000]).hexdigest()[:6], 16)
+    pasta = Path(tempfile.gettempdir()) / "vinhetas"
+    pasta.mkdir(parents=True, exist_ok=True)
+    assinatura = pasta / f"assinatura-{serie}-{semente % 97}.png"
+    assinatura.write_bytes(_assinatura(serie, semente))
     tem_audio = bool(_duracao_audio(conteudo))
+    filtro = (
+        f"[0:v]scale={LARGURA}:{ALTURA}:force_original_aspect_ratio=decrease,"
+        f"pad={LARGURA}:{ALTURA}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={FPS}[v0];"
+        f"[1:v]scale=190:-1,format=rgba,"
+        f"fade=t=in:st=0.15:d=0.3:alpha=1,"
+        f"fade=t=out:st={ASSINATURA_SEGUNDOS - 0.5:.2f}:d=0.5:alpha=1[marca];"
+        f"[v0][marca]overlay=W-w-24:36:enable='lt(t,{ASSINATURA_SEGUNDOS})',format=yuv420p[v]"
+    )
+    argumentos = [
+        "-i", str(conteudo), "-loop", "1", "-i", str(assinatura),
+        "-filter_complex", filtro, "-map", "[v]",
+    ]
     if tem_audio:
-        _rodar(
-            [
-                "-i", str(vinheta), "-i", str(conteudo),
-                "-f", "lavfi", "-t", f"{DURACAO}", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100",
-                "-filter_complex",
-                f"[0:v]scale={LARGURA}:{ALTURA}:force_original_aspect_ratio=decrease,"
-                f"pad={LARGURA}:{ALTURA}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={FPS}[v0];"
-                f"[1:v]scale={LARGURA}:{ALTURA}:force_original_aspect_ratio=decrease,"
-                f"pad={LARGURA}:{ALTURA}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={FPS}[v1];"
-                "[v0][v1]concat=n=2:v=1:a=0[v];"
-                "[2:a]aformat=sample_rates=44100:channel_layouts=stereo[s];"
-                "[1:a]aresample=44100,aformat=sample_rates=44100:channel_layouts=stereo[c];"
-                "[s][c]concat=n=2:v=0:a=1[a]",
-                "-map", "[v]", "-map", "[a]",
-                "-c:v", "libx264", "-preset", "faster", "-crf", "20",
-                "-c:a", "aac", "-b:a", "128k", "-shortest", "-movflags", "+faststart", str(destino),
-            ]
-        )
-    else:
-        _rodar(
-            [
-                "-i", str(vinheta), "-i", str(conteudo),
-                "-filter_complex",
-                f"[0:v]scale={LARGURA}:{ALTURA}:force_original_aspect_ratio=decrease,"
-                f"pad={LARGURA}:{ALTURA}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={FPS}[v0];"
-                f"[1:v]scale={LARGURA}:{ALTURA}:force_original_aspect_ratio=decrease,"
-                f"pad={LARGURA}:{ALTURA}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={FPS}[v1];"
-                "[v0][v1]concat=n=2:v=1:a=0[v]",
-                "-map", "[v]", "-c:v", "libx264", "-preset", "faster", "-crf", "20", "-movflags", "+faststart", str(destino),
-            ]
-        )
+        argumentos += ["-map", "0:a", "-c:a", "aac", "-b:a", "192k"]
+    argumentos += [
+        "-c:v", "libx264", "-preset", "faster", "-crf", "20",
+        "-shortest", "-movflags", "+faststart", str(destino),
+    ]
+    _rodar(argumentos)
     return destino
 
 
