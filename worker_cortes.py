@@ -209,6 +209,31 @@ def _montar_reel(texto: dict, pedido: dict) -> str:
         return entrega.subir(final.read_bytes(), "mp4", "video/mp4")
 
 
+_TRABALHOS: dict[str, dict] = {}
+
+
+async def _trabalho(trabalho_id: str, texto, dados: dict) -> None:
+    """Renderiza em segundo plano: a requisição não segura a conexão aberta.
+
+    Conexão longa pelo Cloudflare cai em ~140s e o endereço do vídeo se
+    perdia no meio. Agora o bot pergunta de tempos em tempos se ficou pronto.
+    """
+    try:
+        endereco = await _renderizar(_montar_reel, texto, dados)
+        _TRABALHOS[trabalho_id] = {"pronto": True, "ok": True, "video": endereco}
+        print(f"[reel] pronto: {endereco}", flush=True)
+    except Exception as exc:
+        _anotar("reel", exc)
+        _TRABALHOS[trabalho_id] = {"pronto": True, "ok": False, "erro": str(exc)[:300]}
+        print(f"[reel] falhou: {exc}", flush=True)
+
+
+@app.get("/reel/{trabalho_id}")
+async def reel_estado(trabalho_id: str) -> dict:
+    """O bot pergunta aqui, rapidinho, se o vídeo já nasceu."""
+    return _TRABALHOS.get(trabalho_id) or {"pronto": False, "ok": False, "erro": "trabalho desconhecido"}
+
+
 @app.post("/reel")
 async def reel(request: Request) -> dict:
     """Recebe o texto do episódio e devolve o endereço do reel pronto."""
@@ -219,6 +244,14 @@ async def reel(request: Request) -> dict:
     if not dados.get("piloto"):
         if not isinstance(texto, dict) or not str(texto.get("pergunta") or "").strip():
             raise HTTPException(status_code=422, detail="sem pergunta para gravar")
+    if dados.get("assincrono"):
+        import asyncio
+        import uuid
+
+        trabalho_id = uuid.uuid4().hex[:16]
+        _TRABALHOS[trabalho_id] = {"pronto": False}
+        asyncio.create_task(_trabalho(trabalho_id, texto, dados))
+        return {"ok": True, "trabalho": trabalho_id}
     try:
         endereco = await _renderizar(_montar_reel, texto, dados)
     except Exception as exc:
