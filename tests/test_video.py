@@ -156,3 +156,19 @@ def test_voz_do_reel_e_a_mesma_da_narracao(tmp_path, monkeypatch):
     assert asyncio.run(video._voz("Aqui é o Pracinha.", tmp_path / "voz.mp3"))
     assert visto["rate"] == "+4%"
     assert visto["pitch"] == "-4Hz"
+
+
+def test_pergunta_sem_fato_e_dica_nao_repete_na_fala():
+    cenas = video._sem_cenas_repetidas(video.roteiro({"pergunta": "Quem assinou isso?"}, serie="guerra")[1:])
+    falas = " ".join(texto for _, texto in cenas)
+    assert falas.count("Quem assinou isso?") == 1
+
+
+def test_bordao_na_historia_nao_repete_no_fecho():
+    roteiro = {
+        "pergunta": "Quem assinou?",
+        "historia": ["O documento chegou sem assinatura.", "Não queremos dominar ninguém."],
+    }
+    cenas = video._sem_cenas_repetidas(video.roteiro(roteiro, bordao="Não queremos dominar ninguém.", serie="maquinas")[1:])
+    falas = " ".join(texto for _, texto in cenas)
+    assert falas.count("Não queremos dominar ninguém.") == 1
