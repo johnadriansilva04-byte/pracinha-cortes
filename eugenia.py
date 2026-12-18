@@ -800,41 +800,51 @@ def post_do_slot(hora: str = HORARIO, publico: list[dict] | None = None) -> dict
     }
 
 
-def _chave_do_slot(hora: str) -> str:
-    return f"{_agora().date().isoformat()}:{hora}"
+def _chave_do_slot(hora: str, quando: str | None = None) -> str:
+    dia = (quando or _agora().date().isoformat())[:10]
+    return f"{dia}:{hora}"
 
 
-def publicar_slot(hora: str = HORARIO) -> dict | None:
-    """Monta o card, sobe e põe na fila. Registra o episódio no histórico."""
+def publicar_slot(hora: str = HORARIO, quando: str | None = None) -> dict | None:
+    """Monta o episódio, sobe e põe na fila no horário fixo.
+
+    A esteira produz adiantado: a chave é o dia de publicação, não o dia
+    em que o episódio foi fabricado.
+    """
     import posts
     import questao
 
     dados = estado()
-    chave = _chave_do_slot(hora)
+    chave = _chave_do_slot(hora, quando)
     if chave in (dados.get("slots") or []):
         return None  # este horário já saiu hoje: o relógio bate a cada cinco minutos
     peca = post_do_slot(hora)
     url = ""
-    try:
-        import tempfile
+    if not (os.environ.get("CORTES_URL") or "").strip():
+        try:
+            import tempfile
 
-        with tempfile.TemporaryDirectory() as pasta:
-            arquivo = Path(pasta) / "eugenia.mp4"
-            video_do_slot(peca, arquivo)
-            url = questao._subir(arquivo.read_bytes(), "mp4", "video/mp4")
-    except Exception as exc:
-        print(f"[eugenia] vídeo não saiu, vai o card: {exc}", flush=True)
+            with tempfile.TemporaryDirectory() as pasta:
+                arquivo = Path(pasta) / "eugenia.mp4"
+                video_do_slot(peca, arquivo)
+                url = questao._subir(arquivo.read_bytes(), "mp4", "video/mp4")
+        except Exception as exc:
+            print(f"[eugenia] o vídeo do estudo não saiu: {exc}", flush=True)
     if not url:
         try:
-            png = questao._card(peca["titulo"], KICKER, (peca["temporada"] + peca["episodio"]) % 5)
-            url = questao._subir(png)
+            url = questao.montar_aqui(
+                {"pergunta": peca["titulo"], "fato": peca.get("resumo") or peca["titulo"], "dica": peca.get("licao") or ""},
+                "eugenia",
+                (peca["temporada"] + peca["episodio"]) % 5,
+                peca["episodio"],
+            )
         except Exception as exc:
-            print(f"[eugenia] card não saiu: {exc}", flush=True)
+            print(f"[eugenia] o reel do estudo não saiu: {exc}", flush=True)
             url = ""
     if not url:
         _anotar_pendencia(peca, "card não subiu")
         return None
-    posts.agendar(url, peca["legenda"], serie=SERIE)
+    posts.agendar(url, peca["legenda"], quando=quando, serie=SERIE)
     if peca.get("_usados"):
         _marcar_citados(peca["_usados"])
     dados = estado()

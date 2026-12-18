@@ -1,13 +1,15 @@
-"""Rodízio dos horários: cada hora tem a sua série até a temporada acabar.
+"""Rodízio dos horários: cada hora tem a sua série, e o horário não muda.
 
-Quando os episódios de uma série terminam, a vaga do horário vai para a mais
-votada da fila e o público não vê buraco na grade.
+Quando os dez episódios de uma temporada terminam, a mesma série abre uma
+temporada nova, com tema novo, no mesmo horário. O público não vê buraco
+na grade nem troca de horário.
 """
 
 import grade
 import temporada
 
-TEMPORADAS = {"cinema": 5, "brasil": 5, "guerra": 15}
+EPISODIOS_POR_TEMPORADA = 10
+TEMPORADAS = {}  # toda série fecha a temporada em dez episódios
 
 
 def _disponivel(nome: str) -> bool:
@@ -36,9 +38,14 @@ def proxima(serie: str) -> str | None:
 
 
 def assumir(serie: str) -> str | None:
-    """Temporada acabou: a próxima da fila assume o horário; sem fila, a mesma série
-    volta com temporada nova, e o horário nunca fica vazio."""
-    nova = proxima(serie) or serie
+    """Temporada acabou: a mesma série volta com temporada e tema novos.
+
+    O horário é fixo e não muda de dono por causa do fim da temporada.
+    """
+    nova = serie
     ja_contados = max(temporada.proximo_episodio(nova) - 1, 0)
-    temporada.definir_total(nova, ja_contados + TEMPORADAS.get(nova, 5))
+    temporada.definir_total(
+        nova, ja_contados + TEMPORADAS.get(nova, EPISODIOS_POR_TEMPORADA)
+    )
+    temporada.marcar_nova_temporada(nova)
     return nova

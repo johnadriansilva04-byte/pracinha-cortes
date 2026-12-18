@@ -61,6 +61,17 @@ def definir_total(serie: str, quantos: int) -> None:
     _gravar(dados)
 
 
+def marcar_nova_temporada(serie: str) -> None:
+    """A próxima leva é temporada nova: tema novo, sem repetir o anterior.
+
+    Episódio planejado da temporada velha não entra na nova.
+    """
+    dados = _ler()
+    dados[f"nova_temporada:{serie}"] = True
+    dados[f"temporada:{serie}"] = []
+    _gravar(dados)
+
+
 def acabou(serie: str) -> bool:
     limite = total(serie)
     return bool(limite) and proximo_episodio(serie) > limite
@@ -98,11 +109,17 @@ async def planejar(serie: str, quantos: int = 5) -> list[dict]:
     modelo, nome = cliente
     proximo = proximo_episodio(serie)
     feitos = _ler().get(f"ultimos:{serie}") or []
-    historico = (
-        f"Os últimos episódios foram: {'; '.join(feitos[-3:])}. Continue de onde parou."
-        if feitos
-        else "Esta é a primeira temporada: comece do começo."
-    )
+    if _ler().get(f"nova_temporada:{serie}"):
+        historico = (
+            "A temporada anterior fechou em dez episódios. Esta é uma temporada "
+            "NOVA, com tema novo: escolha um assunto diferente do anterior, dê um "
+            "nome novo para a temporada e comece a história do zero, sem repetir "
+            f"o fio anterior. O que já foi contado: {'; '.join(feitos[-3:]) or 'nada'}."
+        )
+    elif feitos:
+        historico = f"Os últimos episódios foram: {'; '.join(feitos[-3:])}. Continue de onde parou."
+    else:
+        historico = "Esta é a primeira temporada: comece do começo."
     pedido = PLANO.format(
         kicker=series.dados(serie)["kicker"], proximo=proximo, historico=historico, quantos=quantos
     )
@@ -137,6 +154,9 @@ async def planejar(serie: str, quantos: int = 5) -> list[dict]:
         )
     if not episodios:
         raise RuntimeError("o modelo não devolveu episódios")
+    dados_guardados = _ler()
+    if dados_guardados.pop(f"nova_temporada:{serie}", None):
+        _gravar(dados_guardados)
     return episodios
 
 

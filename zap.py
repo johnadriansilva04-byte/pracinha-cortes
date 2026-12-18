@@ -39,11 +39,9 @@ MENU = (
     "O que você quer?\n"
     "\n"
     "1 mandar vídeo ou foto\n"
-    "2 a fila de posts\n"
-    "3 o que sai hoje\n"
-    "4 a fila de corte\n"
-    "5 pausar ou religar o robô\n"
-    "6 status do robô\n"
+    "2 ver a fila de posts\n"
+    "3 pausar ou religar o robô\n"
+    "4 status do robô\n"
     "\n"
     "Responde com o número."
 )
@@ -300,7 +298,11 @@ def alternar_pausa() -> str:
 
 
 def fila_de_posts() -> str:
-    """A fila que o doutor quer ver: a de publicação, não a de corte."""
+    """A fila inteira que o doutor quer ver: as próximas 25 publicações.
+
+    Não é só a de hoje: a esteira mantém uns três dias de grade prontos,
+    cada série no seu horário fixo, e é isso que aparece aqui, por dia.
+    """
     try:
         import posts
 
@@ -309,14 +311,25 @@ def fila_de_posts() -> str:
         return f"Não consegui ler a fila: {exc}"
     if not fila:
         return "A fila de posts está vazia.\n\nEscreve menu para voltar."
-    linhas = [f"{len(fila)} post(s) na fila:", ""]
-    for item in fila[:8]:
-        hora = _horario_do_dia(item.get("quando") or "") or "sem hora"
+    mostrados = fila[:25]
+    linhas = [f"{len(mostrados)} publicação(ões) na fila:", ""]
+    dia_atual = ""
+    for item in mostrados:
+        quando = str(item.get("quando") or "")
+        dia = quando[:10]
+        if dia != dia_atual:
+            dia_atual = dia
+            rotulo = f"{dia[8:10]}/{dia[5:7]}" if len(dia) == 10 else "sem dia"
+            linhas.append(rotulo)
+        hora = quando[11:16] or "sem hora"
         serie = str(item.get("serie") or "livre")
-        ideia = str(item.get("legenda") or "").split("\n")[0][:44]
+        ideia = str(item.get("legenda") or "").split("\n")[0][:40]
         linhas.append(f"· {hora} — {serie}: {ideia}")
-    if len(fila) > 8:
-        linhas.append(f"· e mais {len(fila) - 8} post(s)")
+    if len(fila) > len(mostrados):
+        linhas.append(f"· e mais {len(fila) - len(mostrados)} post(s) depois dessas")
+    primeiro = str((mostrados[0] or {}).get("imagem") or "")
+    if primeiro.lower().split("?")[0].endswith((".mp4", ".mov", ".m4v")):
+        linhas += ["", f"Vídeo do próximo: {primeiro}"]
     linhas += ["", "Escreve menu para voltar."]
     return "\n".join(linhas)
 
@@ -380,6 +393,13 @@ def status_do_robo() -> str:
         proximo = min((str(i.get("quando") or "") for i in fila), default="")
         if proximo:
             linhas.append(f"Próximo post: {_horario_do_dia(proximo)}")
+        try:
+            import estoque
+
+            geral = estoque.nivel()
+            linhas.append(f"Estoque de vídeo: {geral['prontos']}/{geral['alvo']} ({geral['estado']})")
+        except Exception:
+            pass
     except Exception as exc:
         linhas.append(f"Fila de posts: erro ({exc})")
     try:
@@ -418,7 +438,7 @@ def tratar(numero: str, texto: str, com_botoes: bool = False) -> str:
         return MENU_BOTOES if com_botoes else MENU
 
     guardado = passo_de(numero)
-    if not guardado and limpo[:1] in {"1", "2", "3", "4", "5", "6"}:
+    if not guardado and limpo[:1] in {"1", "2", "3", "4"}:
         # número solto sem menu aberto: trata como escolha do menu
         guardar_passo(numero, "menu")
         guardado = ("menu", {})
@@ -437,14 +457,8 @@ def tratar(numero: str, texto: str, com_botoes: bool = False) -> str:
             return fila_de_posts()
         if limpo.startswith("3"):
             guardar_passo(numero, "menu")
-            return do_dia()
-        if limpo.startswith("4"):
-            guardar_passo(numero, "menu")
-            return resumo_fila()
-        if limpo.startswith("5"):
-            guardar_passo(numero, "menu")
             return alternar_pausa()
-        if limpo.startswith("6"):
+        if limpo.startswith("4"):
             guardar_passo(numero, "menu")
             return status_do_robo()
         return "Toca num botão abaixo para escolher."
@@ -925,11 +939,9 @@ def botoes_do_passo(passo: str, dados: dict | None = None) -> list[list[dict]]:
 
         return [
             [{"text": "🎬 mandar vídeo ou foto", "callback_data": "1"},
-             {"text": "📋 a fila de posts", "callback_data": "2"}],
-            [{"text": "📅 o que sai hoje", "callback_data": "3"},
-             {"text": "🎞️ a fila de corte", "callback_data": "4"}],
-            [{"text": "▶ religar" if painel.pausado() else "⏸ pausar", "callback_data": "5"},
-             {"text": "📊 status do robô", "callback_data": "6"}],
+             {"text": "📋 ver a fila", "callback_data": "2"}],
+            [{"text": "▶ religar" if painel.pausado() else "⏸ pausar", "callback_data": "3"},
+             {"text": "📊 status do robô", "callback_data": "4"}],
         ]
     if passo == "tipo":
         return [
