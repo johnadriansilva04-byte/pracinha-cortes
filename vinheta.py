@@ -61,9 +61,9 @@ def _campo(semente: int) -> Image.Image:
     altura = ALTURA * 3
     imagem = Image.new("RGB", (LARGURA, altura), "#02060a")
     desenho = ImageDraw.Draw(imagem)
-    fonte = fontes._fonte("DejaVuSans-Bold.ttf", 24)
+    fonte = fontes._fonte("DejaVuSans-Bold.ttf", 20)
     aceso, medio, fundo = _rgba(VERDE_CLARO)[:3], _rgba(VERDE)[:3], _rgba("#043d1c")[:3]
-    for x in range(6, LARGURA, 32):
+    for x in range(4, LARGURA, 24):
         y = rnd.randint(-altura // 2, 0)
         while y < altura:
             tamanho = rnd.randint(8, 26)
@@ -73,48 +73,124 @@ def _campo(semente: int) -> Image.Image:
                     cor = aceso
                 else:
                     cor = tuple(int(medio[c] * (1 - queda) + fundo[c] * queda) for c in range(3))
-                desenho.text((x, y + i * 26), rnd.choice(GRAFOS), font=fonte, fill=cor)
-            y += tamanho * 26 + rnd.randint(80, 320)
+                desenho.text((x, y + i * 22), rnd.choice(GRAFOS), font=fonte, fill=cor)
+            y += tamanho * 22 + rnd.randint(50, 220)
     brilho = imagem.filter(ImageFilter.GaussianBlur(6))
     return Image.blend(imagem, brilho, 0.55)
 
 
+def _gradiente_azul(largura: int, altura: int) -> Image.Image:
+    """O azul do personagem oficial: fundo escuro, meio vivo, ponta clara."""
+    paradas = [(0.0, (10, 42, 143)), (0.55, (30, 123, 255)), (1.0, (123, 231, 255))]
+    faixa = Image.new("RGB", (largura, 1))
+    for x in range(largura):
+        t = x / max(largura - 1, 1)
+        for (t0, c0), (t1, c1) in zip(paradas, paradas[1:]):
+            if t0 <= t <= t1:
+                f = (t - t0) / (t1 - t0)
+                faixa.putpixel((x, 0), tuple(int(c0[i] + (c1[i] - c0[i]) * f) for i in range(3)))
+                break
+    return faixa.resize((largura, altura))
+
+
 def _marca(serie: str, titulo: str = "") -> Image.Image:
-    """O robô e o título: camada parada por cima do código que cai."""
+    """O personagem oficial, igual à foto de perfil: olhos lâmina azuis com
+    núcleo claro, sorriso crescente segmentado, Cruzeiro do Sul miúdo e a
+    fumacinha da cobra — sobre a chuva de código. Nome da série pequeno em
+    cima, sem tarja e sem texto grande tampando."""
     import series
 
-    camada = Image.new("RGBA", (LARGURA, ALTURA), (0, 0, 0, 0))
+    escala = 2  # desenha grande e reduz: borda lisa, sem serrilhado
+    L, A = LARGURA * escala, ALTURA * escala
+    camada = Image.new("RGBA", (L, A), (0, 0, 0, 0))
     desenho = ImageDraw.Draw(camada)
-    olho = _rgba(AZUL)
-    meio_x, meio_y = LARGURA // 2, int(ALTURA * 0.45)
-    for lado in (-1, 1):
-        x = meio_x + lado * 128
-        # olho em cunha: grosso na ponta de fora, fino no canto do nariz
-        cunha = [
-            (x + lado * 78, meio_y - 34), (x + lado * 86, meio_y - 14),
-            (x - lado * 62, meio_y + 26), (x - lado * 70, meio_y + 10),
-        ]
-        desenho.polygon(cunha, fill=olho)
-        desenho.line([(x - lado * 54, meio_y + 20), (x + lado * 72, meio_y - 26)], fill=_rgba("#eaf9ff"), width=4)
-    desenho.arc([meio_x - 148, meio_y + 58, meio_x + 148, meio_y + 244], start=28, end=152, fill=olho, width=17)
-    desenho.arc([meio_x - 138, meio_y + 66, meio_x + 138, meio_y + 234], start=32, end=148, fill=_rgba("#eaf9ff"), width=4)
 
-    # o título em cima e embaixo: a moldura é sempre a mesma em toda peça
+    # rosto centrado um pouco acima do meio, largo como no vetor oficial
+    # (marca/pracinha.svg, viewBox 512): coordenadas do vetor escaladas
+    largura_rosto = int(L * 0.92)
+    k = largura_rosto / 512
+    ox = (L - largura_rosto) // 2
+    oy = int(A * 0.40) - int(256 * k)
+
+    def pt(x: float, y: float) -> tuple[float, float]:
+        return (ox + x * k, oy + y * k)
+
+    # Cruzeiro do Sul miúdo, dourado, acima dos olhos (referência FEB)
+    for cx, cy, r in ((256, 96, 6), (256, 140, 6), (226, 120, 5), (286, 120, 5), (270, 128, 4)):
+        x, y = pt(cx, cy)
+        desenho.ellipse([x - r * k, y - r * k, x + r * k, y + r * k], fill=(255, 204, 102, 235))
+
+    # olhos lâmina inclinados pra dentro, gradiente azul + núcleo claro
+    olhos = [
+        [(232, 252), (150, 214), (44, 178), (96, 244), (176, 262)],
+        [(280, 252), (362, 214), (468, 178), (416, 244), (336, 262)],
+    ]
+    nucleos = [
+        [(196, 240), (120, 216), (176, 248)],
+        [(316, 240), (392, 216), (336, 248)],
+    ]
+    mascara = Image.new("L", (L, A), 0)
+    pincel_mascara = ImageDraw.Draw(mascara)
+    for olho in olhos:
+        pincel_mascara.polygon([pt(x, y) for x, y in olho], fill=255)
+    gradiente = _gradiente_azul(L, A).convert("RGBA")
+    camada.paste(gradiente, (0, 0), mascara)
+    desenho = ImageDraw.Draw(camada)
+    for olho in olhos:
+        desenho.line([pt(x, y) for x, y in olho] + [pt(*olho[0])],
+                     fill=(140, 230, 255, 255), width=max(2, int(3 * k)), joint="curve")
+    for nucleo in nucleos:
+        desenho.polygon([pt(x, y) for x, y in nucleo], fill=(210, 245, 255, 235))
+
+    # sorriso largo em crescente, segmentado: blocos de arco com respiro
+    caixa = [pt(92, 318 - 134), pt(420, 318 + 134)]
+    caixa = [caixa[0][0], caixa[0][1], caixa[1][0], caixa[1][1]]
+    grossura = int(52 * k)
+    segmentos = 9
+    inicio, fim = 18, 162
+    passo = (fim - inicio) / segmentos
+    for i in range(segmentos):
+        a0 = inicio + i * passo + 1.1
+        a1 = inicio + (i + 1) * passo - 1.1
+        # ponta do crescente afina: segmento da beirada é mais fino
+        beirada = min(i, segmentos - 1 - i)
+        desenho.arc(caixa, start=a0, end=a1, fill=(30, 140, 255, 255),
+                    width=max(int(grossura * (0.45 + 0.18 * beirada)), 4))
+    # fio de luz por cima do sorriso
+    caixa_luz = [caixa[0] + grossura * 0.32, caixa[1] + grossura * 0.32,
+                 caixa[2] - grossura * 0.32, caixa[3] - grossura * 0.32]
+    desenho.arc(caixa_luz, start=30, end=150, fill=(210, 245, 255, 200),
+                width=max(2, int(5 * k)))
+
+    # fumacinha da cobra fumando, discreta, saindo da ponta do sorriso
+    import math
+
+    fumaca = [
+        pt(400 + 16 * math.sin(t * 2.4), 352 - 118 * t) for t in
+        (i / 40 for i in range(41))
+    ]
+    desenho.line(fumaca, fill=(220, 255, 235, 70), width=max(2, int(6 * k)), joint="curve")
+
+    # nome da série pequeno em cima; embaixo só a assinatura miúda
     ficha = series.dados(serie)
     topo = (ficha.get("kicker") or ficha.get("nome") or "PRACINHA").upper()
-    base = (titulo or "PRACINHA").upper()
-    faixa = Image.new("RGBA", (LARGURA, ALTURA), (0, 0, 0, 0))
-    pincel = ImageDraw.Draw(faixa)
-    pincel.rectangle([0, 40, LARGURA, 170], fill=(0, 0, 0, 130))
-    pincel.rectangle([0, ALTURA - 190, LARGURA, ALTURA - 60], fill=(0, 0, 0, 130))
-    camada = Image.alpha_composite(camada, faixa)
-    desenho = ImageDraw.Draw(camada)
-    for texto, altura_alvo, tamanho in ((topo, 82, 44), (base, ALTURA - 168, 46)):
-        fonte = fontes._fonte_do_titulo(desenho, texto, LARGURA - 110, tamanho)
-        largura = desenho.textlength(texto, font=fonte)
-        desenho.text(((LARGURA - largura) / 2, altura_alvo), texto, font=fonte, fill=_rgba("#ffffff"))
+    fonte_topo = fontes._fonte_do_titulo(desenho, topo, int(L * 0.8), 30 * escala)
+    largura = desenho.textlength(topo, font=fonte_topo)
+    desenho.text(((L - largura) / 2, int(A * 0.055)), topo, font=fonte_topo,
+                 fill=(235, 255, 245, 235))
+    # risquinho verde sob o nome, assinatura da série
+    meio = L // 2
+    desenho.line([(meio - 34 * escala, int(A * 0.055) + 46 * escala),
+                  (meio + 34 * escala, int(A * 0.055) + 46 * escala)],
+                 fill=_rgba(VERDE), width=3 * escala)
+    assinatura = "P R A C I N H A"
+    fonte_base = fontes._fonte("DejaVuSans-Bold.ttf", 17 * escala)
+    largura = desenho.textlength(assinatura, font=fonte_base)
+    desenho.text(((L - largura) / 2, int(A * 0.90)), assinatura, font=fonte_base,
+                 fill=(180, 255, 215, 200))
 
-    brilho = camada.filter(ImageFilter.GaussianBlur(14))
+    camada = camada.resize((LARGURA, ALTURA), Image.LANCZOS)
+    brilho = camada.filter(ImageFilter.GaussianBlur(16))
     return Image.alpha_composite(brilho, camada)
 
 
