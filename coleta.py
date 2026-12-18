@@ -69,7 +69,7 @@ def cortar_em_vertical(
     _rodar(
         [
             "ffmpeg", "-y", "-ss", f"{inicio:.1f}", "-i", str(origem), "-t", str(segundos),
-            "-vf", filtro, "-c:v", "libx264", "-preset", "faster", "-crf", "20",
+            "-vf", filtro, "-c:v", "libx264", "-preset", "veryfast", "-crf", "26",
             * (["-c:a", "aac", "-b:a", "96k"] if com_som else ["-an"]),
             "-movflags", "+faststart", str(destino),
         ]
@@ -125,6 +125,20 @@ def trecho_de_fundo(pasta: Path, indice: int, segundos: float, semente: int, ser
             print(f"[coleta] trecho de filme falhou ({filme.get('id')}): {exc}", flush=True)
             continue
         return saida
+    # catálogo não rendeu: material livre de fora (Commons/NASA), sem repetir filme
+    try:
+        import material_livre
+        for item in material_livre.buscar(serie or "brasil")[:4]:
+            if item["fonte"] != "Wikimedia Commons":
+                continue
+            saida = pasta / f"bruto{indice}.mp4"
+            try:
+                cortar_em_vertical(item["url"], saida, segundos, 2.0, com_som=False)
+                return saida
+            except Exception as exc:
+                print(f"[coleta] material livre falhou: {exc}", flush=True)
+    except Exception as exc:
+        print(f"[coleta] material livre indisponível: {exc}", flush=True)
     return None
 
 
