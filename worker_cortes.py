@@ -160,10 +160,17 @@ async def cortar(request: Request) -> dict:
 
 def _montar_reel(texto: dict, pedido: dict) -> str:
     """Grava o reel aqui: o Render do bot não tem memória para isso."""
+    import musica
     import video
+    import vinheta
 
     with tempfile.TemporaryDirectory() as pasta:
         arquivo = Path(pasta) / "reel.mp4"
+        if pedido.get("replica"):
+            video.montar_replica(
+                pedido.get("dados") or {}, arquivo, bool(pedido.get("voz", True)), int(pedido.get("estilo") or 0), 1
+            )
+            return questao._subir(arquivo.read_bytes(), "mp4", "video/mp4")
         if pedido.get("piloto"):
             video.montar_piloto(
                 str(pedido.get("serie") or ""), arquivo, bool(pedido.get("voz", True)), int(pedido.get("estilo") or 0)
@@ -180,7 +187,13 @@ def _montar_reel(texto: dict, pedido: dict) -> str:
             str(pedido.get("serie") or ""),
             bool(pedido.get("final")),
         )
-        return questao._subir(arquivo.read_bytes(), "mp4", "video/mp4")
+        com_musica = Path(pasta) / "reel-musica.mp4"
+        try:
+            final = musica.trilha(arquivo, com_musica, abertura=vinheta.DURACAO) or arquivo
+        except Exception as exc:
+            print(f"[reel] trilha não entrou: {exc}", flush=True)
+            final = arquivo
+        return questao._subir(final.read_bytes(), "mp4", "video/mp4")
 
 
 @app.post("/reel")
