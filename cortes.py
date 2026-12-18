@@ -110,13 +110,15 @@ def reservar(corte_id: str) -> dict | None:
 
 
 @_serializado
-def concluir(corte_id: str, imagem: str, legenda: str) -> None:
+def concluir(corte_id: str, imagem: str, legenda: str, capa: str = "") -> None:
     itens = _ler()
     for item in itens:
         if item.get("id") == corte_id:
             item.update(
                 status="pronto",
                 imagem=imagem,
+                # capa foto da caixa ou quadro bom, entregue pelo motor
+                capa=capa,
                 legenda=legenda,
                 pronto_em=posts._agora().isoformat(timespec="seconds"),
             )

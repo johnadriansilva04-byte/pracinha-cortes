@@ -250,7 +250,7 @@ def _mixagem_final() -> str:
 def _cama_sintetica(video: Path, destino: Path, total: float) -> Path | None:
     """Sem faixa no acervo, cama gerada na hora: vídeo nunca sai com silêncio morto.
 
-    Era o defeito ouvido: vinheta de 2,8s muda, pausas mudas entre frases e fim
+    Era o defeito ouvido: abertura muda, pausas mudas entre frases e fim
     mudo, porque a trilha dependia de faixa baixada e simplesmente não entrava.
     Acorde grave discreto, bem abaixo da voz, com ducking por cima.
     """
@@ -284,7 +284,7 @@ def trilha(
     baixo: float = 0.12,
     fala: float = 0.0,
 ) -> Path | None:
-    """Música de fundo: entra forte na vinheta, abaixa sob a fala e volta no fim.
+    """Música de fundo: entra forte na abertura, abaixa sob a fala e volta no fim.
 
     `fala` é quanto tempo de voz existe no vídeo; sem fala, a música só embala a
     abertura e o fecho, e o miolo fica no volume de conversa. Sem faixa

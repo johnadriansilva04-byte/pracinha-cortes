@@ -12,10 +12,8 @@ from pathlib import Path
 import imageio_ffmpeg
 from PIL import Image, ImageDraw, ImageFilter
 
-import fundo
 import fontes
 import series
-import vinheta
 
 LARGURA, ALTURA = 720, 1280
 FPS = 30
@@ -54,7 +52,7 @@ def _duracao(caminho: Path) -> float:
 PALETAS = (
     {"fundo": "#0b0f0c", "borda": "#1f7a44", "kicker": "#3ddc84", "texto": "#f4f7f5", "rodape": "#8a9a90"},
     {"fundo": "#f5f1e6", "borda": "#1f7a44", "kicker": "#1f7a44", "texto": "#14140f", "rodape": "#6b6455"},
-    {"psico": True, "borda": "#ffffff", "kicker": "#b6ffd2", "texto": "#ffffff", "rodape": "#eaf3ec"},
+    {"fundo": "#101418", "borda": "#ffffff", "kicker": "#b6ffd2", "texto": "#ffffff", "rodape": "#eaf3ec"},
 )
 
 
@@ -69,8 +67,9 @@ def _cena(kicker: str, texto: str, rodape: str, estilo: int = 0, semente: int = 
         imagem = Image.new("RGBA", (LARGURA, ALTURA), (0, 0, 0, 0))
         cor = {"fundo": None, "borda": "#ffffff", "kicker": "#b6ffd2", "texto": "#ffffff", "rodape": "#cfe8d8"}
     else:
-        # cartão de abertura e fecho: sem filme, o fundo é o plasma da marca, nunca a tela preta
-        imagem = fundo.psicodelico(LARGURA, ALTURA, semente, veu=0.72).convert("RGBA")
+        # sem filme/foto nesta cena: fundo neutro escuro, nunca arte
+        # colorida gerada — capa colorida não entra em cena nenhuma
+        imagem = Image.new("RGB", (LARGURA, ALTURA), cor.get("fundo") or "#0b0f0c").convert("RGBA")
     desenho = ImageDraw.Draw(imagem)
     claro = not veu and cor["texto"] == "#14140f"
     caixa = (247, 243, 234, 232) if claro else (6, 9, 12, 168)
@@ -275,12 +274,12 @@ def montar(
     edicao: int = 1,
     kicker: str = "A questão do dia",
     bordao: str = "",
-    vinheta_serie: str = "",
+    serie: str = "",
     final: bool = False,
     capa: Path | None = None,
 ) -> Path:
-    cenas = roteiro(pronto, edicao, kicker, bordao, final, vinheta_serie)
-    return _gravar_cenas(cenas, destino, voz, estilo, bordao, vinheta_serie, capa=capa)
+    cenas = roteiro(pronto, edicao, kicker, bordao, final, serie)
+    return _gravar_cenas(cenas, destino, voz, estilo, bordao, serie, capa=capa)
 
 
 def montar_piloto(serie: str, destino: Path, voz: bool = True, estilo: int = 0) -> Path:
@@ -413,10 +412,10 @@ def _gravar_cenas(
     voz: bool,
     estilo: int,
     bordao: str,
-    vinheta_serie: str,
+    serie: str,
     capa: Path | None = None,
 ) -> Path:
-    # dedupe aqui, depois da vinheta tirar a abertura: frase nenhuma falada duas vezes
+    # dedupe aqui: frase nenhuma falada duas vezes
     cenas = _sem_cenas_repetidas(cenas)
     # O Render free tem 512 MB: sem folga o processo é morto no meio da gravação.
     if _memoria_livre_mb() < 320:
@@ -452,10 +451,9 @@ def _gravar_cenas(
         pedacos = []
         for indice, ((kicker, texto), duracao) in enumerate(zip(cenas, duracoes), start=1):
             pedaco = pasta / f"cena{indice}.mp4"
-            # a primeira e a última cena fecham no cartão; o miolo mostra o documento em movimento
-            bruto = None
-            if indice < len(cenas):
-                bruto = _bruto(pasta, indice, duracao, int(time.time()) + indice * 7919, vinheta_serie)
+            # toda cena, a primeira inclusive, abre em filme/foto em
+            # movimento: nenhum cartão nem capa colorida na frente
+            bruto = _bruto(pasta, indice, duracao, int(time.time()) + indice * 7919, serie)
             if bruto is not None:
                 camada = pasta / f"cena{indice}.png"
                 camada.write_bytes(
@@ -499,10 +497,7 @@ def _gravar_cenas(
             )
         else:
             _rodar(["-i", str(mudo), "-c", "copy", "-movflags", "+faststart", str(destino)])
-    if vinheta_serie:
-        # o arquivo final mora no destino pedido: quem chama sobe o destino,
-        # então a vinheta tem que estar nele, não num arquivo irmão esquecido
-        com_vinheta = destino.with_name(destino.stem + "-vinheta.mp4")
-        vinheta.aplicar(destino, vinheta_serie, com_vinheta, capa=capa)
-        com_vinheta.replace(destino)
+    # sem capa colorida e sem arte sobreposta na abertura: o primeiro
+    # quadro é o filme/foto do episódio, com o gancho falado por cima.
+    # A capa do post é foto da caixa ou quadro bom, fora do corpo.
     return destino

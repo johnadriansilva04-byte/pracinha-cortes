@@ -36,8 +36,10 @@ rede, ele está errado. Um teste novo entra no arquivo do módulo que ele cobre
 - `publicacao.py`: fala com o Graph (container, carrossel, reels, Página).
 - `cofre.py`: lê e grava os JSONs no Supabase Storage. Todo módulo delega para cá.
 - `posts.py`, `cortes.py`, `lotes.py`, `inventario.py`: fila, pedidos e esteira.
-- `cinema.py`, `roteirista.py`, `narracao.py`, `vinheta.py`: o vídeo (dossiê, voz,
-  legenda queimada, vinheta). `worker_cortes.py` amarra o pipeline.
+- `cinema.py`, `roteirista.py`, `narracao.py`: o vídeo (dossiê, voz,
+  legenda queimada). Sem capa colorida nem arte gerada na abertura:
+  primeiro quadro é filme/foto e a capa é foto da caixa ou quadro bom.
+  `worker_cortes.py` amarra o pipeline.
 - `brain.py`, `inspecao.py`, `palavras.py`: resposta do bot e defesa contra prompt.
 - `metodo.py`, `pagamento.py`, `vendas.py`: produto, checkout e entrega.
 - `emergencia.py`, `presenca.py`, `ausencia.py`, `autonomia.py`: freios e limites.

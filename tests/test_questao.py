@@ -140,12 +140,12 @@ def test_cabecalho_mostra_o_episodio():
     assert questao._cabecalho("A questão do dia", 7) == "A QUESTÃO DO DIA · EPISÓDIO 7"
 
 
-def test_fundo_psicodelico_muda_com_a_semente():
-    import fundo
+def test_sem_fundo_colorido_gerado():
+    from pathlib import Path
 
-    a = fundo.psicodelico(120, 120, semente=1).tobytes()
-    b = fundo.psicodelico(120, 120, semente=2).tobytes()
-    assert a != b
+    raiz = Path(__file__).resolve().parent.parent
+    assert not (raiz / "fundo.py").exists()
+    assert not (raiz / "vinheta.py").exists()
 
 
 def test_series_tem_horario_e_formato_proprios():

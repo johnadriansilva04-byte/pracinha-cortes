@@ -5,9 +5,10 @@ Igual na construção, diferente no conteúdo:
    ou fato chocante, com número quando houver. Sem saudação, sem "Aqui é
    o Pracinha" e sem nome da série falado antes do gancho.
 2. Primeiro quadro já é filme/foto do episódio em movimento, com o gancho
-   falado por cima. Nada de capa/vinheta colorida parada na frente; o
-   personagem entra discreto no canto ou no fim. Capa do post continua
-   foto ou quadro bom do vídeo, nunca arte escrita.
+   falado por cima. Nada de capa colorida, cartão de abertura nem arte
+   gerada sobreposta em cena nenhuma; no máximo assinatura de texto
+   miúda. Capa do post é foto da caixa ou quadro bom do próprio vídeo,
+   nunca arte gerada.
 3. Nome da série pequenininho em cima; legenda pequenininha embaixo, área segura.
 4. Uma mudança visual a cada poucos segundos (cena nova, filme novo).
 5. Um CTA só, no fim: comentar a palavra / sim ou não. Nunca três pedidos.

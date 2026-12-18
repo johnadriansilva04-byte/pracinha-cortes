@@ -1,23 +1,13 @@
-"""Vitrine: o corte de afiliado abre com capa e fecha com a chamada da loja.
+"""Vitrine: o corte de afiliado abre no filme em movimento e fecha com a chamada da loja.
 
 Pode haver várias vitrines (moda, calçado, casa...), cada uma com a sua palavra e o
 seu link. O bot não vê produto nem preço: só o endereço geral. Então fala de
 categoria e nunca de item, preço ou desconto.
 """
 
-import io
 import json
 import os
 import re
-
-from PIL import Image, ImageDraw
-
-import fontes
-
-LARGURA, ALTURA = 720, 1280
-FUNDO = "#0b0d10"
-TITULO = "#ffffff"
-DESTAQUE = "#ffd166"
 
 CATEGORIAS = ("roupa", "blusa", "calça", "vestido", "moda feminina", "achadinhos")
 
@@ -271,37 +261,6 @@ def botoes(nome: str = "") -> list[tuple[str, str]]:
     return [("Ver a vitrine", item["link"])] if item["link"] else []
 
 
-def capa(titulo: str = "", categoria: str = "") -> bytes:
-    """A capa do corte: fundo escuro, a palavra da vitrine em destaque."""
-    imagem = Image.new("RGB", (LARGURA, ALTURA), FUNDO)
-    desenho = ImageDraw.Draw(imagem)
-
-    meio = ALTURA / 2
-    for linha in range(ALTURA):
-        longe = abs(linha - meio) / meio
-        tom = int(12 + 18 * (1 - longe) ** 2)
-        desenho.line([(0, linha), (LARGURA, linha)], fill=(tom, tom + 2, tom + 5))
-    desenho.rectangle([28, 28, LARGURA - 28, ALTURA - 28], outline=DESTAQUE, width=2)
-
-    alto = titulo or "SALVE!"
-    fonte = fontes._fonte_do_titulo(desenho, alto, LARGURA - 140, 96)
-    largura = desenho.textlength(alto, font=fonte)
-    desenho.text(((LARGURA - largura) / 2, meio - fonte.size * 1.2), alto, font=fonte, fill=TITULO)
-
-    quem = "eu sou o Pracinha"
-    fonte_quem = fontes._fonte("DejaVuSans.ttf", 44)
-    largura = desenho.textlength(quem, font=fonte_quem)
-    desenho.text(((LARGURA - largura) / 2, meio - 24), quem, font=fonte_quem, fill=TITULO)
-    convite = f"{categoria.upper()} · comenta {palavra(categoria)}" if categoria else f"comenta {palavra(categoria)}"
-    fonte_convite = fontes._fonte("DejaVuSans.ttf", 38)
-    largura = desenho.textlength(convite, font=fonte_convite)
-    desenho.text(((LARGURA - largura) / 2, meio + 40), convite, font=fonte_convite, fill=DESTAQUE)
-
-    saida = io.BytesIO()
-    imagem.save(saida, format="PNG", optimize=True)
-    return saida.getvalue()
-
-
 def plano(duracao: float, tamanhos: tuple[int, ...] = (30, 15)) -> list[dict]:
     """Reparte o vídeo em cortes que não se repetem, alternando 30 s e 15 s."""
     plano, inicio, volta = [], 0.0, 0
@@ -317,83 +276,3 @@ def plano(duracao: float, tamanhos: tuple[int, ...] = (30, 15)) -> list[dict]:
     return plano
 
 
-def capa_animada(frase: str, destino, segundos: float = 3.0, cor: str = "") -> "object":
-    """Capa que se mexe: cada palavra entra crescendo, uma de cada vez.
-
-    A capa é chamada, não repetição do que a voz fala: entra letra por letra e
-    segura a atenção nos três primeiros segundos.
-    """
-    import subprocess
-    from pathlib import Path
-
-    from PIL import Image, ImageDraw
-
-    FPS = 25
-    L, A = LARGURA, ALTURA
-    acento = cor or DESTAQUE
-    palavras = [p for p in (frase or "SALVE!").split() if p]
-    fonte_base = fontes._fonte("DejaVuSans-Bold.ttf", 96)
-
-    # distribui as palavras em linhas que caibam na largura
-    medida = ImageDraw.Draw(Image.new("RGB", (10, 10)))
-    linhas, atual = [], []
-    for palavra in palavras:
-        teste = " ".join(atual + [palavra])
-        if medida.textlength(teste, font=fonte_base) > L - 160 and atual:
-            linhas.append(atual)
-            atual = [palavra]
-        else:
-            atual.append(palavra)
-    if atual:
-        linhas.append(atual)
-
-    total = len(palavras)
-    quadros = int(segundos * FPS)
-    comando = [
-        "ffmpeg", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{L}x{A}",
-        "-r", str(FPS), "-i", "-", "-an", "-c:v", "libx264", "-preset", "veryfast",
-        "-crf", "20", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(destino),
-    ]
-    processo = subprocess.Popen(comando, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL)
-    indice = 0
-    for quadro in range(quadros):
-        t = quadro / FPS
-        imagem = Image.new("RGB", (L, A), FUNDO)
-        desenho = ImageDraw.Draw(imagem)
-        for y in range(A):
-            longe = abs(y - A / 2) / (A / 2)
-            tom = int(10 + 22 * (1 - longe) ** 2)
-            desenho.line([(0, y), (L, y)], fill=(tom, tom + 2, tom + 6))
-        # zoom lento no fundo inteiro, pra capa nunca ficar parada
-        desenho.rectangle([30, 30, L - 30, A - 30], outline=acento, width=3)
-
-        altura_linha = fonte_base.size * 1.35
-        topo = A / 2 - altura_linha * len(linhas) / 2
-        for n_linha, linha in enumerate(linhas):
-            texto_linha = " ".join(linha)
-            largura_linha = medida.textlength(texto_linha, font=fonte_base)
-            x = (L - largura_linha) / 2
-            for palavra in linha:
-                inicio = 0.15 + indice * 0.22
-                avanco = min(1.0, max(0.0, (t - inicio) / 0.30))
-                if avanco <= 0:
-                    indice += 1
-                    continue
-                escala = 1.0 + 0.55 * (1 - avanco) ** 3
-                fonte = fontes._fonte("DejaVuSans-Bold.ttf", int(fonte_base.size * escala))
-                largura = medida.textlength(palavra, font=fonte)
-                cor_da_palavra = acento if indice == 0 else TITULO
-                desenho.text((x + (medida.textlength(palavra, font=fonte_base) - largura) / 2,
-                              topo + n_linha * altura_linha - (fonte.size - fonte_base.size) / 2),
-                             palavra, font=fonte, fill=cor_da_palavra)
-                x += medida.textlength(palavra + " ", font=fonte_base)
-                indice += 1
-        # barra de acento que cresce: dá o movimento de "locução"
-        largura_barra = int((L - 120) * min(1.0, t / (segundos * 0.8)))
-        desenho.rectangle([60, A - 220, 60 + largura_barra, A - 208], fill=acento)
-        processo.stdin.write(imagem.tobytes())
-        indice = 0
-    processo.stdin.close()
-    processo.wait()
-    return Path(destino)
