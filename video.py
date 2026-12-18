@@ -293,7 +293,7 @@ def _clipe_da_foto(pasta: Path, indice: int, duracao: float, link: str) -> Path 
                     f"zoompan=z='min(zoom+0.0006,1.09)':d={quadros}:s={LARGURA}x{ALTURA}:fps={FPS},"
                     "format=yuv420p"
                 ),
-                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "26",
+                "-c:v", "libx264", "-preset", "medium", "-crf", "18",
                 "-threads", "1", str(saida),
             ]
         )
@@ -338,7 +338,7 @@ def _clipe_do_autor(pasta: Path, indice: int, duracao: float, serie: str) -> Pat
                     f"scale={LARGURA}:{ALTURA}:force_original_aspect_ratio=increase,"
                     f"crop={LARGURA}:{ALTURA},fps={FPS},format=yuv420p"
                 ),
-                "-an", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "26",
+                "-an", "-c:v", "libx264", "-preset", "medium", "-crf", "18",
                 "-threads", "1", str(saida),
             ]
         )
@@ -412,7 +412,7 @@ def _gravar_cenas(
                         "-i", str(bruto), "-i", str(camada),
                         "-filter_complex", "[0:v][1:v]overlay=0:0,format=yuv420p",
                         "-t", f"{duracao:.2f}", "-c:v", "libx264", "-preset", "ultrafast",
-                        "-crf", "26", "-threads", "1", str(pedaco),
+                        "-crf", "18", "-threads", "1", str(pedaco),
                     ]
                 )
             else:
@@ -423,7 +423,7 @@ def _gravar_cenas(
                     [
                         "-loop", "1", "-i", str(imagem), "-t", f"{duracao:.2f}",
                         "-vf", f"zoompan=z='min(zoom+0.0005,1.07)':d={quadros}:s={LARGURA}x{ALTURA}:fps={FPS},format=yuv420p",
-                        "-c:v", "libx264", "-preset", "ultrafast", "-crf", "26",
+                        "-c:v", "libx264", "-preset", "medium", "-crf", "18",
                         "-threads", "1", str(pedaco),
                     ]
                 )
@@ -438,7 +438,7 @@ def _gravar_cenas(
             _rodar(
                 [
                     "-i", str(mudo), "-i", str(audio),
-                    "-filter_complex", "[1:a]loudnorm=I=-16:TP=-1.5:LRA=11,apad[a]",
+                    "-filter_complex", "[1:a]loudnorm=I=-14:TP=-1.5:LRA=11,apad[a]",
                     "-map", "0:v", "-map", "[a]",
                     "-c:v", "copy", "-c:a", "aac", "-b:a", "128k", "-shortest", "-movflags", "+faststart", str(destino),
                 ]
