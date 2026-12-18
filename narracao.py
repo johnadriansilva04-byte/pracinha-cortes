@@ -184,8 +184,8 @@ def _cabecalho_ass() -> list[str]:
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, "
         "Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, "
         "Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-        "Style: Pracinha,DejaVu Sans,36,&H00FFFFFF,&H00707070,&H00101010,&H80000000,-1,0,0,0,100,100,0,0,"
-        "1,2,1,2,40,40,170,1",
+        "Style: Pracinha,DejaVu Sans,27,&H00FFFFFF,&H00707070,&H00101010,&H80000000,-1,0,0,0,100,100,0,0,"
+        "1,2,1,2,48,48,120,1",
         "",
         "[Events]",
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",

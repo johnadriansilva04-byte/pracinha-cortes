@@ -5,6 +5,7 @@ import io
 import os
 import re
 import subprocess
+import time
 import tempfile
 from pathlib import Path
 
@@ -76,8 +77,8 @@ def _cena(kicker: str, texto: str, rodape: str, estilo: int = 0, semente: int = 
 
     margem = 36
     util = LARGURA - margem * 2 - 64
-    tamanho = 34
-    while tamanho > 24:
+    tamanho = 27
+    while tamanho > 20:
         fonte = fontes._fonte("DejaVuSans-Bold.ttf", tamanho)
         linhas = fontes._quebrar(texto, fonte, util, desenho)
         if len(linhas) <= 4:
@@ -399,8 +400,8 @@ def _gravar_cenas(
             pedaco = pasta / f"cena{indice}.mp4"
             # a primeira e a última cena fecham no cartão; o miolo mostra o documento em movimento
             bruto = None
-            if 1 < indice < len(cenas):
-                bruto = _bruto(pasta, indice, duracao, estilo * 31 + indice, vinheta_serie)
+            if indice < len(cenas):
+                bruto = _bruto(pasta, indice, duracao, int(time.time()) + indice * 7919, vinheta_serie)
             if bruto is not None:
                 camada = pasta / f"cena{indice}.png"
                 camada.write_bytes(

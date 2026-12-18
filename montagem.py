@@ -74,7 +74,10 @@ def montar_corte(
     with tempfile.TemporaryDirectory() as pasta:
         cartao = Path(capa) if capa is not None and Path(capa).exists() else Path(pasta) / "capa.png"
         if cartao.parent == Path(pasta):
-            cartao.write_bytes(vitrine.capa("", categoria))
+            # capa é foto ou quadro bom do próprio vídeo, nunca arte escrita
+            _rodar(["-ss", "1", "-i", str(video), "-frames:v", "1",
+                    "-vf", f"scale={LARGURA}:{ALTURA}:force_original_aspect_ratio=increase,crop={LARGURA}:{ALTURA}",
+                    str(cartao)])
         com_capa(video, cartao, Path(pasta) / "com-capa.mp4")
         texto = vitrine.roteiro(segundos, indice, categoria, ideia, venda)
         final = com_narracao(Path(pasta) / "com-capa.mp4", texto, destino)
