@@ -905,15 +905,26 @@ def registrar(numero: str, dados: dict, serie: str) -> dict | None:
     if not dados.get("arquivo") and not dados.get("link"):
         return None
     itens = entradas()
+    registro_id = uuid.uuid4().hex[:12]
+    arquivo = str(dados.get("arquivo") or "")
+    if arquivo and not arquivo.startswith("http"):
+        # o vídeo mora na pasta da série dentro da caixa do dono
+        destino = f"caixa-do-dono/{serie}/{registro_id}.mp4"
+        conteudo = posts.baixar_bytes(arquivo)
+        if conteudo and posts.subir_bytes(destino, conteudo, "video/mp4"):
+            posts.apagar_bytes(arquivo)
+            arquivo = destino
     registro = {
-        "id": uuid.uuid4().hex[:12],
+        "id": registro_id,
         "numero": _digitos(numero),
+        "caixa": "caixa-do-dono",
+        "pasta": f"caixa-do-dono/{serie}",
         "serie": serie,
         "roteiro": dados.get("roteiro", "pronto"),
         "nome": dados.get("nome", ""),
         "quando": dados.get("quando", "fila"),
         "legenda": dados.get("legenda", ""),
-        "arquivo": dados.get("arquivo") or "",
+        "arquivo": arquivo,
         "link": dados.get("link") or "",
         "tamanho": int(dados.get("tamanho") or 0),
         "temporada": entrada.temporada_aberta(serie),

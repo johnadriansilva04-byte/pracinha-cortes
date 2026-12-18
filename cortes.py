@@ -54,6 +54,8 @@ def enfileirar(fonte: str, serie: str, duracao: int = 45, rotulo: str = "", epis
             return item
     pedido = {
         "id": uuid.uuid4().hex[:12],
+        "caixa": "caixa-dos-baixados",
+        "pasta": f"caixa-dos-baixados/{serie}",
         "fonte": fonte,
         "serie": serie,
         "duracao": duracao,

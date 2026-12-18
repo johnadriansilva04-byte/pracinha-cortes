@@ -269,6 +269,46 @@ def publicar(item_id: str) -> dict:
     return item
 
 
+def usar_na_vaga(serie: str, quando: str) -> dict | None:
+    """A caixa do dono tem prioridade: o bloco dele ocupa a vaga do horário.
+
+    Devolve o post agendado, ou None se a pasta da série está vazia. Vídeo
+    ainda bruto levanta erro de propósito: a vaga fica esperando o corte do
+    dono em vez de a produção sair baixando outro material por cima.
+    """
+    import caixas
+
+    pronto = caixas.bloco_pronto(serie)
+    if pronto is None:
+        bruto = caixas.aguardando_corte(serie)
+        if bruto is not None:
+            raise RuntimeError(
+                f"caixa do dono tem vídeo de {serie} aguardando corte: não baixo outro"
+            )
+        return None
+    item, corte = pronto
+    episodio = _ultimo_episodio(serie) + 1
+    post = posts.agendar(
+        _midia_do_corte(corte),
+        _legenda(serie, episodio, str(item.get("roteiro") or "")),
+        quando=quando,
+        serie=serie,
+    )
+    itens = todas()
+    for outro in itens:
+        if outro.get("id") != item.get("id"):
+            continue
+        for bloco in outro.get("cortes") or []:
+            if bloco is corte or bloco.get("arquivo") == corte.get("arquivo"):
+                bloco["usado"] = True
+                bloco["quando"] = quando
+        outro["posts"] = [*(outro.get("posts") or []), post.get("id")]
+        if all(b.get("usado") for b in outro.get("cortes") or []):
+            outro["situacao"] = "publicado"
+    _gravar(itens)
+    return {"pergunta": item.get("nome") or serie, "imagem": post.get("imagem"), "serie": serie, "post": post}
+
+
 def extrair_fotos(bruto: Path, serie: str, item_id: str, quantas: int = 0) -> list[dict]:
     """Fotos do próprio vídeo: banco barato no lugar de imagem baixada de fora."""
     quantas = quantas or FOTOS
@@ -379,6 +419,8 @@ def publicar_pendentes() -> dict:
     for item in todas():
         if item.get("situacao") not in ("cortado", "erro") or not item.get("cortes"):
             continue
+        if (item.get("caixa") == "caixa-do-dono" or item.get("numero")) and item.get("quando") != "agora":
+            continue  # vídeo do dono entra pela esteira, na vaga do horário da série
         tentativas = int(item.get("tentativas_publicacao") or 0)
         if tentativas >= 3:
             continue

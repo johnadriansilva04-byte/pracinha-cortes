@@ -240,6 +240,11 @@ def _cofre_cheio() -> bool:
 
 async def _produzir(slot: dict) -> dict | None:
     serie, hora, quando = slot["serie"], slot["hora"], slot["quando"]
+    import entrada
+
+    do_dono = entrada.usar_na_vaga(serie, quando)
+    if do_dono is not None:
+        return do_dono
     if serie == "comercial":
         import comercial
 
