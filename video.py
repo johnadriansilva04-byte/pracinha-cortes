@@ -52,62 +52,66 @@ PALETAS = (
 
 
 def _cena(kicker: str, texto: str, rodape: str, estilo: int = 0, semente: int = 0, veu: bool = False) -> bytes:
-    """O cartão da cena. Com `veu`, sai transparente para ir por cima do filme."""
+    """O cartão da cena. Com `veu`, sai transparente para ir por cima do filme.
+
+    A frase fica no rodapé, pequena e sempre no mesmo lugar: o filme aparece inteiro
+    e o olho lê a legenda sem parar no meio do quadro.
+    """
     cor = PALETAS[estilo % len(PALETAS)]
     if veu:
         imagem = Image.new("RGBA", (LARGURA, ALTURA), (0, 0, 0, 0))
-        desenho = ImageDraw.Draw(imagem)
-        cor = {"fundo": None, "borda": "#ffffff", "kicker": "#b6ffd2", "texto": "#ffffff", "rodape": "#eaf3ec"}
-    elif cor.get("psico"):
-        imagem = fundo.psicodelico(LARGURA, ALTURA, semente, veu=0.72)
+        cor = {"fundo": None, "borda": "#ffffff", "kicker": "#b6ffd2", "texto": "#ffffff", "rodape": "#cfe8d8"}
     else:
-        imagem = Image.new("RGB", (LARGURA, ALTURA), cor["fundo"])
+        # cartão de abertura e fecho: sem filme, o fundo é o plasma da marca, nunca a tela preta
+        imagem = fundo.psicodelico(LARGURA, ALTURA, semente, veu=0.72).convert("RGBA")
     desenho = ImageDraw.Draw(imagem)
+    claro = not veu and cor["texto"] == "#14140f"
+    caixa = (247, 243, 234, 232) if claro else (6, 9, 12, 168)
 
-    margem, util = 80, LARGURA - 160
-    tamanho = 84
-    while tamanho > 52:
+    margem = 36
+    util = LARGURA - margem * 2 - 64
+    tamanho = 34
+    while tamanho > 24:
         fonte = questao._fonte("DejaVuSans-Bold.ttf", tamanho)
         linhas = questao._quebrar(texto, fonte, util, desenho)
-        if len(linhas) <= 6:
+        if len(linhas) <= 4:
             break
-        tamanho -= 6
-    altura_linha = int(tamanho * 1.24)
-    y = (ALTURA - altura_linha * len(linhas)) // 2
+        tamanho -= 2
+    altura_linha = int(tamanho * 1.32)
+    bloco = altura_linha * len(linhas)
+    pad = 26
+    base = ALTURA - 150
+    topo = base - bloco - pad * 2
 
-    if cor.get("psico"):
-        # fundo colorido atrapalha a leitura: um véu escuro desfocado atrás do texto
-        mascara = Image.new("L", (LARGURA, ALTURA), 0)
-        ImageDraw.Draw(mascara).rectangle([40, y - 50, LARGURA - 40, y + altura_linha * len(linhas) + 50], fill=205)
-        imagem = Image.composite(Image.new("RGB", (LARGURA, ALTURA), (8, 11, 14)), imagem, mascara.filter(ImageFilter.GaussianBlur(30)))
-        desenho = ImageDraw.Draw(imagem)
-    elif veu:
-        # o filme passa por baixo: faixa escura atrás do texto para o olho não brigar com a imagem
-        faixa = Image.new("RGBA", (LARGURA, ALTURA), (0, 0, 0, 0))
-        ImageDraw.Draw(faixa).rectangle(
-            [0, max(0, y - 70), LARGURA, min(ALTURA, y + altura_linha * len(linhas) + 70)], fill=(6, 9, 12, 175)
-        )
-        imagem = Image.alpha_composite(imagem, faixa)
-        desenho = ImageDraw.Draw(imagem)
+    desenho.rounded_rectangle([margem, topo, LARGURA - margem, base], radius=22, fill=caixa)
+    acento = cor["kicker"]
+    desenho.rounded_rectangle([margem + 16, topo + 22, margem + 22, base - 22], radius=3, fill=acento)
 
-    desenho.rectangle([30, 30, LARGURA - 30, ALTURA - 30], outline=cor["borda"], width=4)
-    fonte_kicker = questao._fonte_do_titulo(desenho, kicker.upper(), LARGURA - 160, 38)
-    desenho.text((margem, 190), kicker.upper(), font=fonte_kicker, fill=cor["kicker"])
-
+    y = topo + pad
     for linha in linhas:
-        desenho.text((margem, y), linha, font=fonte, fill=cor["texto"])
+        largura = desenho.textlength(linha, font=fonte)
+        desenho.text(((LARGURA - largura) / 2, y), linha, font=fonte, fill=cor["texto"])
         y += altura_linha
 
-    tamanho_rodape = 28
-    while tamanho_rodape > 13:
-        fonte_rodape = questao._fonte("DejaVuSans.ttf", tamanho_rodape)
-        if desenho.textlength(rodape, font=fonte_rodape) <= util:
-            break
-        tamanho_rodape -= 2
-    desenho.text((margem, ALTURA - 190), rodape, font=fonte_rodape, fill=cor["rodape"])
+    fonte_kicker = questao._fonte_do_titulo(desenho, kicker.upper(), LARGURA - 220, 30)
+    largura_kicker = desenho.textlength(kicker.upper(), font=fonte_kicker)
+    desenho.text(((LARGURA - largura_kicker) / 2, 104), kicker.upper(), font=fonte_kicker, fill=acento)
+    desenho.rounded_rectangle(
+        [(LARGURA - 70) / 2, 104 + int(fonte_kicker.size * 1.7), (LARGURA + 70) / 2, 104 + int(fonte_kicker.size * 1.7) + 4],
+        radius=2, fill=acento,
+    )
+
+    fonte_rodape = questao._fonte("DejaVuSans.ttf", 24)
+    largura_rodape = desenho.textlength(rodape, font=fonte_rodape)
+    x_rodape = (LARGURA - largura_rodape) / 2
+    sombra = (0, 0, 0, 150) if not claro else (255, 255, 255, 170)
+    desenho.text((x_rodape + 2, ALTURA - 106), rodape, font=fonte_rodape, fill=sombra)
+    desenho.text((x_rodape, ALTURA - 108), rodape, font=fonte_rodape, fill=cor["rodape"])
+
+    desenho.rounded_rectangle([20, 20, LARGURA - 20, ALTURA - 20], radius=34, outline=cor["borda"], width=2)
 
     saida = io.BytesIO()
-    imagem.save(saida, format="PNG", optimize=True)
+    imagem.convert("RGBA").save(saida, format="PNG", optimize=True)
     return saida.getvalue()
 
 
@@ -284,12 +288,61 @@ def _clipe_da_foto(pasta: Path, indice: int, duracao: float, link: str) -> Path 
     return saida if saida.exists() else None
 
 
+def _clipe_do_autor(pasta: Path, indice: int, duracao: float, serie: str) -> Path | None:
+    """O vídeo que o dono subiu para a série entra antes de qualquer filme de arquivo."""
+    if not serie:
+        return None
+    try:
+        import random
+
+        import fotos
+
+        itens = fotos.por_serie(serie, "video")
+        if not itens:
+            return None
+        link = random.Random(indice + len(itens)).choice(itens).get("link") or ""
+    except Exception:
+        return None
+    if not link:
+        return None
+    import httpx
+
+    try:
+        dados = httpx.get(link, timeout=120, follow_redirects=True).content
+    except Exception:
+        return None
+    if not dados:
+        return None
+    bruto = pasta / f"autor{indice}.mp4"
+    bruto.write_bytes(dados)
+    saida = pasta / f"autorclip{indice}.mp4"
+    try:
+        _rodar(
+            [
+                "-i", str(bruto), "-t", f"{duracao:.2f}",
+                "-vf", (
+                    f"scale={LARGURA}:{ALTURA}:force_original_aspect_ratio=increase,"
+                    f"crop={LARGURA}:{ALTURA},fps={FPS},format=yuv420p"
+                ),
+                "-an", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "28",
+                "-threads", "1", str(saida),
+            ]
+        )
+    except Exception:
+        return None
+    return saida if saida.exists() else None
+
+
 def _bruto(pasta: Path, indice: int, duracao: float, semente: int, serie: str = "") -> Path | None:
     """Pedaço curto de filme real, em 9:16, para a narração correr por cima.
 
     Não precisa da imagem inteira: cinco a dez segundos já dão movimento e cara de
     documento. O ffmpeg busca só o trecho, sem baixar o filme.
     """
+    autor = _clipe_do_autor(pasta, indice, duracao, serie)
+    if autor is not None:
+        return autor
+
     foto = _foto_da_serie(serie, semente)
     if foto:
         clipe = _clipe_da_foto(pasta, indice, duracao, foto)
