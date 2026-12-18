@@ -23,14 +23,15 @@ import posts
 OBJETO = "entradas.json"
 ARQUIVO = Path("entradas.json")
 PASTA_VIDEOS = "videos"
-PASTA_FOTOS_ENTRADA = "fotos/entrada"
+PASTA_FOTOS_ENTRADA = "caixa-do-dono/entrada/fotos"
 
 GRAPH = "https://graph.facebook.com/v21.0"
 
 MENU_BOTOES = (
-    "Pracinha na linha.\n"
+    "🎬 Pracinha na linha.\n"
     "\n"
-    "O que você quer? Toca num botão abaixo."
+    "Manda vídeo ou foto que eu guardo na caixa certa, na pasta da série.\n"
+    "O que você quer?"
 )
 
 MENU = (
@@ -39,37 +40,102 @@ MENU = (
     "O que você quer?\n"
     "\n"
     "1 mandar vídeo ou foto\n"
-    "2 ver a fila de posts\n"
+    "2 ver a fila de 25\n"
     "3 pausar ou religar o robô\n"
     "4 status do robô\n"
+    "5 ver as caixas\n"
     "\n"
     "Responde com o número."
 )
 
 SERIES = (
-    "replica",
-    "cinema",
-    "guerra",
     "brasil",
     "questao",
+    "comercial",
+    "cinema",
+    "guerra",
     "social",
     "reversa",
+    "replica",
+    "maquinas",
     "eugenia",
-    "comercial",
 )
 
-NOMES = {"replica": "réplica", "questao": "questão", "comercial": "comercial"}
+NOMES = {
+    "brasil": "Brasil de Arquivo",
+    "questao": "Questão do Dia",
+    "comercial": "Intervalo Comercial",
+    "cinema": "Cinema de Arquivo",
+    "guerra": "Guerra",
+    "social": "Social",
+    "reversa": "Reversa",
+    "replica": "Réplica",
+    "maquinas": "Voz das Máquinas",
+    "eugenia": "Estudo de Caso",
+}
+ICONES = {
+    "brasil": "🇧🇷", "questao": "❓", "comercial": "🛒", "cinema": "🎞️",
+    "guerra": "🪖", "social": "👥", "reversa": "🔄", "replica": "🪞",
+    "maquinas": "🤖", "eugenia": "🔬",
+}
+
+
+def rotulo_serie(serie: str) -> str:
+    """Botão da série com ícone e o horário dela na grade."""
+    try:
+        import grade
+        import series as fichas
+
+        hora = grade.hora_da_serie(serie) or fichas.dados(serie).get("horario") or ""
+    except Exception:
+        hora = ""
+    nome = NOMES.get(serie, serie)
+    return f"{ICONES.get(serie, '🎬')} {nome}" + (f" · {hora}" if hora else "")
+
+
+GRUPOS = (
+    ("manha", "🌅 manhã", ("brasil", "questao", "comercial")),
+    ("tarde", "☀️ tarde", ("cinema", "guerra", "social")),
+    ("noite", "🌙 noite", ("reversa", "replica", "maquinas", "eugenia")),
+)
+
+
+def series_do_grupo(grupo: str) -> tuple[str, ...]:
+    return next((series for nome, _, series in GRUPOS if nome == grupo), ())
+
+
+def resumo_caixas() -> str:
+    """O que tem na caixa do dono, série por série."""
+    import caixas
+    import fotos as banco
+
+    linhas = ["📦 Caixa do dono", ""]
+    for pasta in caixas.pastas():
+        serie = pasta["serie"]
+        videos = len(caixas.da_serie(serie))
+        fotos = len(banco.por_serie(serie))
+        hora = f" · {pasta['hora']}" if pasta["hora"] else ""
+        linhas.append(f"{rotulo_serie(serie)}{hora}: {videos} vídeo(s), {fotos} foto(s) de capa")
+    linhas += ["", "Vídeo e foto que você manda entram aqui, na pasta da série, e têm prioridade sobre os baixados."]
+    return "\n".join(linhas)
 
 
 def _serie_escolhida(texto: str) -> str:
     """A lista vai numerada, então o número também vale como resposta."""
-    pedaco = (texto or "").strip().split()
+    limpo = (texto or "").strip().lower()
+    if limpo.startswith("serie:"):
+        nome = limpo.split(":", 1)[1].strip()
+        return nome if nome in SERIES else ""
+    pedaco = limpo.split()
     if pedaco and pedaco[0].isdigit():
         indice = int(pedaco[0])
         if 1 <= indice <= len(SERIES):
             return SERIES[indice - 1]
     procurado = _sem_acento(texto)
-    return next((s for s in SERIES if _sem_acento(NOMES.get(s, s)) in procurado), "")
+    return next(
+        (s for s in SERIES if _sem_acento(s) in procurado or _sem_acento(NOMES.get(s, s)) in procurado),
+        "",
+    )
 
 
 def _sem_acento(texto: str) -> str:
@@ -81,7 +147,7 @@ def _sem_acento(texto: str) -> str:
 
 def lista_de_series() -> str:
     """Uma série por linha: no celular a lista comprida vira coluna, não textão."""
-    return "\n".join(f"{i} · {NOMES.get(serie, serie)}" for i, serie in enumerate(SERIES, start=1))
+    return "\n".join(f"{i} · {rotulo_serie(serie)}" for i, serie in enumerate(SERIES, start=1))
 
 _PASSOS: dict[str, tuple[str, dict, float]] = {}
 _TRAVA = threading.Lock()
@@ -459,9 +525,18 @@ def tratar(numero: str, texto: str, com_botoes: bool = False) -> str:
             guardar_passo(numero, "menu")
             return alternar_pausa()
         if limpo.startswith("4"):
-            guardar_passo(numero, "menu")
+            guardar_passo(numero, "status")
             return status_do_robo()
+        if limpo.startswith("5"):
+            guardar_passo(numero, "menu")
+            return resumo_caixas()
         return "Toca num botão abaixo para escolher."
+
+    if passo == "status":
+        if limpo.startswith("1"):
+            guardar_passo(numero, "status")
+            return alternar_pausa()
+        return status_do_robo()
 
     if passo == "tipo":
         if limpo.startswith("1"):
@@ -486,6 +561,9 @@ def tratar(numero: str, texto: str, com_botoes: bool = False) -> str:
             return _com_series(f"{len(fotos)} foto(s) guardada(s).\n\nQual série?", com_botoes)
         return "Manda as fotos e escreve pronto quando acabar."
 
+    if passo in ("serie", "serie_foto") and limpo.startswith("grupo:"):
+        guardar_passo(numero, passo, {**dados, "grupo": limpo.split(":", 1)[1]})
+        return "Qual série?"
     if passo == "serie_foto":
         serie = _serie_escolhida(limpo)
         if not serie:
@@ -505,15 +583,33 @@ def tratar(numero: str, texto: str, com_botoes: bool = False) -> str:
         if not salvos:
             return "Não consegui guardar as fotos. Tenta de novo."
         gasto = sum(int(i.get("custo") or 0) for i in salvos)
-        guardar_passo(numero, "legenda_foto", {**dados, "serie": serie, "salvos": salvos})
+        guardar_passo(numero, "destino_foto", {**dados, "serie": serie, "salvos": salvos})
         return (
-            f"{len(salvos)} foto(s) na pasta da série {serie or 'livre'}, "
-            f"origem {banco.TIPOS.get(origem, origem)}, custo {gasto}.\n\n"
+            f"📷 {len(salvos)} foto(s) guardada(s) em caixa-do-dono/{serie}/fotos, "
+            f"origem {banco.TIPOS.get(origem, origem)}.\n\n"
             + _pergunta(
+                "Uso como capa dos vídeos dessa série ou publico as fotos também?",
+                ("só capa", "publicar também"),
+                com_botoes,
+            )
+        )
+
+    if passo == "destino_foto":
+        if limpo.startswith("1"):
+            guardar_passo(numero, "menu")
+            return (
+                f"✅ Pronto: foto de capa da série {dados.get('serie') or ''} guardada na sua caixa.\n"
+                "Quando o motor montar o vídeo, a capa é essa foto, sem texto gerado."
+            )
+        if limpo.startswith("2"):
+            guardar_passo(numero, "legenda_foto", dados)
+            return _pergunta(
                 "Como fica a legenda?",
                 ("escrever a legenda", "pegar um roteiro pronto"),
                 com_botoes,
             )
+        return _pergunta(
+            "Uso como capa ou publico também?", ("só capa", "publicar também"), com_botoes
         )
 
     if passo == "legenda_foto":
@@ -669,8 +765,8 @@ def tratar(numero: str, texto: str, com_botoes: bool = False) -> str:
         )
         titulo = f"{serie} #{registro.get('temporada') or 1}" + (f" · {nome}" if nome else "")
         return (
-            f"Guardado: {titulo}, roteiro {registro['roteiro']}, "
-            f"{registro['tamanho'] // 1024} KB no cofre.\n"
+            f"✅ Guardado em caixa-do-dono/{serie}/ ({titulo}), roteiro {registro['roteiro']}, "
+            f"{registro['tamanho'] // 1024} KB.\n"
             f"{aviso}\n"
             "Eu te aviso quando estiver cortado."
         )
@@ -895,7 +991,7 @@ def _fechar_registro(numero: str, dados: dict, serie: str) -> str:
     quando = _horario_do_dia(registro.get("publica_em") or "")
     guardar_passo(numero, "fechar_serie", {"serie": serie, "entrada_id": registro["id"]})
     return (
-        f"Guardado na série {serie}, roteiro {registro['roteiro']}.\n"
+        f"✅ Guardado em caixa-do-dono/{serie}/, roteiro {registro['roteiro']}.\n"
         f"{'Vai ao ar em ' + quando if quando else 'Entra no próximo horário livre da grade.'}\n"
         "Manda o próximo vídeo ou escreve 2 pra eu fechar a série."
     )
@@ -943,68 +1039,98 @@ def ultimo_recado(numero: str, texto: str) -> str:
 
 
 def botoes_do_passo(passo: str, dados: dict | None = None) -> list[list[dict]]:
-    """Cada pergunta vem com botões: o texto não repete opção, o botão já diz tudo."""
+    """Poucos botões por vez: cada toque abre só o próximo rumo."""
     dados = dados or {}
+    voltar = [{"text": "↩️ menu", "callback_data": "menu"}]
     if passo == "menu":
+        return [
+            [{"text": "🎬 mandar vídeo ou foto", "callback_data": "1"}],
+            [{"text": "📋 fila de 25", "callback_data": "2"},
+             {"text": "📦 caixas", "callback_data": "5"}],
+            [{"text": "📊 status", "callback_data": "4"}],
+        ]
+    if passo == "status":
         import painel
 
         return [
-            [{"text": "🎬 mandar vídeo ou foto", "callback_data": "1"},
-             {"text": "📋 ver a fila", "callback_data": "2"}],
-            [{"text": "▶ religar" if painel.pausado() else "⏸ pausar", "callback_data": "3"},
-             {"text": "📊 status do robô", "callback_data": "4"}],
+            [{"text": "▶ religar o robô" if painel.pausado() else "⏸ pausar o robô", "callback_data": "1"}],
+            voltar,
         ]
     if passo == "tipo":
         return [
             [{"text": "🎥 vídeo", "callback_data": "1"},
-             {"text": "📷 foto", "callback_data": "2"}],
+             {"text": "📷 foto de capa", "callback_data": "2"}],
+            voltar,
         ]
     if passo == "quando":
         return [
             [{"text": "⚡ agora", "callback_data": "1"},
              {"text": "🗓 na grade", "callback_data": "2"}],
+            voltar,
         ]
+    if passo == "video":
+        return [voltar]
     if passo == "legenda":
         return [
-            [{"text": "✍️ escrevo eu", "callback_data": "1"}],
-            [{"text": "🤖 IA escreve", "callback_data": "2"}],
-            [{"text": "🔊 áudio do vídeo", "callback_data": "3"}],
+            [{"text": "✍️ eu escrevo", "callback_data": "1"}],
+            [{"text": "🤖 roteiro pronto", "callback_data": "2"},
+             {"text": "🔊 áudio do vídeo", "callback_data": "3"}],
+            voltar,
         ]
-    if passo == "serie":
-        nomes = [NOMES.get(serie, serie) for serie in SERIES]
-        return [[{"text": nome, "callback_data": nome} for nome in nomes[i:i + 2]]
-                for i in range(0, len(nomes), 2)]
+    if passo in ("serie", "serie_foto"):
+        grupo = str(dados.get("grupo") or "")
+        if not grupo:
+            return [
+                [{"text": rotulo, "callback_data": f"grupo:{nome}"} for nome, rotulo, _ in GRUPOS[:2]],
+                [{"text": GRUPOS[2][1], "callback_data": f"grupo:{GRUPOS[2][0]}"}],
+                voltar,
+            ]
+        series = series_do_grupo(grupo)
+        return [
+            [{"text": rotulo_serie(serie), "callback_data": f"serie:{serie}"} for serie in series[i:i + 2]]
+            for i in range(0, len(series), 2)
+        ] + [voltar]
     if passo == "fotos":
-        return [[{"text": "✅ pronto, acabou", "callback_data": "pronto"}]]
-    if passo == "serie_foto":
-        return botoes_do_passo("serie", dados)
+        return [[{"text": "✅ pronto, acabou", "callback_data": "pronto"}], voltar]
     if passo == "origem_foto":
         return [
             [{"text": "📷 câmera", "callback_data": "1"},
              {"text": "🤖 gerada por IA", "callback_data": "2"}],
+            voltar,
+        ]
+    if passo == "destino_foto":
+        return [
+            [{"text": "🖼️ só capa", "callback_data": "1"}],
+            [{"text": "📤 publicar também", "callback_data": "2"}],
+            voltar,
         ]
     if passo == "legenda_foto":
         return [
-            [{"text": "✍️ escrevo eu", "callback_data": "1"},
+            [{"text": "✍️ eu escrevo", "callback_data": "1"},
              {"text": "📜 roteiro pronto", "callback_data": "2"}],
+            voltar,
         ]
     if passo == "quando_foto":
         return [
             [{"text": "⚡ agora", "callback_data": "1"},
              {"text": "🗓 na grade", "callback_data": "2"}],
+            voltar,
         ]
     if passo == "roteiro_texto":
-        return [[{"text": "⏭ usar roteiro pronto", "callback_data": "2"}]]
+        return [[{"text": "⏭ usar roteiro pronto", "callback_data": "2"}], voltar]
     if passo == "nome_serie":
-        return [[{"text": "⏭ pronto, sem nome", "callback_data": "pronto"}]]
+        return [[{"text": "⏭ pronto, sem nome", "callback_data": "pronto"}], voltar]
+    if passo == "texto_foto":
+        return [voltar]
     if passo == "usuario":
         return [
-            [{"text": "🔑 entrar como administrador", "callback_data": "/admin"},
-             {"text": "🛒 ver o acervo", "callback_data": "/acervo"}],
+            [{"text": "🔑 entrar como administrador", "callback_data": "/admin"}],
+            [{"text": "🛒 ver o acervo", "callback_data": "/acervo"}],
         ]
     if passo == "fechar_serie":
         return [
-            [{"text": "➕ mandar mais um vídeo", "callback_data": "1"},
-             {"text": "✅ encerrar a série", "callback_data": "2"}],
+            [{"text": "➕ mandar mais um vídeo", "callback_data": "1"}],
+            [{"text": "✅ encerrar a série", "callback_data": "2"}],
+            voltar,
         ]
-    return []
+    return [voltar]

@@ -77,17 +77,22 @@ def _icone(aba: str) -> str:
 
 
 def _deck() -> str:
-    """Os cartões da tela inicial, já no servidor: funciona sem JavaScript."""
+    """Tela inicial: operação primeiro, módulos depois. Pouco botão, tudo à vista."""
+    principais = ("posts", "videos", "chamados", "conversas", "central", "mais")
     cartoes = []
-    for numero, (aba, titulo, dica, tom, tem_alerta) in enumerate(MODULOS, start=1):
+    for aba, titulo, dica, tom, tem_alerta in MODULOS:
+        if aba not in principais:
+            continue
         cartoes.append(
-            f'<a class="modulo{" alerta" if tem_alerta else ""}" data-aba="{aba}" href="#{aba}"'
-            f' style="--tom:{TONS[tom]}" title="{titulo}: {dica}">'
-            f'<span class="fita"><span class="num">{numero:02d}</span><span class="led"></span></span>'
-            f'<span class="ico">{_icone(aba)}<b>{titulo}</b></span>'
-            f'<span class="txt">{dica}</span><span class="ghost" aria-hidden="true">{numero:02d}</span></a>'
+            f'<a class="atalho" data-aba="{aba}" href="#{aba}" style="--tom:{TONS[tom]}">'
+            f'<span class="ico">{_icone(aba)}</span><b>{titulo}</b><small>{dica}</small></a>'
         )
-    return '<div class="deck" id="deck">' + "".join(cartoes) + "</div>"
+    return (
+        '<div class="inicio">'
+        '<section class="hero" id="operacao"><div class="esqueleto"></div></section>'
+        '<nav class="atalhos" aria-label="atalhos">' + "".join(cartoes) + "</nav>"
+        "</div>"
+    )
 
 
 def _modulos_json() -> str:
@@ -542,6 +547,62 @@ border:1px solid var(--line);color:var(--muted)}}
 <div class="uso">Ordem de saída: "agora" primeiro, depois os seus por chegada. O bruto é apagado depois do corte.</div>
 <div class="grade">{corpo}</div>
 </body></html>"""
+
+
+def operacao() -> dict:
+    """A tela inicial em números: fila, próxima vaga, caixas e alertas."""
+    import caixas
+    import entrada
+    import estoque
+    import fotos as banco
+    import posts
+
+    plano = estoque.plano()
+    ocupadas = {str(i.get("quando") or "")[:16]: i for i in posts.fila()}
+    proximas = []
+    for slot in estoque.proximos_slots(8):
+        item = ocupadas.get(slot["quando"][:16])
+        proximas.append({
+            **slot,
+            "pronto": bool(item),
+            "legenda": str((item or {}).get("legenda") or "").split("\n")[0][:70],
+        })
+    pastas = []
+    for pasta in caixas.pastas():
+        serie = pasta["serie"]
+        pastas.append({
+            **pasta,
+            "videos": len(caixas.da_serie(serie)),
+            "fotos": len(banco.por_serie(serie)),
+        })
+    itens = entrada.todas()
+    alertas = []
+    erros = [i for i in itens if i.get("situacao") == "erro"]
+    if erros:
+        alertas.append({"nivel": "erro", "texto": f"{len(erros)} vídeo(s) seu(s) com erro de corte"})
+    if plano["precisa_trabalhar"]:
+        alertas.append({
+            "nivel": "aviso",
+            "texto": f"Estoque baixo: vaga das {plano['hora']} ({plano['serie']}) é a próxima a produzir",
+        })
+    try:
+        import nuvem
+
+        espaco = nuvem.resumo()
+    except Exception:
+        espaco = {}
+    if float(espaco.get("uso_mb") or 0) >= 900:
+        alertas.append({"nivel": "aviso", "texto": "Cofre do Supabase quase cheio"})
+    fila = sorted(posts.fila(), key=lambda i: str(i.get("quando") or ""))
+    return {
+        "plano": plano,
+        "proximas": proximas,
+        "caixas": pastas,
+        "alertas": alertas,
+        "proximo_post": fila[0] if fila else None,
+        "espaco": espaco,
+        "pausado": pausado(),
+    }
 
 
 def pagina() -> str:

@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Pracinha">
+  <title>Pracinha — personagem oficial: só olho e boca sobre código verde</title>
+  <defs>
+    <filter id="brilho" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="8" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <rect width="512" height="512" fill="#03070a"/>
+  <g font-family="monospace" font-size="26" fill="#2bff9e" opacity=".28">
+    <text x="36" y="70">0</text><text x="36" y="112">1</text><text x="36" y="154">{</text><text x="36" y="196">}</text>
+    <text x="448" y="96">1</text><text x="448" y="138">0</text><text x="448" y="180">&gt;</text><text x="448" y="222">=</text>
+    <text x="92" y="430">;</text><text x="398" y="452">0</text><text x="238" y="66">1</text>
+  </g>
+  <!-- só olho e boca, em frequência: a assinatura do Pracinha -->
+  <g fill="none" stroke="#2bff9e" stroke-width="24" stroke-linecap="round" filter="url(#brilho)">
+    <path d="M92 218 q34 -52 68 0 t68 0"/>
+    <path d="M284 218 q34 -52 68 0 t68 0"/>
+  </g>
+  <circle cx="160" cy="218" r="11" fill="#eafff3"/>
+  <circle cx="352" cy="218" r="11" fill="#eafff3"/>
+  <path d="M150 348 q26 -34 53 0 t53 0 t53 0 t53 0" fill="none" stroke="#ffcc66" stroke-width="18" stroke-linecap="round" filter="url(#brilho)"/>
+  <!-- referência FEB: Cruzeiro do Sul e a fumacinha da cobra fumando -->
+  <g fill="#ffcc66">
+    <circle cx="256" cy="92" r="7"/><circle cx="256" cy="142" r="7"/>
+    <circle cx="222" cy="118" r="6"/><circle cx="290" cy="118" r="6"/><circle cx="272" cy="126" r="5"/>
+  </g>
+  <path d="M368 340 q22 -30 0 -58 q-20 -26 2 -52" fill="none" stroke="#dcffeb" stroke-width="7" stroke-linecap="round" opacity=".4"/>
+</svg>

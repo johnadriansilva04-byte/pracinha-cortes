@@ -320,6 +320,78 @@ footer{display:none}
   *,*::before,*::after{animation:none!important;transition:none!important}
 }
 .so-pc{display:inline}
+
+/* --- tela inicial de operação: calma, legível, sem parede de cartões --- */
+body{overflow:auto}
+body::after{display:none}
+main#inicio{overflow:visible;padding:16px 14px 40px}
+.inicio{max-width:1080px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
+.hero{border:1px solid rgba(43,255,158,.22);border-radius:20px;padding:20px;
+  background:linear-gradient(150deg,rgba(43,255,158,.10),rgba(34,211,238,.05) 55%,rgba(6,13,20,.9))}
+.hero-topo{display:flex;align-items:flex-end;gap:18px;flex-wrap:wrap}
+.hero-num{font:800 56px/1 ui-sans-serif;letter-spacing:-.04em;color:var(--text)}
+.hero-num small{font-size:22px;color:var(--muted);font-weight:600}
+.hero-rotulo{font:700 11px/1 var(--mono);letter-spacing:.18em;text-transform:uppercase;color:var(--accent)}
+.hero-texto{color:var(--muted);font-size:14px;max-width:520px;margin:6px 0 0}
+.hero-texto b{color:var(--text)}
+.hero-barra{height:10px;border-radius:99px;background:rgba(255,255,255,.08);overflow:hidden;margin:16px 0 4px}
+.hero-barra i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,var(--accent),var(--accent-2))}
+.hero-barra i.baixo{background:linear-gradient(90deg,var(--warn),var(--danger))}
+.hero-grade{display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));margin-top:16px}
+.vaga{border:1px solid var(--line);border-radius:14px;padding:10px 12px;background:rgba(3,7,10,.55)}
+.vaga .hora{font:800 18px/1 ui-sans-serif}
+.vaga .serie{font:700 10px/1.3 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--accent-2);margin-top:4px}
+.vaga .estado{font-size:11px;color:var(--muted);margin-top:6px;display:block}
+.vaga.pronta{border-color:rgba(43,255,158,.45)}
+.vaga.pronta .estado{color:var(--accent)}
+.vaga.vazia{border-style:dashed;border-color:rgba(255,204,102,.5)}
+.vaga.vazia .estado{color:var(--warn)}
+.alertas{display:flex;flex-direction:column;gap:8px;margin-top:14px}
+.alerta{padding:10px 12px;border-radius:12px;font-size:13px;border:1px solid rgba(255,204,102,.45);
+  color:var(--warn);background:rgba(255,204,102,.07)}
+.alerta.erro{border-color:rgba(255,77,109,.55);color:#ff8fa3;background:rgba(255,77,109,.08)}
+.caixas{display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+.caixa{border:1px solid var(--line);border-radius:14px;padding:11px 12px;background:rgba(8,17,26,.8)}
+.caixa b{display:block;font-size:13px}
+.caixa small{color:var(--muted);font-size:11.5px}
+.caixa .conta{font:700 12px/1.4 var(--mono);color:var(--accent);margin-top:6px;display:block}
+.atalhos{display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+.atalho{display:flex;flex-direction:column;gap:3px;padding:14px;border-radius:16px;color:var(--text);
+  border:1px solid var(--line);background:linear-gradient(160deg,rgba(11,23,32,.92),rgba(6,13,20,.92))}
+.atalho:hover{border-color:rgba(43,255,158,.5)}
+.atalho .ico{color:var(--tom,var(--accent))}
+.atalho .ico svg{width:20px;height:20px}
+.atalho b{font-size:14px}
+.atalho small{color:var(--muted);font-size:11.5px}
+.secao-titulo{font:700 11px/1 var(--mono);letter-spacing:.18em;text-transform:uppercase;color:var(--muted);margin:6px 2px 0}
+@media (max-width:700px){.hero{padding:16px}.hero-num{font-size:44px}}
+
+/* --- cyberpunk clandestino + celular enxuto --- */
+body::after{display:block;opacity:.16}
+.hero{position:relative;overflow:hidden}
+.hero::before{content:"";position:absolute;inset:0;pointer-events:none;
+  background-image:linear-gradient(rgba(43,255,158,.06) 1px,transparent 1px),linear-gradient(90deg,rgba(43,255,158,.06) 1px,transparent 1px);
+  background-size:34px 34px;mask-image:radial-gradient(circle at 85% 20%,#000,transparent 75%)}
+.hero-layout{display:flex;gap:18px;align-items:center;position:relative}
+.hero-info{flex:1;min-width:0}
+#pracinha-3d{width:190px;height:190px;flex:0 0 auto;filter:drop-shadow(0 0 22px rgba(43,255,158,.35))}
+.card-info{border:1px solid var(--line);border-radius:16px;background:rgba(3,7,10,.5);margin-top:12px;overflow:hidden}
+.card-info summary{cursor:pointer;list-style:none;padding:13px 14px;font:700 11px/1 var(--mono);
+  letter-spacing:.16em;text-transform:uppercase;color:var(--accent-2);display:flex;justify-content:space-between}
+.card-info summary::-webkit-details-marker{display:none}
+.card-info summary::after{content:"+";color:var(--accent);font-size:15px}
+.card-info[open] summary::after{content:"−"}
+.card-info .conteudo{padding:0 14px 14px}
+@media (max-width:700px){
+  #pracinha-3d{width:118px;height:118px}
+  .hero-layout{gap:10px}
+  .atalhos{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .atalho{padding:11px}.atalho small{display:none}
+  .chips{display:none}
+}
+
+#pracinha-vivo{position:fixed;inset:0;width:100%;height:100%;z-index:65;pointer-events:none}
+header,main{position:relative;z-index:1}
 </style>
 </head>
 <body>
@@ -335,6 +407,7 @@ footer{display:none}
   </div>
   <div class="chips" id="chips"></div>
 </header>
+<canvas id="pracinha-vivo" aria-hidden="true"></canvas>
 <main id="inicio">__DECK__</main>
 <section id="tela" aria-hidden="true">
   <div class="tela-topo">
@@ -1519,10 +1592,245 @@ document.addEventListener('keydown', function (ev) {
   if (ev.key === 'Escape' && location.hash) location.hash = '';
 });
 window.addEventListener('hashchange', desenhar);
-setInterval(function () { pintarCara(); selos(); }, 60000);
+setInterval(function () { pintarCara(); selos(); pintarOperacao(); }, 60000);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(function () {});
+
+function desenharPracinha3D(canvas, cor) {
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height, cx = W / 2, cy = H / 2 + 8;
+  const escala = Math.min(W, H) / 3.1;
+  // cabeça-monitor como caixa 3D: vértices fixos = proporções oficiais
+  const v = [[-1,-.82,-.55],[1,-.82,-.55],[1,.82,-.55],[-1,.82,-.55],
+             [-1,-.82,.55],[1,-.82,.55],[1,.82,.55],[-1,.82,.55]];
+  const faces = [
+    {p:[4,5,6,7], c:'#071711'}, {p:[1,0,3,2], c:'#040b0e'},
+    {p:[0,4,7,3], c:'#0a2019'}, {p:[5,1,2,6], c:'#0d2a20'},
+    {p:[7,6,2,3], c:'#123528'}, {p:[0,1,5,4], c:'#050d10'}
+  ];
+  function projetar(p, ay, ax) {
+    let [x,y,z] = p;
+    let c = Math.cos(ay), s = Math.sin(ay);
+    [x,z] = [x*c - z*s, x*s + z*c];
+    c = Math.cos(ax); s = Math.sin(ax);
+    [y,z] = [y*c - z*s, y*s + z*c];
+    const f = 3.4 / (3.4 + z);
+    return [cx + x*escala*f, cy + y*escala*f, z, f];
+  }
+  function linha(a,b,corL,largura){ctx.strokeStyle=corL;ctx.lineWidth=largura;ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.stroke();}
+  function quadro(t) {
+    const ay = Math.sin(t/1600) * .42, ax = Math.sin(t/2300) * .13 - .05;
+    const pts = v.map(p => projetar(p, ay, ax));
+    ctx.clearRect(0,0,W,H);
+    // halo clandestino
+    const g = ctx.createRadialGradient(cx,cy,10,cx,cy,escala*1.7);
+    g.addColorStop(0,'rgba(43,255,158,.20)'); g.addColorStop(1,'rgba(43,255,158,0)');
+    ctx.fillStyle = g; ctx.fillRect(0,0,W,H);
+    // antena
+    const base = projetar([0,-.82,0], ay, ax), topo = projetar([0,-1.45,0], ay, ax);
+    linha(base, topo, '#22d3ee', 3);
+    ctx.fillStyle = '#ff2d95'; ctx.shadowColor = '#ff2d95'; ctx.shadowBlur = 16;
+    ctx.beginPath(); ctx.arc(topo[0], topo[1], 6, 0, 7); ctx.fill(); ctx.shadowBlur = 0;
+    // faces ordenadas por profundidade
+    faces.map(f => ({f, z: f.p.reduce((s,i)=>s+pts[i][2],0)/4}))
+      .sort((a,b)=>b.z-a.z).forEach(({f}) => {
+        ctx.beginPath();
+        f.p.forEach((i,k)=> k ? ctx.lineTo(pts[i][0],pts[i][1]) : ctx.moveTo(pts[i][0],pts[i][1]));
+        ctx.closePath(); ctx.fillStyle = f.c; ctx.fill();
+        ctx.strokeStyle = cor; ctx.lineWidth = 2; ctx.stroke();
+      });
+    // capacete: aba sobre a frente
+    const aba = [[-1.14,-.82,.62],[1.14,-.82,.62],[1.14,-.62,.62],[-1.14,-.62,.62]]
+      .map(p=>projetar(p,ay,ax));
+    ctx.beginPath(); aba.forEach((p,k)=> k?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1])); ctx.closePath();
+    ctx.fillStyle = '#0b1d18'; ctx.fill(); ctx.strokeStyle = '#22d3ee'; ctx.stroke();
+    // olhos em onda + boca, colados no visor (z da frente)
+    const piscar = (t % 4200) > 4050 ? .12 : 1;
+    ctx.strokeStyle = cor; ctx.lineCap = 'round'; ctx.shadowColor = cor; ctx.shadowBlur = 12;
+    [-.42,.42].forEach(ex => {
+      ctx.lineWidth = 5; ctx.beginPath();
+      for (let i=0;i<=20;i++){
+        const x = ex - .26 + .52*i/20;
+        const y = -.08 + Math.sin(i/20*Math.PI*2 + t/280) * .09 * piscar;
+        const p = projetar([x,y,.58], ay, ax);
+        i ? ctx.lineTo(p[0],p[1]) : ctx.moveTo(p[0],p[1]);
+      }
+      ctx.stroke();
+    });
+    ctx.strokeStyle = '#22d3ee'; ctx.shadowColor = '#22d3ee'; ctx.lineWidth = 4; ctx.beginPath();
+    for (let i=0;i<=28;i++){
+      const x = -.38 + .76*i/28;
+      const y = .42 + Math.sin(i/28*Math.PI*4 + t/190) * .055;
+      const p = projetar([x,y,.58], ay, ax);
+      i ? ctx.lineTo(p[0],p[1]) : ctx.moveTo(p[0],p[1]);
+    }
+    ctx.stroke(); ctx.shadowBlur = 0;
+    requestAnimationFrame(quadro);
+  }
+  requestAnimationFrame(quadro);
+}
+
+async function pintarOperacao() {
+  const alvo = document.getElementById('operacao');
+  if (!alvo) return;
+  try {
+    const o = await dados('operacao');
+    const p = o.plano || {};
+    const pct = Math.min(100, Math.round(100 * (p.prontos || 0) / (p.teto || 25)));
+    const estado = o.pausado
+      ? 'O robô está <b>pausado</b>. Nada publica até religar.'
+      : p.precisa_trabalhar
+        ? 'Estoque baixo: a próxima vaga vazia é <b>' + esc(p.hora) + ' · ' + esc(p.serie) + '</b>. É ela que a esteira produz agora, olhando primeiro a sua caixa.'
+        : 'Grade coberta. O cron só conta os vídeos e publica o que venceu — sem produzir à toa.';
+    const vagas = (o.proximas || []).map(function (v) {
+      return '<div class="vaga ' + (v.pronto ? 'pronta' : 'vazia') + '">' +
+        '<span class="hora">' + esc(v.hora) + '</span>' +
+        '<span class="serie">' + esc(v.serie) + '</span>' +
+        '<span class="estado">' + (v.pronto ? '● pronto' : '○ vaga vazia') + '</span></div>';
+    }).join('');
+    const alertas = (o.alertas || []).map(function (a) {
+      return '<div class="alerta ' + esc(a.nivel) + '">' + esc(a.texto) + '</div>';
+    }).join('');
+    const caixas = (o.caixas || []).map(function (c) {
+      return '<div class="caixa"><b>' + esc(c.serie) + (c.hora ? ' · ' + esc(c.hora) : '') + '</b>' +
+        '<small>caixa-do-dono/' + esc(c.serie) + '/</small>' +
+        '<span class="conta">' + c.videos + ' vídeo(s) · ' + c.fotos + ' foto(s) de capa</span></div>';
+    }).join('');
+    alvo.innerHTML =
+      '<div class="hero-layout"><div class="hero-info">' +
+      '<span class="hero-rotulo">publicações prontas</span>' +
+      '<div class="hero-num">' + (p.prontos || 0) + '<small>/' + (p.teto || 25) + '</small></div>' +
+      '<p class="hero-texto">' + estado + '</p>' +
+      '<div class="hero-barra"><i class="' + (p.baixo ? 'baixo' : '') + '" style="width:' + pct + '%"></i></div>' +
+      (alertas ? '<div class="alertas">' + alertas + '</div>' : '') +
+      '</div></div>' +
+      '<details class="card-info"><summary>próximas vagas da grade</summary><div class="conteudo"><div class="hero-grade">' + vagas + '</div></div></details>' +
+      '<details class="card-info"><summary>sua caixa, pasta por série</summary><div class="conteudo"><div class="caixas">' + caixas + '</div></div></details>';
+    if (window.matchMedia('(min-width: 701px)').matches) {
+      alvo.querySelectorAll('.card-info').forEach(function (c) { c.open = true; });
+    }
+  } catch (e) {
+    alvo.innerHTML = '<p class="aviso">Não consegui ler a operação agora. Toca em ⟳ ou abre Posts.</p>';
+  }
+}
+
+function pracinhaVivo(canvas) {
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  const glifos = '01<>{}[]=+*#$%&@ABCDEFXYZ';
+  let W, H, colunas = [];
+  const cara = { x: .78, y: .24, tx: .78, ty: .24, prox: 0 };
+  const poderes = []; // código que ele joga nas coisas quando se mexe
+  function jogarCodigo(x, y, forca) {
+    for (let i = 0; i < forca; i++) {
+      const a = Math.random() * Math.PI * 2, v = .6 + Math.random() * 2.6;
+      poderes.push({
+        x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - .6,
+        vida: 1, glifo: glifos[Math.floor(Math.random() * glifos.length)],
+        cor: Math.random() < .22 ? '#ffcc66' : '#2bff9e'
+      });
+    }
+  }
+  function medir() {
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    W = window.innerWidth; H = window.innerHeight;
+    canvas.width = W * dpr; canvas.height = H * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const n = Math.min(56, Math.max(14, Math.floor(W / 26)));
+    colunas = Array.from({length: n}, (_, i) => ({
+      x: (i + .5) * W / n, y: Math.random() * -H,
+      v: 55 + Math.random() * 130,
+      letras: Array.from({length: 16}, () => glifos[Math.floor(Math.random() * glifos.length)])
+    }));
+  }
+  function onda(cx, cy, largura, amp, freq, t, cor, grossura) {
+    ctx.strokeStyle = cor; ctx.lineWidth = grossura; ctx.lineCap = 'round';
+    ctx.shadowColor = cor; ctx.shadowBlur = 14; ctx.beginPath();
+    for (let i = 0; i <= 36; i++) {
+      const x = cx - largura / 2 + largura * i / 36;
+      const y = cy + Math.sin(i / 36 * Math.PI * 2 * freq + t / 240) * amp;
+      i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+    }
+    ctx.stroke(); ctx.shadowBlur = 0;
+  }
+  function quadro(t) {
+    ctx.clearRect(0, 0, W, H);
+    // chuva de código verde, apagada pra não atrapalhar a navegação
+    ctx.font = '15px ui-monospace,Menlo,Consolas,monospace';
+    colunas.forEach(c => {
+      c.y += c.v / 60;
+      if (c.y - c.letras.length * 17 > H) c.y = Math.random() * -160;
+      if (Math.random() < .03) c.letras[Math.floor(Math.random() * c.letras.length)] =
+        glifos[Math.floor(Math.random() * glifos.length)];
+      c.letras.forEach((g, k) => {
+        const y = c.y - k * 17;
+        if (y < -20 || y > H + 20) return;
+        const q = k / c.letras.length;
+        ctx.fillStyle = k === 0 ? 'rgba(220,255,235,.34)' : 'rgba(43,255,158,' + ((1 - q) * .20).toFixed(3) + ')';
+        ctx.fillText(g, c.x, y);
+      });
+    });
+    // ele se locomove: escolhe um canto e desliza até lá, devagar
+    if (t > cara.prox) {
+      cara.tx = .16 + Math.random() * .68;
+      cara.ty = .14 + Math.random() * .62;
+      cara.prox = t + 5200 + Math.random() * 4200;
+      jogarCodigo(cara.x * W, cara.y * H, 26); // explosão de código ao partir
+    }
+    cara.x += (cara.tx - cara.x) * .008;
+    cara.y += (cara.ty - cara.y) * .008;
+    const cx = cara.x * W, cy = cara.y * H + Math.sin(t / 700) * 5;
+    const s = Math.min(150, Math.max(86, W * .16));
+    const piscar = (t % 4300) > 4140 ? .1 : 1;
+    // só olho e boca, em frequência
+    onda(cx - s * .34, cy, s * .52, s * .10 * piscar, 1, t, '#2bff9e', Math.max(4, s * .055));
+    onda(cx + s * .34, cy, s * .52, s * .10 * piscar, 1, t + 180, '#2bff9e', Math.max(4, s * .055));
+    // pupilas passeando
+    const px = Math.sin(t / 1500) * s * .10, py = Math.cos(t / 2100) * s * .045;
+    ctx.fillStyle = 'rgba(234,255,243,.92)';
+    [-.34, .34].forEach(ex => {
+      ctx.beginPath(); ctx.arc(cx + ex * s + px, cy + py, Math.max(2.5, s * .032), 0, 7); ctx.fill();
+    });
+    // andando, ele vaza código pelo caminho: é o poder dele vazando
+    const velocidade = Math.hypot(cara.tx - cara.x, cara.ty - cara.y);
+    if (velocidade > .04 && Math.random() < .55) {
+      jogarCodigo(cx + (Math.random() - .5) * s, cy + (Math.random() - .5) * s * .5, 2);
+    }
+    ctx.font = '700 15px ui-monospace,Menlo,Consolas,monospace';
+    for (let i = poderes.length - 1; i >= 0; i--) {
+      const p = poderes[i];
+      p.x += p.vx; p.y += p.vy; p.vy += .035; p.vida -= .016;
+      if (p.vida <= 0) { poderes.splice(i, 1); continue; }
+      ctx.globalAlpha = Math.max(0, p.vida) * .9;
+      ctx.fillStyle = p.cor; ctx.shadowColor = p.cor; ctx.shadowBlur = 10;
+      ctx.fillText(p.glifo, p.x, p.y);
+    }
+    ctx.globalAlpha = 1; ctx.shadowBlur = 0;
+    onda(cx, cy + s * .42, s * .72, s * .07, 2, t, '#ffcc66', Math.max(3.5, s * .042));
+    // referência FEB: Cruzeiro do Sul miúdo sobre ele, como no distintivo
+    ctx.fillStyle = 'rgba(255,204,102,.85)';
+    [[0,-.78],[0,-.52],[-.16,-.64],[.16,-.64],[.07,-.60]].forEach(function (e) {
+      ctx.beginPath(); ctx.arc(cx + e[0] * s, cy + e[1] * s, Math.max(1.6, s * .018), 0, 7); ctx.fill();
+    });
+    // a cobra fumando: fumacinha subindo do canto da boca
+    ctx.strokeStyle = 'rgba(220,255,235,.35)'; ctx.lineWidth = 2.5; ctx.beginPath();
+    for (let i = 0; i <= 16; i++) {
+      const x = cx + s * .40 + Math.sin(i / 16 * Math.PI * 2 + t / 500) * s * .05;
+      const y = cy + s * .40 - i / 16 * s * .42;
+      i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+    }
+    ctx.stroke();
+    requestAnimationFrame(quadro);
+  }
+  window.addEventListener('resize', medir);
+  medir();
+  requestAnimationFrame(quadro);
+}
+
+pracinhaVivo(document.getElementById('pracinha-vivo'));
 selos();
 pintarCara();
+pintarOperacao();
 desenhar();
 </script>
 __FUNDO__

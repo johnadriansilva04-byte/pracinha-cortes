@@ -28,6 +28,7 @@ import alerta
 import nuvem
 import brio
 import campanha
+import comentarios
 import conversas
 import contato
 import pagamento
@@ -58,6 +59,7 @@ import palavras
 import posts
 import publicacao
 import questao
+import estoque
 import series
 import grade
 import pesquisa
@@ -1318,6 +1320,10 @@ async def _handle_comment(value: dict) -> None:
     if veredito["motivos"]:
         inspecao.registrar(f"comentario:{autor}", veredito)
     text = veredito["texto"]
+    try:
+        comentarios.registrar(autor, text, origem="comentario")
+    except Exception as exc:
+        print(f"[comentarios] não guardou: {exc}", flush=True)
     votos.registrar(text)
     if presenca.estado()["estado"] == presenca.AUSENTE or emergencia.ativo():
         ausencia.anotar_comentario(text, autor)
@@ -1570,6 +1576,7 @@ async def oauth_callback(request: Request) -> Response:
 
 
 LIMITE_IMAGEM = 10 * 1024 * 1024
+LIMITE_VIDEO = 80 * 1024 * 1024
 LIMITE_VIDEO = 200 * 1024 * 1024
 EXTENSOES_VIDEO = {".mp4", ".mov", ".m4v", ".webm", ".mkv"}
 
@@ -1779,8 +1786,10 @@ async def tique_posts(request: Request) -> dict:
         raise HTTPException(status_code=503, detail="configure POSTS_SEGREDO para o tique funcionar")
     if not hmac.compare_digest(chave, esperada):
         raise HTTPException(status_code=403, detail="chave invalida")
-    await _tique()
-    return {"ok": True, "pendentes": len(posts.pendentes())}
+    # o cron de fora desiste em 30s e o cancelamento matava o tique no meio:
+    # responde na hora e roda até o fim em segundo plano
+    asyncio.create_task(_tique_seguro())
+    return {"ok": True, "rodando": True, "pendentes": len(posts.pendentes())}
 
 
 @app.get("/tique/entrada")
@@ -1800,11 +1809,8 @@ async def tique_entrada(request: Request) -> dict:
         raise HTTPException(status_code=503, detail="configure POSTS_SEGREDO para o tique funcionar")
     if not hmac.compare_digest(chave, esperada):
         raise HTTPException(status_code=403, detail="chave invalida")
-    import entrada as fila_do_dono
-
-    resultado = await asyncio.to_thread(fila_do_dono.trabalhar)
-    publicado = await asyncio.to_thread(fila_do_dono.publicar_pendentes)
-    return {**resultado, "grade": publicado}
+    asyncio.create_task(_entrada_seguro())
+    return {"ok": True, "rodando": True}
 
 
 def _hora_de_montar(hora: str, agora=None) -> bool:
@@ -1851,6 +1857,40 @@ def _puxar_esteira() -> None:
         print(f"[esteira] {nome}: lote {lote.get('id')} no ar com {len(lote.get('cortes') or [])} episódios", flush=True)
 
 
+_TIQUE_RODANDO = False
+_ENTRADA_RODANDO = False
+
+
+async def _tique_seguro() -> None:
+    """Um tique por vez, e sem morrer se o cron desligar a conexão."""
+    global _TIQUE_RODANDO
+    if _TIQUE_RODANDO:
+        return
+    _TIQUE_RODANDO = True
+    try:
+        await _tique()
+    except Exception as exc:
+        print(f"[tique] não terminou: {type(exc).__name__} {exc}", flush=True)
+    finally:
+        _TIQUE_RODANDO = False
+
+
+async def _entrada_seguro() -> None:
+    global _ENTRADA_RODANDO
+    if _ENTRADA_RODANDO:
+        return
+    _ENTRADA_RODANDO = True
+    try:
+        import entrada as fila_do_dono
+
+        await asyncio.to_thread(fila_do_dono.trabalhar)
+        await asyncio.to_thread(fila_do_dono.publicar_pendentes)
+    except Exception as exc:
+        print(f"[entrada] não terminou: {type(exc).__name__} {exc}", flush=True)
+    finally:
+        _ENTRADA_RODANDO = False
+
+
 async def _tique() -> None:
     """A roda do dia: monta os episódios do horário e publica o que venceu."""
     try:
@@ -1861,12 +1901,23 @@ async def _tique() -> None:
         await asyncio.to_thread(grade.arrumar)
     except Exception as exc:
         print(f"[grade] a fila não endireitou: {exc}", flush=True)
-    try:
-        _puxar_esteira()
-    except Exception as exc:
-        print(f"[esteira] travou: {exc}", flush=True)
+    conta = estoque.plano()
+    print(
+        f"[tique] {conta['prontos']}/{conta['teto']} vídeos prontos"
+        + (
+            f" — baixo: vaga vazia das {conta['hora']} é da série {conta['serie']}"
+            if conta["precisa_trabalhar"]
+            else " — sem produzir"
+        ),
+        flush=True,
+    )
+    if conta["baixo"]:
+        try:
+            _puxar_esteira()
+        except Exception as exc:
+            print(f"[esteira] travou: {exc}", flush=True)
     agora = posts._agora()
-    for slot in arco.slots():
+    for slot in arco.slots() if conta["baixo"] else []:
         if _slot_ja_tem(slot["hora"]):
             continue
         if not _hora_de_montar(slot["hora"], agora):
@@ -1875,13 +1926,19 @@ async def _tique() -> None:
             asyncio.create_task(_comercial(slot["hora"]))
         else:
             asyncio.create_task(_questao_do_dia(slot["serie"], slot["hora"]))
-    await _encher_buracos()
+    if conta["baixo"]:
+        await _encher_buracos()
     try:
         await asyncio.to_thread(questao.trocar_cards_por_cortes)
     except Exception as exc:
         print(f"[cinema] card não virou vídeo: {exc}", flush=True)
+    if conta["baixo"]:
+        try:
+            asyncio.create_task(estoque.puxar())
+        except Exception as exc:
+            print(f"[esteira] produção não saiu: {exc}", flush=True)
+        asyncio.create_task(_acordar_cortes())
     asyncio.create_task(presenca.checar())
-    asyncio.create_task(_acordar_cortes())
     if emergencia.deve_publicar():
         asyncio.create_task(asyncio.to_thread(emergencia.publicar_agora))
         asyncio.create_task(_pedido_de_ajuda())
@@ -1929,11 +1986,16 @@ async def _acordar_cortes() -> None:
     chave = (os.environ.get("CORTES_CHAVE") or os.environ.get("PAINEL_SENHA") or "").strip()
     if not (endereco and chave):
         return
+    # o motor é uma instância só: com um reel na mão, o corte espera a próxima volta
+    if questao.MOTOR.locked() or questao.ESTADO.get("etapa") == "video":
+        return
     try:
-        async with httpx.AsyncClient(timeout=150) as http:
-            await http.post(f"{endereco}/trabalhar", json={"chave": chave})
+        async with questao.MOTOR:
+            async with httpx.AsyncClient(timeout=240) as http:
+                await http.get(endereco)
+                await http.post(f"{endereco}/trabalhar", json={"chave": chave})
     except Exception as exc:
-        print(f"[cortes] o motor não atendeu: {exc}", flush=True)
+        print(f"[cortes] o motor não atendeu: {type(exc).__name__} {exc}", flush=True)
 
 
 async def _relogio_de_casa(intervalo: int = 300) -> None:
@@ -2008,7 +2070,7 @@ async def _comercial(hora: str) -> None:
         if ausencia.ativa():
             print(f"[comercial] {hora} suspenso: ausência ativa", flush=True)
             return
-        pronto = await asyncio.to_thread(comercial.do_comercial, hora)
+        pronto = await comercial.do_comercial(hora)
         if pronto:
             print(f"[comercial] {hora} na fila: {pronto['peca']}", flush=True)
     except Exception as exc:
@@ -2188,6 +2250,113 @@ async def _subir_imagem(arquivo: UploadFile) -> str:
     if subida.status_code >= 300:
         raise HTTPException(status_code=502, detail=f"upload recusado {subida.status_code}: {subida.text[:150]}")
     return f"{url}/storage/v1/object/public/posts/{nome}"
+
+
+@app.get("/painel/estoque")
+async def painel_estoque(request: Request) -> dict:
+    """Quanto vídeo pronto tem no estoque, por série e no total."""
+    if not _autorizado(request):
+        raise HTTPException(status_code=403, detail="chave invalida")
+    return {
+        "ok": True,
+        "geral": estoque.nivel(),
+        "series": {nome: estoque.nivel(nome) for nome in series.ORDEM},
+        "producao_do_dia": estoque.producao_do_dia(),
+    }
+
+
+@app.get("/painel/atrasado")
+async def painel_atrasado(request: Request, serie: str = "maquinas", hora: str = "", esperar: int = 0) -> dict:
+    """Fecha um slot que ficou vazio: monta o episódio agora e põe na fila para já.
+
+    `hora` vazia publica em um minuto; com hora futura (21:30) agenda naquele horário.
+    """
+    if not _autorizado(request):
+        raise HTTPException(status_code=403, detail="chave invalida")
+    import posts
+    import questao
+    import series
+
+    agora = posts._agora()
+    quando = agora + timedelta(minutes=1)
+    if hora:
+        try:
+            h, m = (int(parte) for parte in hora.split(":"))
+            marcado = agora.replace(hour=h, minute=m, second=0, microsecond=0)
+            if marcado > agora:
+                quando = marcado
+        except ValueError:
+            pass
+    slot = hora or str(series.dados(serie).get("horario") or "")
+    carimbo = quando.isoformat(timespec="seconds")
+
+    async def _montar() -> dict | None:
+        pronto = await questao.do_dia(serie=serie, quando=carimbo, hora=slot)
+        if pronto:
+            print(f"[atrasado] {serie} entrou na fila para {carimbo}", flush=True)
+        return pronto
+
+    if esperar:
+        try:
+            pronto = await asyncio.wait_for(_montar(), timeout=min(int(esperar), 300))
+        except Exception as exc:
+            print(f"[atrasado] {serie} não saiu: {exc}", flush=True)
+            return {"ok": False, "serie": serie, "quando": carimbo, "erro": f"{type(exc).__name__}: {exc}"}
+        return {"ok": True, "serie": serie, "quando": carimbo, "gerado": bool(pronto),
+                "video": str((pronto or {}).get("imagem") or "")}
+    asyncio.create_task(_montar())
+    return {"ok": True, "serie": serie, "hora": slot, "quando": carimbo}
+
+
+@app.get("/painel/forja")
+async def painel_forja(request: Request) -> dict:
+    """Em que etapa a forja está (e onde doeu). Serve para diagnosticar sem log."""
+    if not _autorizado(request):
+        raise HTTPException(status_code=403, detail="chave invalida")
+    import time
+
+    import questao
+
+    estado = dict(questao.ESTADO)
+    estado["ha_segundos"] = round(time.time() - float(estado.get("desde") or 0), 1)
+    return {"ok": True, **estado}
+
+
+@app.get("/painel/comentarios")
+async def painel_comentarios(request: Request) -> dict:
+    """O caderno de comentários: o que o público disse, separado por tipo."""
+    if not _autorizado(request):
+        raise HTTPException(status_code=403, detail="chave invalida")
+    return {"ok": True, "resumo": comentarios.resumo(), "comentarios": comentarios.listar(50)}
+
+
+@app.post("/painel/serie/{serie}/midia")
+async def painel_serie_midia(request: Request, serie: str) -> dict:
+    """O dono manda foto ou vídeo para uma série; o reel usa esse material primeiro."""
+    if not _autorizado(request):
+        raise HTTPException(status_code=403, detail="chave invalida")
+    import fotos
+
+    formulario = await request.form()
+    arquivos = [valor for _, valor in formulario.multi_items() if hasattr(valor, "read")]
+    if not arquivos:
+        return {"ok": False, "erro": "manda os arquivos no campo arquivo"}
+    salvos = []
+    for arquivo in arquivos:
+        tipo = arquivo.content_type or ""
+        if not (tipo.startswith("image/") or tipo.startswith("video/")):
+            raise HTTPException(status_code=415, detail="só foto ou vídeo entra aqui")
+        dados = await arquivo.read()
+        if not dados:
+            continue
+        if len(dados) > LIMITE_VIDEO:
+            raise HTTPException(status_code=413, detail="arquivo maior que 80 MB")
+        item = await asyncio.to_thread(
+            fotos.salvar, serie, arquivo.filename or "", dados, arquivo.content_type or ""
+        )
+        if item:
+            salvos.append(item)
+    return {"ok": bool(salvos), "serie": serie, "salvos": salvos}
 
 
 @app.post("/painel/posts/imagem")
@@ -2603,6 +2772,8 @@ async def painel_dados(request: Request) -> dict:
     if not _autorizado(request):
         raise HTTPException(status_code=403, detail="chave invalida")
     tipo = request.query_params.get("tipo") or "resumo"
+    if tipo == "operacao":
+        return await asyncio.to_thread(painel.operacao)
     if tipo == "conversas":
         return {"conversas": await painel.conversas()}
     if tipo == "conversa":
