@@ -40,7 +40,9 @@ DOCUMENTOS = re.compile(
 
 ESTRUTURA = (
     "Formato do roteiro, nesta ordem e sem rotular nada:\n"
-    "1. gancho: uma frase concreta que prende, com o fato na frente;\n"
+    "1. gancho: a frase mais forte do roteiro, no máximo 12 palavras, pergunta "
+    "ou fato chocante com número quando houver; proibido começar com saudação, "
+    "'Aqui é o Pracinha' ou nome da série — a frase forte é a primeira;\n"
     "2. o que aconteceu: quem, quando e onde, com o documento que prova;\n"
     "3. a virada: o detalhe que quase ninguém viu e que muda a leitura do caso;\n"
     "4. a prova: a fonte, dita em linguagem de conversa;\n"
@@ -98,7 +100,7 @@ def validar(texto: str, segundos: int = 45) -> list[str]:
     problemas = []
     baixo = texto.lower()
     palavras = len(texto.split())
-    if palavras < max(45, int(segundos * 1.4)):
+    if palavras < max(70, int(segundos * 1.9)):
         problemas.append(f"curto demais ({palavras} palavras): o vídeo ficaria pela metade")
     if palavras > int(segundos * 2.8):
         problemas.append(f"longo demais ({palavras} palavras): não cabe em {segundos} segundos")
@@ -112,8 +114,15 @@ def validar(texto: str, segundos: int = 45) -> list[str]:
     frases = _frases(texto)
     if not frases:
         problemas.append("sem frase")
-    elif not (frases[-1].endswith("?") or len(frases[-1].split()) >= 6):
-        problemas.append("fecho fraco: termine com pergunta ou lição")
+    else:
+        primeira = frases[0]
+        if primeira.lower().startswith(
+                ("aqui é o pracinha", "bom dia", "boa tarde", "boa noite", "salve")):
+            problemas.append("gancho começa com saudação: a frase forte vem primeiro")
+        if len(primeira.split()) > 14:
+            problemas.append("gancho longo demais para 2 segundos")
+        if not (frases[-1].endswith("?") or len(frases[-1].split()) >= 6):
+            problemas.append("fecho fraco: termine com pergunta ou lição")
     medias = [len(f.split()) for f in frases]
     if medias and sum(medias) / len(medias) > 22:
         problemas.append("frases longas demais para falar")

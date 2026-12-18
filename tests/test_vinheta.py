@@ -59,3 +59,29 @@ def test_maquinas_nao_vira_questao_na_capa():
     import inspect
     fonte = inspect.getsource(vinheta._marca)
     assert "A VOZ DAS MÁQUINAS" in fonte
+
+
+def test_assinatura_nao_atrasa_o_gancho(tmp_path):
+    """Nada de capa colorida na frente: duração e áudio ficam os do conteúdo."""
+    import subprocess
+
+    import imageio_ffmpeg
+
+    conteudo = tmp_path / "conteudo.mp4"
+    subprocess.run(
+        [imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-f", "lavfi",
+         "-i", "testsrc2=size=720x1280:rate=30:duration=3",
+         "-f", "lavfi", "-i", "sine=frequency=440:duration=3",
+         "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac",
+         "-shortest", str(conteudo)],
+        capture_output=True, check=True, timeout=120,
+    )
+    destino = tmp_path / "assinado.mp4"
+    vinheta.aplicar(conteudo, "guerra", destino)
+    saida = subprocess.run(
+        [imageio_ffmpeg.get_ffmpeg_exe(), "-i", str(destino)],
+        capture_output=True, text=True,
+    ).stderr
+    assert vinheta.DURACAO == 0.0
+    assert "Duration: 00:00:03" in saida
+    assert "Audio: aac" in saida

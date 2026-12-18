@@ -17,8 +17,8 @@ import imageio_ffmpeg
 import cinema
 
 VOZ_PADRAO = "pt-BR-AntonioNeural"
-# locutor veterano: passo firme, voz grave e sem pressa; o agudo saía de menino
-VOZ_RITMO = os.environ.get("VOZ_RATE") or "+4%"
+# locutor veterano: grave, mas vivo — +4% ficou lento pro dono, +12% era robótico
+VOZ_RITMO = os.environ.get("VOZ_RATE") or "+8%"
 VOZ_TOM = os.environ.get("VOZ_PITCH") or "-4Hz"
 VOLUME_ORIGINAL = 0.22
 
@@ -396,7 +396,7 @@ async def _falar_blocos(blocos: list[str], pasta: Path) -> list[Path]:
     return pedacos
 
 
-def _emendar(pedacos: list[Path], destino: Path, pausa: float = 0.22) -> bool:
+def _emendar(pedacos: list[Path], destino: Path, pausa: float = 0.15) -> bool:
     """Concatena os blocos com um silêncio curto: é a pausa que faltava na fala."""
     if not pedacos:
         return False
@@ -417,7 +417,7 @@ def _emendar(pedacos: list[Path], destino: Path, pausa: float = 0.22) -> bool:
     return destino.exists() and destino.stat().st_size > 1000
 
 
-def _gravar_marcas(pedacos: list[Path], destino: Path, pausa: float = 0.22) -> list[dict]:
+def _gravar_marcas(pedacos: list[Path], destino: Path, pausa: float = 0.15) -> list[dict]:
     """Marca de cada palavra no tempo do mp3 final: soma a duração dos blocos e as pausas."""
     marcas: list[dict] = []
     relogio = 0.0

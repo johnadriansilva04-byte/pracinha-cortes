@@ -8,15 +8,18 @@ import roteirista
 
 
 BOM = (
-    "Em 1938 o caminhão do INCE parava na porta da escola com o projetor. "
-    "A criançada via a aranha na tela antes de ver a aranha de verdade. "
-    "O filme era a aula que o Estado não tinha dinheiro para dar. "
+    "Em 1938 o caminhão do INCE parava na escola com o projetor. "
+    "A criançada via a aranha na tela antes de ver a aranha de verdade, "
+    "e a lição entrava pelo olho, sem livro e sem quadro negro na sala. "
+    "O filme era a aula que o Estado não tinha dinheiro para dar, "
+    "feita por um instituto público e levada de cidade em cidade pelo país. "
+    "O documento da época mostra a sessão registrada em ata, com data e assinatura. "
     "Se o país filmava a própria ciência, quem decide hoje o que o povo aprende?"
 )
 
 
 def test_texto_completo_passa():
-    assert roteirista.validar(BOM, 30) == []
+    assert roteirista.validar(BOM, 42) == []
 
 
 def test_curto_demais_nao_passa():

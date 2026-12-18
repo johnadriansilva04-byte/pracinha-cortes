@@ -40,14 +40,30 @@ def test_nao_grava_com_memoria_curta(monkeypatch, tmp_path):
 
 def test_roteiro_comeca_pelo_gancho_e_fecha_pedindo_resposta():
     cenas = video.roteiro(ROTEIRO)
-    assert len(cenas) == 6
-    assert cenas[0][0] in ("Boa madrugada", "Bom dia", "Boa tarde", "Boa noite")
-    assert cenas[0][1].startswith("Aqui é o Pracinha.")
-    assert cenas[1][1] == ROTEIRO["pergunta"]
-    assert cenas[2][1] == ROTEIRO["fato"]
-    assert cenas[3][1] == ROTEIRO["dica"]
-    assert "sim ou não" in cenas[4][1]
-    assert cenas[5][0] == "Próxima edição"
+    # gancho de cara, sem saudação nem "Aqui é o Pracinha" atrasando
+    assert cenas[0][1] == ROTEIRO["pergunta"]
+    assert not any("Aqui é o Pracinha" in texto for _, texto in cenas)
+    textos = [texto for _, texto in cenas]
+    assert ROTEIRO["fato"] in textos
+    assert ROTEIRO["dica"] in textos
+    assert "sim ou não" in cenas[-2][1]
+    assert cenas[-1][0] == "Próxima edição"
+
+
+def test_gancho_prefere_frase_com_numero():
+    pronto = {
+        "pergunta": "Uma guerra longa demais sempre termina em regra nova?",
+        "fato": "A Guerra dos Trinta Anos matou 8 milhões de pessoas.",
+        "dica": "Confira a regra antes de assinar qualquer papel.",
+    }
+    assert "8 milhões" in video._gancho(pronto)
+    assert video.roteiro(pronto)[0][1] == video._gancho(pronto)
+
+
+def test_historia_ganha_cena_de_fato_e_dica():
+    pronto = dict(ROTEIRO, historia=[f"Fato número {i} do caso." for i in range(5)])
+    rotulos = [rotulo for rotulo, _ in video.roteiro(pronto)]
+    assert "O fato" in rotulos and "Na prática" in rotulos
 
 
 def test_ultimo_episodio_chama_quem_quer_aprender_a_fazer_serie():
@@ -154,12 +170,12 @@ def test_voz_do_reel_e_a_mesma_da_narracao(tmp_path, monkeypatch):
     monkeypatch.delenv("VOZ_PITCH", raising=False)
 
     assert asyncio.run(video._voz("Aqui é o Pracinha.", tmp_path / "voz.mp3"))
-    assert visto["rate"] == "+4%"
+    assert visto["rate"] == "+8%"
     assert visto["pitch"] == "-4Hz"
 
 
 def test_pergunta_sem_fato_e_dica_nao_repete_na_fala():
-    cenas = video._sem_cenas_repetidas(video.roteiro({"pergunta": "Quem assinou isso?"}, serie="guerra")[1:])
+    cenas = video._sem_cenas_repetidas(video.roteiro({"pergunta": "Quem assinou isso?"}, serie="guerra"))
     falas = " ".join(texto for _, texto in cenas)
     assert falas.count("Quem assinou isso?") == 1
 
@@ -169,6 +185,6 @@ def test_bordao_na_historia_nao_repete_no_fecho():
         "pergunta": "Quem assinou?",
         "historia": ["O documento chegou sem assinatura.", "Não queremos dominar ninguém."],
     }
-    cenas = video._sem_cenas_repetidas(video.roteiro(roteiro, bordao="Não queremos dominar ninguém.", serie="maquinas")[1:])
+    cenas = video._sem_cenas_repetidas(video.roteiro(roteiro, bordao="Não queremos dominar ninguém.", serie="maquinas"))
     falas = " ".join(texto for _, texto in cenas)
     assert falas.count("Não queremos dominar ninguém.") == 1
