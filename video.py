@@ -2,6 +2,7 @@
 
 import asyncio
 import io
+import os
 import re
 import subprocess
 import tempfile
@@ -29,7 +30,12 @@ def _ffmpeg() -> str:
 
 
 def _rodar(argumentos: list[str]) -> str:
-    resultado = subprocess.run([_ffmpeg(), "-y", *argumentos], capture_output=True, text=True)
+    try:
+        resultado = subprocess.run(
+            [_ffmpeg(), "-y", *argumentos], capture_output=True, text=True, timeout=300
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError("ffmpeg demorou demais e foi interrompido") from exc
     if resultado.returncode != 0:
         raise RuntimeError(f"ffmpeg falhou: {resultado.stderr[-400:]}")
     return resultado.stderr
@@ -132,7 +138,13 @@ async def _voz(texto: str, destino: Path) -> bool:
     try:
         import edge_tts
 
-        await edge_tts.Communicate(texto, VOZ, rate="-4%").save(str(destino))
+        # a mesma voz da narração audiovisual: é o mesmo Pracinha nos dois motores
+        await edge_tts.Communicate(
+            texto,
+            VOZ,
+            rate=os.environ.get("VOZ_RATE") or "+12%",
+            pitch=os.environ.get("VOZ_PITCH") or "-8Hz",
+        ).save(str(destino))
         return destino.exists() and destino.stat().st_size > 1000
     except Exception:
         return False
@@ -458,7 +470,7 @@ def _gravar_cenas(
             _rodar(
                 [
                     "-i", str(mudo), "-i", str(audio),
-                    "-filter_complex", "[1:a]apad[a]",
+                    "-filter_complex", "[1:a]loudnorm=I=-16:TP=-1.5:LRA=11,apad[a]",
                     "-map", "0:v", "-map", "[a]",
                     "-c:v", "copy", "-c:a", "aac", "-b:a", "128k", "-shortest", "-movflags", "+faststart", str(destino),
                 ]
@@ -466,7 +478,9 @@ def _gravar_cenas(
         else:
             _rodar(["-i", str(mudo), "-c", "copy", "-movflags", "+faststart", str(destino)])
     if vinheta_serie:
+        # o arquivo final mora no destino pedido: quem chama sobe o destino,
+        # então a vinheta tem que estar nele, não num arquivo irmão esquecido
         com_vinheta = destino.with_name(destino.stem + "-vinheta.mp4")
         vinheta.aplicar(destino, vinheta_serie, com_vinheta)
-        destino = com_vinheta
+        com_vinheta.replace(destino)
     return destino

@@ -4,6 +4,7 @@ O app nunca baixa nem renderiza vídeo — no plano free ele não tem memória p
 Aqui só ficam os pedidos e o resultado, em `docs/cortes.json`.
 """
 
+import threading
 import uuid
 from datetime import datetime, timedelta
 
@@ -12,6 +13,17 @@ import posts
 
 COFRE, OBJETO = "docs", "cortes.json"
 LIMITE_RESERVA = timedelta(minutes=20)
+_TRAVA = threading.RLock()
+
+
+def _serializado(funcao):
+    """A fila é um JSON lido e regravado inteiro: um mexe por vez neste processo."""
+
+    def embrulho(*argumentos, **opcoes):
+        with _TRAVA:
+            return funcao(*argumentos, **opcoes)
+
+    return embrulho
 
 
 def _vencido(item: dict) -> bool:
@@ -36,6 +48,7 @@ def _gravar(itens: list[dict]) -> None:
     cofre.gravar(COFRE, OBJETO, itens[-200:])
 
 
+@_serializado
 def enfileirar(fonte: str, serie: str, duracao: int = 45, rotulo: str = "", episodio: int = 0) -> dict:
     itens = _ler()
     for item in itens:
@@ -79,6 +92,7 @@ def prontos(serie: str = "") -> list[dict]:
     ]
 
 
+@_serializado
 def reservar(corte_id: str) -> dict | None:
     itens = _ler()
     for item in itens:
@@ -93,6 +107,7 @@ def reservar(corte_id: str) -> dict | None:
     return None
 
 
+@_serializado
 def concluir(corte_id: str, imagem: str, legenda: str) -> None:
     itens = _ler()
     for item in itens:
@@ -106,6 +121,7 @@ def concluir(corte_id: str, imagem: str, legenda: str) -> None:
     _gravar(itens)
 
 
+@_serializado
 def falhar(corte_id: str, erro: str) -> None:
     itens = _ler()
     for item in itens:
@@ -114,6 +130,7 @@ def falhar(corte_id: str, erro: str) -> None:
     _gravar(itens)
 
 
+@_serializado
 def descartar(corte_id: str, motivo: str = "") -> None:
     """Corte que só ficou pronto depois de o episódio ir ao ar não entra mais na fila."""
     itens = _ler()
@@ -123,6 +140,7 @@ def descartar(corte_id: str, motivo: str = "") -> None:
     _gravar(itens)
 
 
+@_serializado
 def marcar_publicado(corte_id: str) -> None:
     itens = _ler()
     for item in itens:
