@@ -30,8 +30,8 @@ def conferir(texto: dict, legenda: str = "", duracao: float = 0) -> list[str]:
     return problemas
 
 # Qualidade de encode: vídeo sensacional não sai de CRF alto.
-# CRF 18 + preset medium = imagem limpa sem estourar o cofre;
+# CRF 18 + preset faster = imagem limpa sem estourar o cofre;
 # voz em -14 LUFS, o padrão das redes, sem sussurro nem estouro.
-CRF = 18
-PRESET = "medium"
+CRF = 20
+PRESET = "faster"
 LUFS = -14
