@@ -353,36 +353,45 @@ def _bruto(pasta: Path, indice: int, duracao: float, semente: int, serie: str = 
 
     import cinema
 
-    filmes = list(cinema.FILMES)
-    if not filmes:
+    try:
+        # o catálogo da série, não só os cinco filmes fixos: sem isso todo reel repetia
+        # as mesmas orquídeas e aranhas do INCE
+        catalogo = cinema.filmes(serie or "cinema") or list(cinema.FILMES)
+    except Exception:
+        catalogo = list(cinema.FILMES)
+    if not catalogo:
         return None
     sorte = random.Random(semente)
-    filme = filmes[sorte.randrange(len(filmes))]
-    try:
-        endereco, total = cinema.dados_do_arquivo(filme)
-    except Exception as exc:
-        print(f"[video] sem filme para o fundo: {exc}", flush=True)
-        return None
-    if not total or total < duracao + 10:
-        return None
-    inicio = sorte.uniform(5.0, max(6.0, total - duracao - 5.0))
-    saida = pasta / f"bruto{indice}.mp4"
-    try:
-        _rodar(
-            [
-                "-ss", f"{inicio:.1f}", "-i", endereco, "-t", f"{duracao:.2f}",
-                "-vf", (
-                    f"scale={LARGURA}:{ALTURA}:force_original_aspect_ratio=increase,"
-                    f"crop={LARGURA}:{ALTURA},fps={FPS},format=yuv420p"
-                ),
-                "-an", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "30",
-                "-threads", "1", str(saida),
-            ]
-        )
-    except Exception as exc:
-        print(f"[video] trecho de filme falhou: {exc}", flush=True)
-        return None
-    return saida
+    ordem = list(range(len(catalogo)))
+    sorte.shuffle(ordem)
+    for posicao in ordem[:4]:
+        filme = catalogo[posicao]
+        try:
+            endereco, total = cinema.dados_do_arquivo(filme)
+        except Exception as exc:
+            print(f"[video] sem filme para o fundo ({filme.get('id')}): {exc}", flush=True)
+            continue
+        if not total or total < duracao + 10:
+            continue
+        inicio = sorte.uniform(5.0, max(6.0, total - duracao - 5.0))
+        saida = pasta / f"bruto{indice}.mp4"
+        try:
+            _rodar(
+                [
+                    "-ss", f"{inicio:.1f}", "-i", endereco, "-t", f"{duracao:.2f}",
+                    "-vf", (
+                        f"scale={LARGURA}:{ALTURA}:force_original_aspect_ratio=increase,"
+                        f"crop={LARGURA}:{ALTURA},fps={FPS},format=yuv420p"
+                    ),
+                    "-an", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "30",
+                    "-threads", "1", str(saida),
+                ]
+            )
+        except Exception as exc:
+            print(f"[video] trecho de filme falhou ({filme.get('id')}): {exc}", flush=True)
+            continue
+        return saida
+    return None
 
 
 def _gravar_cenas(

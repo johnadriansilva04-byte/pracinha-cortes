@@ -46,6 +46,18 @@ TERMOS = {
     "replica": [
         f'title:(propaganda OR newsreel OR "public opinion") AND {FILTRO_DE_EPOCA}',
     ],
+    "questao": [
+        f'title:(telephone OR radio OR television OR computer) AND {FILTRO_DE_EPOCA}',
+        f'title:(newsreel OR report OR interview) AND {FILTRO_DE_EPOCA}',
+    ],
+    "maquinas": [
+        f'title:(machine OR robot OR automation OR factory) AND {FILTRO_DE_EPOCA}',
+        f'title:(electric OR electricity OR power OR motor) AND {FILTRO_DE_EPOCA}',
+    ],
+    "eugenia": [
+        f'title:(eugenics OR hygiene OR heredity OR sterilization) AND {FILTRO_DE_EPOCA}',
+        f'title:(hospital OR medicine OR disease) AND {FILTRO_DE_EPOCA}',
+    ],
 }
 
 DESCARTAR = ("youtube-", "soundcloud-", "twitter-", "archiveteam_")
