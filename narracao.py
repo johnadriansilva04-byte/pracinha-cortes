@@ -28,7 +28,12 @@ def _ffmpeg() -> str:
 
 
 def _rodar(argumentos: list[str]) -> None:
-    resultado = subprocess.run([_ffmpeg(), "-y", *argumentos], capture_output=True, text=True)
+    try:
+        resultado = subprocess.run(
+            [_ffmpeg(), "-y", *argumentos], capture_output=True, text=True, timeout=300
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError("ffmpeg demorou demais e foi interrompido") from exc
     if resultado.returncode != 0:
         raise RuntimeError(resultado.stderr[-400:] or "ffmpeg falhou")
 
@@ -67,9 +72,9 @@ def _historia(filme: dict, segundos: int, fio: str, fecho: str) -> str:
     """Pede a história ao modelo: cena, o que aparece na tela e o que fica."""
     import asyncio
 
-    import brain
+    import modelo
 
-    montado = brain._client()
+    montado = modelo._client()
     if not montado:
         return ""
     cliente, modelo = montado
@@ -307,7 +312,7 @@ def queimar_legendas(
     _rodar(
         [
             "-i", str(video), "-vf", filtro,
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "26", "-pix_fmt", "yuv420p",
             "-c:a", "copy", str(destino),
         ]
     )
@@ -496,7 +501,7 @@ def misturar(video: Path, voz: Path, destino: Path) -> Path:
         _rodar(
             [
                 "-i", str(video), "-t", f"{d_voz + 0.3:.2f}",
-                "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-an",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "26", "-pix_fmt", "yuv420p", "-an",
                 str(curto),
             ]
         )
@@ -510,7 +515,7 @@ def misturar(video: Path, voz: Path, destino: Path) -> Path:
                 f"[0:v]tpad=stop_mode=clone:stop_duration={sobra + 0.3:.2f},setsar=1[v];"
                 f"[1:a]loudnorm=I=-16:TP=-1.5:LRA=11,apad[a]",
                 "-map", "[v]", "-map", "[a]",
-                "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "26", "-pix_fmt", "yuv420p",
                 "-c:a", "aac", "-b:a", "128k", "-shortest", str(destino),
             ]
         )

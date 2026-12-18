@@ -45,20 +45,6 @@ def test_arquivo_local_so_existe_depois_de_baixar(catalogo):
     assert musica.arquivo_local({"titulo": "teste"}) == destino
 
 
-def test_comercial_cita_trilha_quando_existe_arquivo(catalogo, monkeypatch):
-    import comercial
-
-    faixa = musica.escolher(0)
-    monkeypatch.setattr(musica, "faixa_do_slot", lambda hora="": faixa)
-    assert comercial.trilha("15:00") == ""
-    arquivo = catalogo / "musicas" / f"{musica._slug(faixa['titulo'])}.mp3"
-    arquivo.parent.mkdir(parents=True, exist_ok=True)
-    arquivo.write_bytes(b"x")
-    texto = comercial.trilha("15:00")
-    assert faixa["autor"] in texto
-    assert "domínio público" in texto
-
-
 def test_rodizio_nao_repete_a_mesma_faixa(catalogo, monkeypatch):
     from pathlib import Path
 

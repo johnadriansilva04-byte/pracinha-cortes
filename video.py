@@ -2,6 +2,7 @@
 
 import asyncio
 import io
+import os
 import re
 import subprocess
 import tempfile
@@ -11,7 +12,7 @@ import imageio_ffmpeg
 from PIL import Image, ImageDraw, ImageFilter
 
 import fundo
-import questao
+import fontes
 import series
 import vinheta
 
@@ -29,7 +30,12 @@ def _ffmpeg() -> str:
 
 
 def _rodar(argumentos: list[str]) -> str:
-    resultado = subprocess.run([_ffmpeg(), "-y", *argumentos], capture_output=True, text=True)
+    try:
+        resultado = subprocess.run(
+            [_ffmpeg(), "-y", *argumentos], capture_output=True, text=True, timeout=300
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError("ffmpeg demorou demais e foi interrompido") from exc
     if resultado.returncode != 0:
         raise RuntimeError(f"ffmpeg falhou: {resultado.stderr[-400:]}")
     return resultado.stderr
@@ -72,8 +78,8 @@ def _cena(kicker: str, texto: str, rodape: str, estilo: int = 0, semente: int = 
     util = LARGURA - margem * 2 - 64
     tamanho = 34
     while tamanho > 24:
-        fonte = questao._fonte("DejaVuSans-Bold.ttf", tamanho)
-        linhas = questao._quebrar(texto, fonte, util, desenho)
+        fonte = fontes._fonte("DejaVuSans-Bold.ttf", tamanho)
+        linhas = fontes._quebrar(texto, fonte, util, desenho)
         if len(linhas) <= 4:
             break
         tamanho -= 2
@@ -93,7 +99,7 @@ def _cena(kicker: str, texto: str, rodape: str, estilo: int = 0, semente: int = 
         desenho.text(((LARGURA - largura) / 2, y), linha, font=fonte, fill=cor["texto"])
         y += altura_linha
 
-    fonte_kicker = questao._fonte_do_titulo(desenho, kicker.upper(), LARGURA - 220, 30)
+    fonte_kicker = fontes._fonte_do_titulo(desenho, kicker.upper(), LARGURA - 220, 30)
     largura_kicker = desenho.textlength(kicker.upper(), font=fonte_kicker)
     desenho.text(((LARGURA - largura_kicker) / 2, 104), kicker.upper(), font=fonte_kicker, fill=acento)
     desenho.rounded_rectangle(
@@ -101,7 +107,7 @@ def _cena(kicker: str, texto: str, rodape: str, estilo: int = 0, semente: int = 
         radius=2, fill=acento,
     )
 
-    fonte_rodape = questao._fonte("DejaVuSans.ttf", 24)
+    fonte_rodape = fontes._fonte("DejaVuSans.ttf", 24)
     largura_rodape = desenho.textlength(rodape, font=fonte_rodape)
     x_rodape = (LARGURA - largura_rodape) / 2
     sombra = (0, 0, 0, 150) if not claro else (255, 255, 255, 170)
@@ -132,7 +138,13 @@ async def _voz(texto: str, destino: Path) -> bool:
     try:
         import edge_tts
 
-        await edge_tts.Communicate(texto, VOZ, rate="-4%").save(str(destino))
+        # a mesma voz da narração audiovisual: é o mesmo Pracinha nos dois motores
+        await edge_tts.Communicate(
+            texto,
+            VOZ,
+            rate=os.environ.get("VOZ_RATE") or "+12%",
+            pitch=os.environ.get("VOZ_PITCH") or "-8Hz",
+        ).save(str(destino))
         return destino.exists() and destino.stat().st_size > 1000
     except Exception:
         return False
@@ -220,13 +232,14 @@ def montar(
     bordao: str = "",
     vinheta_serie: str = "",
     final: bool = False,
+    capa: Path | None = None,
 ) -> Path:
     cenas = roteiro(pronto, edicao, kicker, bordao, final, vinheta_serie)
     if vinheta_serie:
         # a vinheta já abre dizendo "Aqui é o Pracinha": repetir na primeira cena
         # fazia a mesma capa aparecer duas vezes na frente do vídeo
         cenas = cenas[1:]
-    return _gravar_cenas(cenas, destino, voz, estilo, bordao, vinheta_serie)
+    return _gravar_cenas(cenas, destino, voz, estilo, bordao, vinheta_serie, capa=capa)
 
 
 def montar_piloto(serie: str, destino: Path, voz: bool = True, estilo: int = 0) -> Path:
@@ -279,7 +292,7 @@ def _clipe_da_foto(pasta: Path, indice: int, duracao: float, link: str) -> Path 
                     f"zoompan=z='min(zoom+0.0006,1.09)':d={quadros}:s={LARGURA}x{ALTURA}:fps={FPS},"
                     "format=yuv420p"
                 ),
-                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "30",
+                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "26",
                 "-threads", "1", str(saida),
             ]
         )
@@ -324,7 +337,7 @@ def _clipe_do_autor(pasta: Path, indice: int, duracao: float, serie: str) -> Pat
                     f"scale={LARGURA}:{ALTURA}:force_original_aspect_ratio=increase,"
                     f"crop={LARGURA}:{ALTURA},fps={FPS},format=yuv420p"
                 ),
-                "-an", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "28",
+                "-an", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "26",
                 "-threads", "1", str(saida),
             ]
         )
@@ -349,53 +362,19 @@ def _bruto(pasta: Path, indice: int, duracao: float, semente: int, serie: str = 
         if clipe is not None:
             return clipe
 
-    import random
+    import coleta
 
-    import cinema
-
-    try:
-        # o catálogo da série, não só os cinco filmes fixos: sem isso todo reel repetia
-        # as mesmas orquídeas e aranhas do INCE
-        catalogo = cinema.filmes(serie or "cinema") or list(cinema.FILMES)
-    except Exception:
-        catalogo = list(cinema.FILMES)
-    if not catalogo:
-        return None
-    sorte = random.Random(semente)
-    ordem = list(range(len(catalogo)))
-    sorte.shuffle(ordem)
-    for posicao in ordem[:4]:
-        filme = catalogo[posicao]
-        try:
-            endereco, total = cinema.dados_do_arquivo(filme)
-        except Exception as exc:
-            print(f"[video] sem filme para o fundo ({filme.get('id')}): {exc}", flush=True)
-            continue
-        if not total or total < duracao + 10:
-            continue
-        inicio = sorte.uniform(5.0, max(6.0, total - duracao - 5.0))
-        saida = pasta / f"bruto{indice}.mp4"
-        try:
-            _rodar(
-                [
-                    "-ss", f"{inicio:.1f}", "-i", endereco, "-t", f"{duracao:.2f}",
-                    "-vf", (
-                        f"scale={LARGURA}:{ALTURA}:force_original_aspect_ratio=increase,"
-                        f"crop={LARGURA}:{ALTURA},fps={FPS},format=yuv420p"
-                    ),
-                    "-an", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "30",
-                    "-threads", "1", str(saida),
-                ]
-            )
-        except Exception as exc:
-            print(f"[video] trecho de filme falhou ({filme.get('id')}): {exc}", flush=True)
-            continue
-        return saida
-    return None
+    return coleta.trecho_de_fundo(pasta, indice, duracao, semente, serie)
 
 
 def _gravar_cenas(
-    cenas: list[tuple[str, str]], destino: Path, voz: bool, estilo: int, bordao: str, vinheta_serie: str
+    cenas: list[tuple[str, str]],
+    destino: Path,
+    voz: bool,
+    estilo: int,
+    bordao: str,
+    vinheta_serie: str,
+    capa: Path | None = None,
 ) -> Path:
     # O Render free tem 512 MB: sem folga o processo é morto no meio da gravação.
     if _memoria_livre_mb() < 320:
@@ -432,7 +411,7 @@ def _gravar_cenas(
                         "-i", str(bruto), "-i", str(camada),
                         "-filter_complex", "[0:v][1:v]overlay=0:0,format=yuv420p",
                         "-t", f"{duracao:.2f}", "-c:v", "libx264", "-preset", "ultrafast",
-                        "-crf", "30", "-threads", "1", str(pedaco),
+                        "-crf", "26", "-threads", "1", str(pedaco),
                     ]
                 )
             else:
@@ -443,7 +422,7 @@ def _gravar_cenas(
                     [
                         "-loop", "1", "-i", str(imagem), "-t", f"{duracao:.2f}",
                         "-vf", f"zoompan=z='min(zoom+0.0005,1.07)':d={quadros}:s={LARGURA}x{ALTURA}:fps={FPS},format=yuv420p",
-                        "-c:v", "libx264", "-preset", "ultrafast", "-crf", "30",
+                        "-c:v", "libx264", "-preset", "ultrafast", "-crf", "26",
                         "-threads", "1", str(pedaco),
                     ]
                 )
@@ -458,7 +437,7 @@ def _gravar_cenas(
             _rodar(
                 [
                     "-i", str(mudo), "-i", str(audio),
-                    "-filter_complex", "[1:a]apad[a]",
+                    "-filter_complex", "[1:a]loudnorm=I=-16:TP=-1.5:LRA=11,apad[a]",
                     "-map", "0:v", "-map", "[a]",
                     "-c:v", "copy", "-c:a", "aac", "-b:a", "128k", "-shortest", "-movflags", "+faststart", str(destino),
                 ]
@@ -466,7 +445,9 @@ def _gravar_cenas(
         else:
             _rodar(["-i", str(mudo), "-c", "copy", "-movflags", "+faststart", str(destino)])
     if vinheta_serie:
+        # o arquivo final mora no destino pedido: quem chama sobe o destino,
+        # então a vinheta tem que estar nele, não num arquivo irmão esquecido
         com_vinheta = destino.with_name(destino.stem + "-vinheta.mp4")
-        vinheta.aplicar(destino, vinheta_serie, com_vinheta)
-        destino = com_vinheta
+        vinheta.aplicar(destino, vinheta_serie, com_vinheta, capa=capa)
+        com_vinheta.replace(destino)
     return destino

@@ -14,7 +14,7 @@ from pathlib import Path
 import imageio_ffmpeg
 from PIL import Image, ImageDraw, ImageFilter
 
-import questao
+import fontes
 import series
 
 LARGURA, ALTURA, FPS = 720, 1280, 30
@@ -29,7 +29,12 @@ def _ffmpeg() -> str:
 
 
 def _rodar(argumentos: list[str]) -> None:
-    resultado = subprocess.run([_ffmpeg(), "-y", *argumentos], capture_output=True, text=True)
+    try:
+        resultado = subprocess.run(
+            [_ffmpeg(), "-y", *argumentos], capture_output=True, text=True, timeout=180
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError("ffmpeg demorou demais e foi interrompido") from exc
     if resultado.returncode != 0:
         raise RuntimeError(resultado.stderr[-400:] or "ffmpeg falhou")
 
@@ -56,7 +61,7 @@ def _campo(semente: int) -> Image.Image:
     altura = ALTURA * 3
     imagem = Image.new("RGB", (LARGURA, altura), "#02060a")
     desenho = ImageDraw.Draw(imagem)
-    fonte = questao._fonte("DejaVuSans-Bold.ttf", 24)
+    fonte = fontes._fonte("DejaVuSans-Bold.ttf", 24)
     aceso, medio, fundo = _rgba(VERDE_CLARO)[:3], _rgba(VERDE)[:3], _rgba("#043d1c")[:3]
     for x in range(6, LARGURA, 32):
         y = rnd.randint(-altura // 2, 0)
@@ -105,7 +110,7 @@ def _marca(serie: str, titulo: str = "") -> Image.Image:
     camada = Image.alpha_composite(camada, faixa)
     desenho = ImageDraw.Draw(camada)
     for texto, altura_alvo, tamanho in ((topo, 82, 44), (base, ALTURA - 168, 46)):
-        fonte = questao._fonte_do_titulo(desenho, texto, LARGURA - 110, tamanho)
+        fonte = fontes._fonte_do_titulo(desenho, texto, LARGURA - 110, tamanho)
         largura = desenho.textlength(texto, font=fonte)
         desenho.text(((LARGURA - largura) / 2, altura_alvo), texto, font=fonte, fill=_rgba("#ffffff"))
 
@@ -139,14 +144,14 @@ def quadro_antigo(serie: str) -> bytes:
 
     # "comercial" não é série de conteúdo: o cartão dela é o intervalo
     titulo = ("INTERVALO COMERCIAL" if serie == "comercial" else dados["kicker"]).upper()
-    fonte = questao._fonte_do_titulo(desenho, titulo, LARGURA - 140, 96)
+    fonte = fontes._fonte_do_titulo(desenho, titulo, LARGURA - 140, 96)
     while desenho.textlength(titulo, font=fonte) > LARGURA - 140 and fonte.size > 40:
-        fonte = questao._fonte("DejaVuSans-Bold.ttf", fonte.size - 4)
+        fonte = fontes._fonte("DejaVuSans-Bold.ttf", fonte.size - 4)
     largura = desenho.textlength(titulo, font=fonte)
     desenho.text(((LARGURA - largura) / 2, ALTURA / 2 - fonte.size * 1.1), titulo, font=fonte, fill=TITULO)
 
     bordao = "Clica e vê os melhores preços do mercado." if serie == "comercial" else dados["bordao"]
-    fonte_bordao = questao._fonte("DejaVuSans.ttf", 30)
+    fonte_bordao = fontes._fonte("DejaVuSans.ttf", 30)
     largura = desenho.textlength(bordao, font=fonte_bordao)
     desenho.text(((LARGURA - largura) / 2, ALTURA / 2 + 40), bordao, font=fonte_bordao, fill=BORDAO)
     desenho.line(
@@ -190,10 +195,36 @@ def gerar(serie: str, pasta: Path | None = None, semente: int = 0, titulo: str =
     return destino
 
 
-def aplicar(conteudo: Path, serie: str, destino: Path, titulo: str = "") -> Path:
-    """Põe a vinheta na frente do vídeo; se o vídeo tem voz, entra silêncio no mesmo tamanho."""
-    semente = int(hashlib.md5(conteudo.read_bytes()[:2_000_000]).hexdigest()[:6], 16)
-    vinheta = gerar(serie, semente=semente, titulo=titulo)
+def gerar_com_foto(foto: Path, pasta: Path | None = None) -> Path:
+    """Capa é a foto da caixa, inteira e sem texto gerado por cima."""
+    pasta = pasta or Path(tempfile.gettempdir()) / "vinhetas"
+    pasta.mkdir(parents=True, exist_ok=True)
+    destino = pasta / f"capa-{hashlib.md5(foto.read_bytes()).hexdigest()[:12]}.mp4"
+    if destino.exists():
+        return destino
+    quadros = int(DURACAO * FPS)
+    _rodar(
+        [
+            "-loop", "1", "-i", str(foto), "-t", f"{DURACAO}",
+            "-vf",
+            f"scale={LARGURA}:{ALTURA}:force_original_aspect_ratio=increase,crop={LARGURA}:{ALTURA},"
+            f"zoompan=z='min(zoom+0.0008,1.08)':d={quadros}:s={LARGURA}x{ALTURA}:fps={FPS},"
+            "fade=t=in:st=0:d=0.35,fade=t=out:st=2.3:d=0.5,format=yuv420p",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "24", str(destino),
+        ]
+    )
+    return destino
+
+
+def aplicar(
+    conteudo: Path, serie: str, destino: Path, titulo: str = "", capa: Path | None = None
+) -> Path:
+    """Põe a abertura na frente do vídeo: foto da caixa, se tiver; senão a arte da série."""
+    if capa is not None and Path(capa).exists():
+        vinheta = gerar_com_foto(Path(capa))
+    else:
+        semente = int(hashlib.md5(conteudo.read_bytes()[:2_000_000]).hexdigest()[:6], 16)
+        vinheta = gerar(serie, semente=semente, titulo=titulo)
     tem_audio = bool(_duracao_audio(conteudo))
     if tem_audio:
         _rodar(

@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import cinema
+import coleta
 import roteirista
 
 
@@ -85,23 +86,27 @@ def test_worker_passa_o_dossie_para_a_narracao(monkeypatch):
 
     monkeypatch.setattr(worker_cortes.cinema, "filme_por_id", lambda serie, filme_id: filme)
     monkeypatch.setattr(worker_cortes.cinema, "dados_do_arquivo", lambda f: ("https://x.test/filme.mp4", 600.0))
-    monkeypatch.setattr(
-        worker_cortes, "cortar_em_vertical", lambda origem, destino, *a, **k: Path(destino)
-    )
+    def cortar(origem, destino, *a, **k):
+        Path(destino).write_bytes(b"bruto")
+        return Path(destino)
+
+    monkeypatch.setattr(coleta, "cortar_em_vertical", cortar)
 
     def narrar(f, corte, destino, segundos, fio="", fecho="", dossie=None):
         visto.update(dossie=dossie, segundos=segundos, fio=fio, fecho=fecho)
         Path(destino).write_bytes(b"narrado")
         return Path(destino)
 
-    monkeypatch.setattr(worker_cortes.narracao, "narrar", narrar)
+    import editor
 
-    def aplicar(conteudo, serie, destino, titulo=""):
+    monkeypatch.setattr(editor.narracao, "narrar", narrar)
+
+    def aplicar(conteudo, serie, destino, titulo="", capa=None):
         Path(destino).write_bytes(b"final")
         return Path(destino)
 
-    monkeypatch.setattr(worker_cortes.vinheta, "aplicar", aplicar)
-    monkeypatch.setattr(worker_cortes.questao, "_subir", lambda dados, *a: "https://x.test/video.mp4")
+    monkeypatch.setattr(editor.vinheta, "aplicar", aplicar)
+    monkeypatch.setattr(worker_cortes.entrega, "subir", lambda dados, *a: "https://x.test/video.mp4")
     monkeypatch.setattr(worker_cortes.cortes, "concluir", lambda *a: visto.update(concluido=a))
     monkeypatch.setattr(worker_cortes.cinema, "marcar_episodio", lambda *a: None)
 
