@@ -2,14 +2,14 @@
 
 Ele não cria imagem do nada e não baixa nada: recebe o corte bruto da
 coleta (filme, vídeo ou foto que já existiam) e põe por cima o que é do
-Pracinha — roteiro, voz, legenda, cartões, vinheta e trilha.
+Pracinha — roteiro, voz, legenda e trilha. Sem capa colorida e sem
+arte gerada sobreposta: o primeiro quadro é o filme/foto do episódio.
 """
 
 from pathlib import Path
 
 import montagem
 import narracao
-import vinheta
 
 
 def finalizar_corte(
@@ -23,14 +23,14 @@ def finalizar_corte(
     dossie: dict | None = None,
     capa: Path | None = None,
 ) -> Path:
-    """Corte bruto + narração com legenda + vinheta = episódio pronto."""
-    narrado = narracao.narrar(
+    """Corte bruto + narração com legenda = episódio pronto.
+
+    A capa (foto da caixa ou quadro bom) é do post, fora do corpo do
+    vídeo: nada de arte colorida na abertura nem sobreposta ao filme.
+    """
+    return narracao.narrar(
         filme, bruto, pasta / "corte-narrado.mp4", segundos,
         fio=fio, fecho=fecho, dossie=dossie,
-    )
-    return vinheta.aplicar(
-        narrado, serie, pasta / "corte-com-vinheta.mp4",
-        titulo=str(filme.get("titulo") or ""), capa=capa,
     )
 
 
@@ -44,7 +44,7 @@ def finalizar_vitrine(
     ultimo: bool = False,
     capa: Path | None = None,
 ) -> Path:
-    """Corte bruto da vitrine + foto de capa + chamada falada."""
+    """Corte bruto da vitrine + chamada falada, sem capa na frente."""
     return montagem.montar_corte(bruto, categoria, segundos, destino, ideia, indice, ultimo, capa=capa)
 
 
@@ -80,14 +80,14 @@ def montar_reel(texto: dict, pedido: dict, pasta: Path, capa: Path | None = None
     )
     com_musica = pasta / "reel-musica.mp4"
     try:
-        return musica.trilha(arquivo, com_musica, abertura=vinheta.DURACAO) or arquivo
+        return musica.trilha(arquivo, com_musica, abertura=0.0) or arquivo
     except Exception as exc:
         print(f"[editor] trilha não entrou: {exc}", flush=True)
         return arquivo
 
 
 def finalizar_dono(bloco: Path, texto: str, serie: str, capa: Path | None = None) -> Path:
-    """Bloco do dono editado: voz do Pracinha, vinheta com foto de capa e trilha."""
+    """Bloco do dono editado: voz do Pracinha e trilha, sem capa colorida."""
     import musica
     import vitrine
 
@@ -101,13 +101,9 @@ def finalizar_dono(bloco: Path, texto: str, serie: str, capa: Path | None = None
         if narracao.falar_sincrono(texto, voz):
             bloco = narracao.misturar(bloco, voz, bloco.with_name(bloco.stem + "-falado.mp4"))
             falou = narracao.duracao(voz)
-    try:
-        bloco = vinheta.aplicar(bloco, serie, bloco.with_name(bloco.stem + "-vinheta.mp4"), capa=capa)
-    except Exception as exc:
-        print(f"[editor] vinheta não entrou: {exc}", flush=True)
     if falou:
         com_musica = bloco.with_name(bloco.stem + "-musica.mp4")
-        trilha = musica.trilha(bloco, com_musica, abertura=vinheta.DURACAO, fala=falou)
+        trilha = musica.trilha(bloco, com_musica, abertura=0.0, fala=falou)
         if trilha:
             return trilha
     return bloco

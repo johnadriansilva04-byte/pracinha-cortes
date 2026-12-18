@@ -1,9 +1,9 @@
 """Os dois motores do Pracinha, em sequência, num serviço só.
 
 1. Coleta (`coleta.py`): baixa o material que já existe — filme, vídeo ou
-   foto — e corta em 9:16. Não edita: nada de narração, legenda ou vinheta.
+   foto — e corta em 9:16. Não edita: nada de narração nem legenda.
 2. Edição (`editor.py`): recebe o corte bruto conferido e monta o final por
-   cima dele — roteiro, voz, legenda, cartões, vinheta e trilha. Não cria
+   cima dele — roteiro, voz, legenda e trilha, sem capa colorida. Não cria
    imagem do nada nem baixa material.
 
 O editor só começa depois do OK da coleta. Um render por vez: a máquina é
@@ -61,6 +61,21 @@ def _chave_ok(pedida: str) -> bool:
     return bool(esperada) and pedida == esperada
 
 
+def _subir_capa(capa) -> str:
+    """Capa entregue é só foto da caixa ou quadro bom do vídeo.
+
+    Quem decide é `coleta.capa_para`; aqui só sobe esse arquivo, do
+    jeito que ele é. Arte colorida gerada não é capa e não sobe.
+    """
+    if capa is None:
+        return ""
+    try:
+        return entrega.subir(Path(capa).read_bytes(), "jpg", "image/jpeg")
+    except Exception as exc:
+        print(f"[capa] foto/quadro não subiu: {exc}", flush=True)
+        return ""
+
+
 def _processar_dono(pedido: dict) -> dict:
     """Caixa do dono: coleta corta os blocos, editor monta, entrega sobe."""
     import baixar
@@ -80,13 +95,15 @@ def _processar_dono(pedido: dict) -> dict:
         if not blocos:
             raise RuntimeError("o corte não produziu nenhum bloco")
         capa = coleta.capa_para(serie, raiz, bruto)
+        capa_url = _subir_capa(capa)
         prontos = []
         for bloco in blocos:
             final = editor.finalizar_dono(bloco, str(pedido.get("roteiro") or ""), serie, capa=capa)
             url = entrega.subir(final.read_bytes(), "mp4", "video/mp4")
-            prontos.append({"arquivo": url.rsplit("/", 1)[-1], "link": url})
+            prontos.append({"arquivo": url.rsplit("/", 1)[-1], "link": url, "capa": capa_url})
     cortes.concluir_dono(pedido["id"], prontos)
-    return {"ok": True, "corte": pedido["id"], "blocos": len(prontos), "video": prontos[0]["link"]}
+    return {"ok": True, "corte": pedido["id"], "blocos": len(prontos),
+            "video": prontos[0]["link"], "capa": capa_url}
 
 
 def _processar(pedido: dict) -> dict:
@@ -109,14 +126,16 @@ def _processar(pedido: dict) -> dict:
             dossie=cinema.dossie(filme, serie), capa=capa,
         )
         url = entrega.subir(final.read_bytes(), "mp4", "video/mp4")
+        capa_url = _subir_capa(capa)
     fio = cinema.fio(serie, episodio)
     cortes.concluir(
         pedido["id"],
         url,
         cinema.legenda(filme, episodio, series.dados(serie)["cta"], fio, series.pedido_de_voto(episodio)),
+        capa=capa_url,
     )
     cinema.marcar_episodio(episodio, serie)
-    return {"ok": True, "corte": pedido["id"], "episodio": episodio, "video": url}
+    return {"ok": True, "corte": pedido["id"], "episodio": episodio, "video": url, "capa": capa_url}
 
 
 async def _renderizar(funcao, *argumentos):
@@ -197,16 +216,26 @@ async def cortar(request: Request) -> dict:
     return resultado
 
 
-def _montar_reel(texto: dict, pedido: dict) -> str:
-    """O editor monta o reel sobre fotos e trechos existentes, aqui no motor."""
+def _montar_reel(texto: dict, pedido: dict) -> dict:
+    """O editor monta o reel sobre fotos e trechos existentes, aqui no motor.
+
+    Devolve vídeo e capa: a capa é foto da caixa ou, sem foto, quadro
+    bom do próprio reel — nunca arte colorida gerada.
+    """
     import video
 
     if video._memoria_livre_mb() < 280:
         raise RuntimeError("memória curta no motor agora")
+    serie = str(pedido.get("serie") or "")
     with tempfile.TemporaryDirectory() as pasta:
-        capa = coleta.capa_para(str(pedido.get("serie") or ""), Path(pasta))
+        capa = coleta.capa_para(serie, Path(pasta))
         final = editor.montar_reel(texto, pedido, Path(pasta), capa=capa)
-        return entrega.subir(final.read_bytes(), "mp4", "video/mp4")
+        if capa is None:
+            capa = coleta.capa_para(serie, Path(pasta), final)
+        return {
+            "video": entrega.subir(final.read_bytes(), "mp4", "video/mp4"),
+            "capa": _subir_capa(capa),
+        }
 
 
 _TRABALHOS: dict[str, dict] = {}
@@ -219,9 +248,10 @@ async def _trabalho(trabalho_id: str, texto, dados: dict) -> None:
     perdia no meio. Agora o bot pergunta de tempos em tempos se ficou pronto.
     """
     try:
-        endereco = await _renderizar(_montar_reel, texto, dados)
-        _TRABALHOS[trabalho_id] = {"pronto": True, "ok": True, "video": endereco}
-        print(f"[reel] pronto: {endereco}", flush=True)
+        resultado = await _renderizar(_montar_reel, texto, dados)
+        _TRABALHOS[trabalho_id] = {"pronto": True, "ok": True,
+                                   "video": resultado["video"], "capa": resultado.get("capa", "")}
+        print(f"[reel] pronto: {resultado['video']}", flush=True)
     except Exception as exc:
         _anotar("reel", exc)
         _TRABALHOS[trabalho_id] = {"pronto": True, "ok": False, "erro": str(exc)[:300]}
@@ -253,17 +283,17 @@ async def reel(request: Request) -> dict:
         asyncio.create_task(_trabalho(trabalho_id, texto, dados))
         return {"ok": True, "trabalho": trabalho_id}
     try:
-        endereco = await _renderizar(_montar_reel, texto, dados)
+        resultado = await _renderizar(_montar_reel, texto, dados)
     except Exception as exc:
         _anotar("reel", exc)
         print(f"[reel] falhou: {exc}", flush=True)
         return {"ok": False, "erro": str(exc)[:300]}
-    print(f"[reel] pronto: {endereco}", flush=True)
-    return {"ok": True, "video": endereco}
+    print(f"[reel] pronto: {resultado['video']}", flush=True)
+    return {"ok": True, "video": resultado["video"], "capa": resultado.get("capa", "")}
 
 
 def _cortar_vitrine(url: str, categoria: str, dados: dict) -> dict:
-    """Baixa o vídeo de fora e devolve os cortes com capa e chamada."""
+    """Baixa o vídeo de fora e devolve os cortes com capa foto/quadro e chamada."""
     import inventario
     import vitrine
 
@@ -276,12 +306,7 @@ def _cortar_vitrine(url: str, categoria: str, dados: dict) -> dict:
         if limite > 0:
             plano = plano[:limite]
         capa = coleta.capa_para(categoria, Path(pasta), fonte)
-        capa_url = ""
-        if capa is not None:
-            try:
-                capa_url = entrega.subir(capa.read_bytes(), "jpg", "image/jpeg")
-            except Exception as exc:
-                print(f"[vitrine] capa não subiu: {exc}", flush=True)
+        capa_url = _subir_capa(capa)
         pecas = []
         for numero, corte in enumerate(plano, 1):
             bruto = coleta.cortar_em_vertical(

@@ -30,31 +30,39 @@ def test_um_render_por_vez_entre_os_dois_motores():
     )
 
 
-def test_reel_sobe_o_arquivo_com_vinheta(monkeypatch):
+def test_reel_sobe_video_e_capa_foto_sem_arte_gerada(monkeypatch):
     import musica
     import video
 
-    subido = {}
+    subidos = []
 
     def montar(texto, destino, *argumentos, capa=None):
-        Path(destino).write_bytes(b"REEL-COM-VINHETA")
+        Path(destino).write_bytes(b"REEL-SEM-CAPA-COLORIDA")
         return Path(destino)
+
+    def capa_para(serie, pasta, video=None):
+        foto = Path(pasta) / "capa.jpg"
+        foto.write_bytes(b"foto-da-caixa")
+        return foto
+
+    def subir(dados, *argumentos):
+        subidos.append(dados)
+        return f"https://x.test/{len(subidos)}"
 
     monkeypatch.setattr(video, "montar", montar)
     monkeypatch.setattr(musica, "trilha", lambda *a, **k: None)
-    monkeypatch.setattr(
-        worker_cortes.entrega,
-        "subir",
-        lambda dados, *a: subido.update(dados=dados) or "https://x.test/reel.mp4",
-    )
+    monkeypatch.setattr(worker_cortes.coleta, "capa_para", capa_para)
+    monkeypatch.setattr(worker_cortes.entrega, "subir", subir)
 
-    endereco = worker_cortes._montar_reel(
+    resultado = worker_cortes._montar_reel(
         {"pergunta": "Você confere quem pediu o PIX?"},
         {"serie": "questao", "estilo": 0, "edicao": 1},
     )
 
-    assert endereco == "https://x.test/reel.mp4"
-    assert subido["dados"] == b"REEL-COM-VINHETA"
+    assert resultado["video"] == "https://x.test/1"
+    assert resultado["capa"] == "https://x.test/2"
+    # a capa entregue é a foto, byte a byte: nenhuma arte gerada no meio
+    assert subidos == [b"REEL-SEM-CAPA-COLORIDA", b"foto-da-caixa"]
 
 
 def test_coleta_nao_edita_e_editor_nao_baixa():
@@ -93,7 +101,7 @@ def test_editor_so_comeca_depois_do_ok_da_coleta(monkeypatch):
     monkeypatch.setattr(worker_cortes.coleta, "corte_do_filme", corte_do_filme)
     monkeypatch.setattr(worker_cortes.editor, "finalizar_corte", finalizar)
     monkeypatch.setattr(worker_cortes.entrega, "subir", lambda dados, *a: "https://x.test/v.mp4")
-    monkeypatch.setattr(worker_cortes.cortes, "concluir", lambda *a: None)
+    monkeypatch.setattr(worker_cortes.cortes, "concluir", lambda *a, **k: None)
     monkeypatch.setattr(worker_cortes.cinema, "marcar_episodio", lambda *a: None)
 
     resultado = worker_cortes._processar(

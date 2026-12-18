@@ -6,11 +6,10 @@ Cada linha do top é presa num documento dos autos. Sem folha e sem data, não e
 import io
 from datetime import datetime, timedelta
 
-from PIL import ImageDraw
+from PIL import Image, ImageDraw
 
 import capas
 import eugenia
-import fundo
 import posts
 import questao
 
@@ -77,7 +76,7 @@ def _desenhar(serie: str, variante: int = 0):
     if plano is None:
         raise KeyError(f"sem top para {serie}")
     semente = (abs(hash(serie)) + variante * 31) % 10_000
-    imagem = fundo.psicodelico(LARGURA, ALTURA, semente, veu=0.72)
+    imagem = Image.new("RGB", (LARGURA, ALTURA), "#0b0f0c")  # fundo neutro, sem arte colorida gerada
     desenho = ImageDraw.Draw(imagem)
 
     desenho.rectangle([40, 40, LARGURA - 40, ALTURA - 40], outline=acento, width=5)

@@ -165,6 +165,9 @@ def foto_da_caixa(serie: str, pasta: Path) -> Path | None:
         item
         for item in _fotos_registradas()
         if str(item.get("serie") or "") == serie and (item.get("tipo") or "foto") == "foto"
+        # arte gerada antiga não volta como capa: só foto que já existe
+        and not any(marca in str(item.get("origem") or "").lower()
+                    for marca in ("vinheta", "arte-gerada", "capa-gerada", "gerada"))
     ]
     candidatas.sort(key=lambda i: 0 if _caixa_da_foto(i) == "caixa-do-dono" else 1)
     for item in candidatas:
@@ -249,7 +252,10 @@ def _guardar_foto_baixada(capa: Path, serie: str) -> None:
 
 
 def capa_para(serie: str, pasta: Path, video: Path | None = None) -> Path | None:
-    """A capa é foto que já existe; sem foto, sai de uma parte boa do vídeo."""
+    """A capa é foto que já existe; sem foto, sai de uma parte boa do vídeo.
+
+    Nunca arte colorida gerada: ou foto da caixa, ou quadro bom.
+    """
     return foto_da_caixa(serie, pasta) or (
         extrair_foto_boa(video, pasta, serie) if video is not None else None
     )

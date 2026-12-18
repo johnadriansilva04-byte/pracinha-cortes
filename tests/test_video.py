@@ -133,21 +133,21 @@ def test_a_cena_assina_pracinha_por_cima_do_filme():
     assert video.ASSINATURA == "Pracinha"
 
 
-def test_vinheta_fica_no_arquivo_do_destino(reel_curto, tmp_path, monkeypatch):
-    """Quem chama sobe o destino: a vinheta não pode morar num arquivo irmão."""
-    import vinheta
-
-    def aplicar(conteudo, serie, destino, titulo="", capa=None):
-        Path(destino).write_bytes(Path(conteudo).read_bytes() + b"COM-VINHETA")
-        return Path(destino)
-
-    monkeypatch.setattr(vinheta, "aplicar", aplicar)
+def test_sem_capa_colorida_no_destino(reel_curto, tmp_path):
+    """Nada de arte gerada na abertura: destino é o reel, sem arquivo irmão."""
     destino = tmp_path / "reel.mp4"
-    retorno = video.montar(ROTEIRO, destino, voz=False, vinheta_serie="cinema")
+    retorno = video.montar(ROTEIRO, destino, voz=False, serie="cinema")
 
     assert retorno == destino
-    assert destino.read_bytes().endswith(b"COM-VINHETA")
+    assert destino.exists() and destino.stat().st_size > 2000
     assert not (tmp_path / "reel-vinheta.mp4").exists()
+
+
+def test_cena_sem_filme_nao_gera_arte_colorida():
+    # semente diferente não muda o fundo: sem filme é fundo neutro, não arte
+    a = video._cena("Cinema", "O que o filme mostra?", "Pracinha", 0, 1)
+    b = video._cena("Cinema", "O que o filme mostra?", "Pracinha", 0, 99)
+    assert a == b
 
 
 def test_voz_do_reel_e_a_mesma_da_narracao(tmp_path, monkeypatch):
