@@ -42,11 +42,15 @@ def _sem_repeticao(texto: str) -> str:
     """O mesmo trecho dito duas vezes na abertura era o defeito mais ouvido."""
     vistas: set[str] = set()
     unicas: list[str] = []
+    cta_visto = False
     for frase in re.split(r"(?<=[.!?])\s+", texto):
         chave = re.sub(r"\W+", "", frase.lower())
-        if chave and chave in vistas:
+        # CTA em redações diferentes ("método"/"resto no direct") é o mesmo pedido
+        eh_cta = "comenta a palavra" in frase.lower()
+        if chave and (chave in vistas or (eh_cta and cta_visto)):
             continue
         vistas.add(chave)
+        cta_visto = cta_visto or eh_cta
         unicas.append(frase)
     return " ".join(unicas)
 
