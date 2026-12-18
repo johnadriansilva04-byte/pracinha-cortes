@@ -312,7 +312,7 @@ def queimar_legendas(
     _rodar(
         [
             "-i", str(video), "-vf", filtro,
-            "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p",
+            "-c:v", "libx264", "-preset", "faster", "-crf", "20", "-pix_fmt", "yuv420p",
             "-c:a", "copy", str(destino),
         ]
     )
@@ -501,7 +501,7 @@ def misturar(video: Path, voz: Path, destino: Path) -> Path:
         _rodar(
             [
                 "-i", str(video), "-t", f"{d_voz + 0.3:.2f}",
-                "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p", "-an",
+                "-c:v", "libx264", "-preset", "faster", "-crf", "20", "-pix_fmt", "yuv420p", "-an",
                 str(curto),
             ]
         )
@@ -515,7 +515,7 @@ def misturar(video: Path, voz: Path, destino: Path) -> Path:
                 f"[0:v]tpad=stop_mode=clone:stop_duration={sobra + 0.3:.2f},setsar=1[v];"
                 f"[1:a]loudnorm=I=-14:TP=-1.5:LRA=11,apad[a]",
                 "-map", "[v]", "-map", "[a]",
-                "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p",
+                "-c:v", "libx264", "-preset", "faster", "-crf", "20", "-pix_fmt", "yuv420p",
                 "-c:a", "aac", "-b:a", "128k", "-shortest", str(destino),
             ]
         )

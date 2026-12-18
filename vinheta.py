@@ -189,7 +189,7 @@ def gerar(serie: str, pasta: Path | None = None, semente: int = 0, titulo: str =
         [
             "-loop", "1", "-i", str(cartao), "-loop", "1", "-i", str(marca_png), "-t", f"{DURACAO}",
             "-filter_complex", filtro, "-map", "[v]",
-            "-c:v", "libx264", "-preset", "medium", "-crf", "18", str(destino),
+            "-c:v", "libx264", "-preset", "faster", "-crf", "20", str(destino),
         ]
     )
     return destino
@@ -210,7 +210,7 @@ def gerar_com_foto(foto: Path, pasta: Path | None = None) -> Path:
             f"scale={LARGURA}:{ALTURA}:force_original_aspect_ratio=increase,crop={LARGURA}:{ALTURA},"
             f"zoompan=z='min(zoom+0.0008,1.08)':d={quadros}:s={LARGURA}x{ALTURA}:fps={FPS},"
             "fade=t=in:st=0:d=0.35,fade=t=out:st=2.3:d=0.5,format=yuv420p",
-            "-c:v", "libx264", "-preset", "medium", "-crf", "18", str(destino),
+            "-c:v", "libx264", "-preset", "faster", "-crf", "20", str(destino),
         ]
     )
     return destino
@@ -241,7 +241,7 @@ def aplicar(
                 "[1:a]aresample=44100,aformat=sample_rates=44100:channel_layouts=stereo[c];"
                 "[s][c]concat=n=2:v=0:a=1[a]",
                 "-map", "[v]", "-map", "[a]",
-                "-c:v", "libx264", "-preset", "medium", "-crf", "18",
+                "-c:v", "libx264", "-preset", "faster", "-crf", "20",
                 "-c:a", "aac", "-b:a", "128k", "-shortest", "-movflags", "+faststart", str(destino),
             ]
         )
@@ -255,7 +255,7 @@ def aplicar(
                 f"[1:v]scale={LARGURA}:{ALTURA}:force_original_aspect_ratio=decrease,"
                 f"pad={LARGURA}:{ALTURA}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={FPS}[v1];"
                 "[v0][v1]concat=n=2:v=1:a=0[v]",
-                "-map", "[v]", "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-movflags", "+faststart", str(destino),
+                "-map", "[v]", "-c:v", "libx264", "-preset", "faster", "-crf", "20", "-movflags", "+faststart", str(destino),
             ]
         )
     return destino
