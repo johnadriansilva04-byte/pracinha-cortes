@@ -44,7 +44,7 @@ def com_capa(video: Path, capa_png: Path, destino: Path) -> Path:
             # a capa entrega o corpo com um corte suave: concat seco piscava na virada
             f"[capa][corpo]xfade=transition=fade:duration=0.35:offset={SEGUNDOS_DE_CAPA - 0.35:.2f}[v]",
             "-map", "[v]", "-map", "1:a?",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "26",
+            "-c:v", "libx264", "-preset", "medium", "-crf", "18",
             "-c:a", "aac", "-movflags", "+faststart", str(destino),
         ]
     )
