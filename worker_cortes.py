@@ -1,7 +1,12 @@
-"""Serviço de corte: roda em outro Render, com ffmpeg e memória para renderizar.
+"""Os dois motores do Pracinha, num serviço só com ffmpeg e memória.
 
-O app principal só enfileira o pedido (`cortes.enfileirar`) e chama `POST /cortar`.
-Aqui o vídeo é baixado, cortado em 9:16, subido para o Storage e devolvido à fila.
+Motor audiovisual (`/cortar`, `/trabalhar`, `/vitrine`): baixa o filme ou vídeo,
+corta em 9:16, narra por cima com legenda e devolve o corte pronto.
+Motor de vídeo (`/reel`): edita o episódio do zero a partir do texto — cenas,
+voz, vinheta e trilha — sem filme de origem.
+
+O app principal só pede e recebe o endereço do vídeo pronto no Storage.
+Um render por vez: a máquina é free e dois ffmpeg juntos estouram a memória.
 """
 
 import asyncio
@@ -36,6 +41,8 @@ def _anotar(tipo: str, texto: str) -> None:
 
 LARGURA, ALTURA = 720, 1280
 
+_TRAVA_RENDER = asyncio.Lock()
+
 
 def _avisar_chave_repetida() -> None:
     """Painel e motor de vídeo com a mesma senha: um vazamento abre os dois."""
@@ -54,7 +61,10 @@ def _chave_ok(pedida: str) -> bool:
 
 
 def _rodar(comando: list[str]) -> None:
-    resultado = subprocess.run(comando, capture_output=True, text=True)
+    try:
+        resultado = subprocess.run(comando, capture_output=True, text=True, timeout=600)
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError("ffmpeg demorou demais e foi interrompido") from exc
     if resultado.returncode != 0:
         raise RuntimeError(resultado.stderr[-400:] or "ffmpeg falhou")
 
@@ -62,14 +72,15 @@ def _rodar(comando: list[str]) -> None:
 def _duracao(arquivo: Path) -> float:
     ffprobe = shutil.which("ffprobe")
     if ffprobe:
-        resultado = subprocess.run(
-            [ffprobe, "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(arquivo)],
-            capture_output=True,
-            text=True,
-        )
         try:
+            resultado = subprocess.run(
+                [ffprobe, "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(arquivo)],
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
             return float(resultado.stdout.strip())
-        except ValueError:
+        except (ValueError, subprocess.TimeoutExpired):
             pass
     # imagem sem ffprobe no PATH: a duração sai do stderr do próprio ffmpeg
     try:
@@ -145,6 +156,12 @@ def _processar(pedido: dict) -> dict:
     return {"ok": True, "corte": pedido["id"], "episodio": episodio, "video": url}
 
 
+async def _renderizar(funcao, *argumentos):
+    """Um render por vez, venha ele de qual motor vier."""
+    async with _TRAVA_RENDER:
+        return await asyncio.to_thread(funcao, *argumentos)
+
+
 @app.get("/")
 def raiz() -> dict:
     return {"ok": True, "servico": "pracinha-cortes"}
@@ -207,7 +224,7 @@ async def cortar(request: Request) -> dict:
     if pedido is None:
         return {"ok": False, "erro": "pedido não está mais na fila"}
     try:
-        resultado = await asyncio.to_thread(_processar, pedido)
+        resultado = await _renderizar(_processar, pedido)
     except Exception as exc:
         cortes.falhar(pedido["id"], str(exc))
         _anotar("cortar", exc)
@@ -268,7 +285,7 @@ async def reel(request: Request) -> dict:
         if not isinstance(texto, dict) or not str(texto.get("pergunta") or "").strip():
             raise HTTPException(status_code=422, detail="sem pergunta para gravar")
     try:
-        endereco = await asyncio.to_thread(_montar_reel, texto, dados)
+        endereco = await _renderizar(_montar_reel, texto, dados)
     except Exception as exc:
         _anotar("reel", exc)
         print(f"[reel] falhou: {exc}", flush=True)
@@ -340,7 +357,7 @@ async def vitrine_do_video(request: Request) -> dict:
     if not url.startswith("http"):
         raise HTTPException(status_code=422, detail="sem endereço do vídeo")
     try:
-        return await asyncio.to_thread(_cortar_vitrine, url, str(dados.get("categoria") or ""), dados)
+        return await _renderizar(_cortar_vitrine, url, str(dados.get("categoria") or ""), dados)
     except Exception as exc:
         _anotar("vitrine", exc)
         print(f"[vitrine] falhou: {exc}", flush=True)
@@ -363,7 +380,7 @@ async def trabalhar(request: Request) -> dict:
     if pedido is None:
         return {"ok": False, "erro": "pedido sumiu da fila"}
     try:
-        return await asyncio.to_thread(_processar, pedido)
+        return await _renderizar(_processar, pedido)
     except Exception as exc:
         cortes.falhar(pedido["id"], str(exc))
         return {"ok": False, "erro": str(exc)}

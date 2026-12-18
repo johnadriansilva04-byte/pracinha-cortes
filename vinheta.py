@@ -29,7 +29,12 @@ def _ffmpeg() -> str:
 
 
 def _rodar(argumentos: list[str]) -> None:
-    resultado = subprocess.run([_ffmpeg(), "-y", *argumentos], capture_output=True, text=True)
+    try:
+        resultado = subprocess.run(
+            [_ffmpeg(), "-y", *argumentos], capture_output=True, text=True, timeout=180
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError("ffmpeg demorou demais e foi interrompido") from exc
     if resultado.returncode != 0:
         raise RuntimeError(resultado.stderr[-400:] or "ffmpeg falhou")
 
