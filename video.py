@@ -182,6 +182,24 @@ def _gancho(pronto: dict) -> str:
     return _curto(pergunta, 62)
 
 
+
+def _sem_cenas_repetidas(cenas: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """Nenhuma frase falada duas vezes: pergunta que vira fato e dica repetia no áudio."""
+    vistas: set[str] = set()
+    unicas = []
+    for rotulo, texto in cenas:
+        frases = []
+        for frase in re.split(r"(?<=[.!?])\s+", (texto or "").strip()):
+            chave = re.sub(r"\W+", "", frase.lower())
+            if not chave or chave in vistas:
+                continue
+            vistas.add(chave)
+            frases.append(frase)
+        if frases:
+            unicas.append((rotulo, " ".join(frases)))
+    return unicas
+
+
 def roteiro(
     pronto: dict,
     edicao: int = 1,
@@ -377,6 +395,8 @@ def _gravar_cenas(
     vinheta_serie: str,
     capa: Path | None = None,
 ) -> Path:
+    # dedupe aqui, depois da vinheta tirar a abertura: frase nenhuma falada duas vezes
+    cenas = _sem_cenas_repetidas(cenas)
     # O Render free tem 512 MB: sem folga o processo é morto no meio da gravação.
     if _memoria_livre_mb() < 320:
         raise RuntimeError("memória curta para gravar o reel agora")
