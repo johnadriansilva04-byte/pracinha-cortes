@@ -28,3 +28,10 @@ def conferir(texto: dict, legenda: str = "", duracao: float = 0) -> list[str]:
     if duracao and not (DURACAO_MIN <= duracao <= DURACAO_MAX):
         problemas.append(f"duração fora do padrão: {duracao:.0f}s")
     return problemas
+
+# Qualidade de encode: vídeo sensacional não sai de CRF alto.
+# CRF 18 + preset medium = imagem limpa sem estourar o cofre;
+# voz em -14 LUFS, o padrão das redes, sem sussurro nem estouro.
+CRF = 18
+PRESET = "medium"
+LUFS = -14
