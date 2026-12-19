@@ -15,6 +15,7 @@ from pathlib import Path
 import imageio_ffmpeg
 
 import cinema
+import voz_local
 
 VOZ_PADRAO = "pt-BR-AntonioNeural"
 # locutor veterano: grave, mas vivo — +4% ficou lento pro dono, +12% era robótico
@@ -468,14 +469,22 @@ TETO_VOZ_SEG = 120.0
 async def falar(texto: str, destino: Path) -> bool:
     try:
         with tempfile.TemporaryDirectory() as pasta:
-            pedacos = await _falar_blocos(_blocos(texto), Path(pasta))
-            if not _emendar(pedacos, destino):
-                return False
-            _gravar_marcas(pedacos, destino)
-            return True
+            # teto no edge também aqui: estourou, pula pra voz local
+            pedacos = await asyncio.wait_for(
+                _falar_blocos(_blocos(texto), Path(pasta)), timeout=TETO_VOZ_SEG
+            )
+            if _emendar(pedacos, destino):
+                _gravar_marcas(pedacos, destino)
+                return True
+            print("[narracao] edge devolveu vazio: tentando voz local (piper)", flush=True)
     except Exception as exc:
-        print(f"[narracao] voz não saiu: {exc}", flush=True)
-        return False
+        print(f"[narracao] edge não saiu (teto {TETO_VOZ_SEG:.0f}s): {exc}; tentando voz local (piper)", flush=True)
+    # rede falhou ou estourou o teto: piper na própria máquina, teto próprio.
+    # Sem marcas de palavra: a legenda cai na distribuição pela duração.
+    saiu = await asyncio.to_thread(voz_local.falar, texto, destino)
+    if saiu:
+        destino.with_suffix(".marcas.json").unlink(missing_ok=True)
+    return saiu
 
 
 def falar_sincrono(texto: str, destino: Path) -> bool:
@@ -486,13 +495,18 @@ def falar_sincrono(texto: str, destino: Path) -> bool:
     """
     import concurrent.futures
 
+    # teto total incluindo o piper: edge tem TETO_VOZ_SEG, a voz local tem
+    # o teto dela — o total é a soma, senão o reserva nascia morto pelo relógio
+    teto_total = TETO_VOZ_SEG + (voz_local.teto() if voz_local.disponivel() else 0.0)
+
     async def _com_teto() -> bool:
-        return await asyncio.wait_for(falar(texto, destino), timeout=TETO_VOZ_SEG)
+        return await asyncio.wait_for(falar(texto, destino), timeout=teto_total)
 
     pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
     try:
-        return bool(pool.submit(asyncio.run, _com_teto()).result(timeout=TETO_VOZ_SEG + 30))
-    except Exception:
+        return bool(pool.submit(asyncio.run, _com_teto()).result(timeout=teto_total + 30))
+    except Exception as exc:
+        print(f"[narracao] falar_sincrono estourou o teto total de {teto_total:.0f}s: {exc}", flush=True)
         return False
     finally:
         pool.shutdown(wait=False, cancel_futures=True)

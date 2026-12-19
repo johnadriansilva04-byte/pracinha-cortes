@@ -2,6 +2,15 @@
 
 Ninguém escolhe filme à mão: a série de guerra busca guerra, a de engenharia
 busca engenharia, e o resultado entra no catálogo como qualquer outro filme.
+
+Cópia adaptada da busca do bot: a arquitetura é separada de propósito e o
+motor não pode depender de módulo que só existe no outro repositório —
+cinema.py importava `busca` e morria com ModuleNotFoundError na máquina
+do dono. Sem segredo nenhum: só consulta pública ao acervo.
+
+Lei do dono: tempo em toda requisição. Cada chamada tem timeout e a
+procura inteira tem deadline (BUSCA_TETO_SEG): estourou, pula pra próxima
+com o que já achou, erro alto nunca silêncio.
 """
 
 from __future__ import annotations
@@ -16,6 +25,9 @@ ACERVO = "https://archive.org"
 VALIDADE = 3 * 24 * 3600
 ANO_NO_TITULO = re.compile(r"\((1[89]\d{2}|20\d{2})\)")
 CACHE: dict[str, tuple[float, list[dict]]] = {}
+# Deadline da procura inteira: página lenta não soma com a próxima até
+# segurar a trava de render. Cada chamada recebe o que sobra do teto.
+TETO_PROCURA_SEG = 60.0
 
 DATA_CLASSICA = "date:[1900-01-01 TO 1979-12-31]"
 FILTRO_DE_EPOCA = (
@@ -70,7 +82,14 @@ TITULOS_PROIBIDOS = (
 )
 
 
-def _pedir(termo: str, limite: int, pagina: int = 1) -> list[dict]:
+def _teto() -> float:
+    try:
+        return max(1.0, float(os.environ.get("BUSCA_TETO_SEG") or TETO_PROCURA_SEG))
+    except ValueError:
+        return TETO_PROCURA_SEG
+
+
+def _pedir(termo: str, limite: int, pagina: int = 1, teto: float = 15.0) -> list[dict]:
     parametros = {
         "q": termo,
         "fl[]": ["identifier", "title", "year"],
@@ -79,7 +98,7 @@ def _pedir(termo: str, limite: int, pagina: int = 1) -> list[dict]:
         "output": "json",
         "sort[]": "downloads desc",
     }
-    with httpx.Client(timeout=15) as http:
+    with httpx.Client(timeout=max(0.2, min(15.0, teto))) as http:
         dados = http.get(f"{ACERVO}/advancedsearch.php", params=parametros).json()
     return (dados.get("response") or {}).get("docs") or []
 
@@ -138,11 +157,16 @@ def procurar(serie: str, limite: int = 8) -> list[dict]:
     alvo_por_termo = por_assunto * 4
     achados: list[dict] = []
     vistos: set[str] = set()
+    fim = time.monotonic() + _teto()
     for termo in termos:
         entraram = 0
         for pagina in range(1, 7):
+            restante = fim - time.monotonic()
+            if restante <= 0.2:
+                print(f"[busca] {serie}: deadline de {_teto():.0f}s estourou; segue com {len(achados)} achados", flush=True)
+                break
             try:
-                fila = _da_resposta(_pedir(termo, 20, pagina), serie)
+                fila = _da_resposta(_pedir(termo, 20, pagina, teto=restante), serie)
             except Exception as exc:  # acervo fora do ar não pode parar a produção
                 print(f"[busca] {serie}: {termo[:40]} p{pagina} falhou ({exc})", flush=True)
                 break
@@ -169,9 +193,10 @@ def filme(serie: str, identificador: str) -> dict | None:
         if achado["id"] == identificador:
             return achado
     try:
-        with httpx.Client(timeout=30) as http:
+        with httpx.Client(timeout=15) as http:
             meta = http.get(f"{ACERVO}/metadata/{identificador}").json()
-    except Exception:
+    except Exception as exc:
+        print(f"[busca] metadata de {identificador} falhou: {exc}", flush=True)
         return None
     if not meta or meta.get("is_dark"):
         return None

@@ -22,7 +22,7 @@ ASSUNTOS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     ),
     "guerra": (
         ("guerra", "batalha", "trincheira", "soldado", "exercito", "conflito armado", "westfalia"),
-        ("war", "battle", "trench", "soldiers", "world war"),
+        ("world war", "soldiers", "trench", "war", "battle"),
     ),
     "documento": (
         ("documento", "processo", "peticao", "protocolo", "cartorio", "registro civil", "burocracia", "eugenia", "arquivo"),
@@ -103,6 +103,15 @@ def termos_de_busca(serie: str, texto: str = "") -> list[str]:
     return termos
 
 
+# Material que casa a palavra e erra o assunto: "battle" trouxe Tecmo
+# Football, anime e oceanos pra episódio de guerra. Termo negativo no
+# título/descrição zera o candidato, sem exceção.
+NEGATIVOS = (
+    "football", "soccer", "baseball", "basketball", "game", "videogame",
+    "anime", "cartoon", "toy", "ocean",
+)
+
+
 def pontuar(candidato: dict, serie: str, texto: str = "") -> int:
     """Quanto o título/descrição do material casa com o tema. 0 = nada a ver."""
     alvo = normalizar(
@@ -112,6 +121,8 @@ def pontuar(candidato: dict, serie: str, texto: str = "") -> int:
         )
     )
     if not alvo:
+        return 0
+    if any(re.search(rf"\b{negativo}s?\b", alvo) for negativo in NEGATIVOS):
         return 0
     nota = 0
     for assunto in assuntos_do_episodio(serie, texto):

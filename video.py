@@ -14,6 +14,7 @@ from PIL import Image, ImageDraw, ImageFilter
 
 import fontes
 import series
+import voz_local
 
 LARGURA, ALTURA = 720, 1280
 FPS = 30
@@ -141,7 +142,7 @@ async def _voz(texto: str, destino: Path) -> bool:
         import edge_tts
 
         # a mesma voz da narração audiovisual: é o mesmo Pracinha nos dois motores
-        # teto duro: voz travada vira "sem áudio" rápido, nunca motor morto
+        # teto duro: voz travada pula pra voz local, nunca segura o motor
         await asyncio.wait_for(
             edge_tts.Communicate(
                 texto,
@@ -151,10 +152,13 @@ async def _voz(texto: str, destino: Path) -> bool:
             ).save(str(destino)),
             timeout=TETO_VOZ_SEG,
         )
-        return destino.exists() and destino.stat().st_size > 1000
+        if destino.exists() and destino.stat().st_size > 1000:
+            return True
+        print("[video] edge devolveu arquivo vazio: tentando voz local (piper)", flush=True)
     except Exception as exc:
-        print(f"[video] voz não saiu (teto {TETO_VOZ_SEG:.0f}s): {exc}", flush=True)
-        return False
+        print(f"[video] edge não saiu (teto {TETO_VOZ_SEG:.0f}s): {exc}; tentando voz local (piper)", flush=True)
+    # rede falhou ou estourou o teto: piper na própria máquina, teto próprio
+    return await asyncio.to_thread(voz_local.falar, texto, destino)
 
 
 def _curto(texto: str, limite: int = 100) -> str:
@@ -483,6 +487,13 @@ def _gravar_cenas(
         pasta = Path(pasta)
         audio = pasta / "voz.mp3"
         tem_audio = asyncio.run(_voz(falas, audio)) if voz else False
+        if voz and not tem_audio:
+            # mudo não entra como ok: sem voz de nenhuma fonte o episódio
+            # é reprovado alto, nunca entregue em silêncio
+            raise RuntimeError(
+                "voz pedida e nenhuma fonte saiu (edge e piper falharam): "
+                "episódio mudo reprovado"
+            )
 
         total = _duracao(audio) + 0.4 if tem_audio else 0.0
         # Alvo 35-50s vem de roteiro com mais cena, não de voz arrastada:
@@ -519,11 +530,16 @@ def _gravar_cenas(
             # toda cena, a primeira inclusive, abre em filme/foto em
             # movimento que casa com o tema da cena: nenhum cartão nem
             # capa colorida na frente, nenhum filme aleatório
-            bruto = _bruto(
-                pasta, indice, duracao, int(time.time()) + indice * 7919, serie,
-                tema_texto=f"{kicker} {texto}", usados=usados,
-                teto_seg=teto_cena,
-            )
+            try:
+                bruto = _bruto(
+                    pasta, indice, duracao, int(time.time()) + indice * 7919, serie,
+                    tema_texto=f"{kicker} {texto}", usados=usados,
+                    teto_seg=teto_cena,
+                )
+            except Exception as exc:
+                # fundo quebrado não mata o episódio: log alto e cartão no lugar
+                print(f"[video] cena {indice}: coleta do fundo falhou ({exc}); cartão zoompan no lugar", flush=True)
+                bruto = None
             if bruto is None and ultimo_bruto is not None:
                 # sem material novo: reaproveita o temático anterior em
                 # outro trecho, nunca cartão sólido ocupando a cena
@@ -537,24 +553,32 @@ def _gravar_cenas(
                         "-an", "-c:v", "libx264", "-preset", "faster", "-crf", "20",
                         "-threads", "1", str(bruto),
                     ])
-                except Exception:
+                except Exception as exc:
+                    print(f"[video] cena {indice}: reaproveitar fundo falhou ({exc}); cartão zoompan no lugar", flush=True)
                     bruto = None
             if bruto is not None:
                 ultimo_bruto = bruto
+            gravou = False
             if bruto is not None:
                 camada = pasta / f"cena{indice}.png"
                 camada.write_bytes(
                     _cena(kicker, texto, estilo + indice, estilo * 13 + indice, veu=True)
                 )
-                _rodar(
-                    [
-                        "-i", str(bruto), "-i", str(camada),
-                        "-filter_complex", "[0:v][1:v]overlay=0:0,format=yuv420p",
-                        "-t", f"{duracao:.2f}", "-c:v", "libx264", "-preset", "ultrafast",
-                        "-crf", "20", "-threads", "1", str(pedaco),
-                    ]
-                )
-            else:
+                try:
+                    _rodar(
+                        [
+                            "-i", str(bruto), "-i", str(camada),
+                            "-filter_complex", "[0:v][1:v]overlay=0:0,format=yuv420p",
+                            "-t", f"{duracao:.2f}", "-c:v", "libx264", "-preset", "ultrafast",
+                            "-crf", "20", "-threads", "1", str(pedaco),
+                        ]
+                    )
+                    gravou = True
+                except Exception as exc:
+                    # fundo sem stream de vídeo/overlay quebrado: log alto,
+                    # cartão zoompan no lugar e o episódio segue
+                    print(f"[video] cena {indice}: fundo/overlay falhou ({exc}); cartão zoompan no lugar, episódio segue", flush=True)
+            if not gravou:
                 imagem = pasta / f"cena{indice}.png"
                 imagem.write_bytes(_cena(kicker, texto, estilo + indice, estilo * 13 + indice))
                 quadros = int(duracao * FPS)

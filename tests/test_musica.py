@@ -117,3 +117,38 @@ def test_trilha_entra_em_replica_piloto_e_normal(monkeypatch, tmp_path):
     for pedido in ({"replica": True}, {"piloto": True, "serie": "guerra"}, {}):
         editor.montar_reel({}, pedido, tmp_path)
     assert chamadas.count("trilha") == 3
+
+
+def _video_sem_audio(tmp_path):
+    import subprocess
+
+    import imageio_ffmpeg
+
+    alvo = tmp_path / "sem-audio.mp4"
+    subprocess.run(
+        [imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-f", "lavfi",
+         "-i", "color=c=black:s=270x480:r=30", "-t", "4",
+         "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+         "-an", str(alvo)],
+        capture_output=True, text=True, check=True, timeout=60,
+    )
+    return alvo
+
+
+def test_cama_sem_audio_entra_sozinha_como_trilha(tmp_path):
+    """Vídeo sem stream de áudio: [0:a] não existe e a mixagem morria no
+    ffmpeg. A cama entra sozinha como trilha, com som de verdade."""
+    import subprocess
+
+    import imageio_ffmpeg
+
+    origem = _video_sem_audio(tmp_path)
+    assert musica._tem_audio(origem) is False
+    destino = tmp_path / "com-trilha.mp4"
+    assert musica.trilha(origem, destino, abertura=1.0) == destino
+    saida = subprocess.run(
+        [imageio_ffmpeg.get_ffmpeg_exe(), "-i", str(destino)],
+        capture_output=True, text=True, timeout=30,
+    ).stderr
+    assert "Audio:" in saida
+    assert musica._duracao(destino) >= 3

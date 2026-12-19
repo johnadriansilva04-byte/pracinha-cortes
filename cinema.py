@@ -153,7 +153,9 @@ def filmes(serie: str = "cinema") -> list[dict]:
         import busca
 
         procurados = busca.procurar(serie) if serie in busca.TERMOS else []
-    except Exception:
+    except Exception as exc:
+        # busca fora do ar não para a produção, mas nunca em silêncio
+        print(f"[cinema] busca do assunto {serie} falhou: {exc}; só catálogo fixo", flush=True)
         procurados = []
     if serie in SERIES_QUE_PROCURAM:
         return procurados + fixos
@@ -165,9 +167,13 @@ def filme_por_id(serie: str, filme_id: str) -> dict | None:
     achado = next((f for f in filmes(serie) if f["id"] == filme_id), None)
     if achado:
         return achado
-    import busca
+    try:
+        import busca
 
-    return busca.filme(serie, filme_id)
+        return busca.filme(serie, filme_id)
+    except Exception as exc:
+        print(f"[cinema] busca do filme {filme_id} ({serie}) falhou: {exc}", flush=True)
+        return None
 
 
 def dossie(filme: dict, serie: str = "") -> dict:

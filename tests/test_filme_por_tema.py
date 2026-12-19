@@ -40,3 +40,27 @@ def test_documento_casa_com_arquivo_nao_com_arma():
         candidatos, "eugenia", "o processo e o documento protocolado no cartório"
     )
     assert escolhidos and escolhidos[0]["id"] == "papel"
+
+
+def test_tecmo_football_nota_zero():
+    """Provado: "battle" casou Tecmo Football pra episódio de guerra."""
+    candidato = {"id": "tecmo", "titulo": "Tecmo Football Battle",
+                 "descricao": "football videogame gameplay"}
+    assert tema.pontuar(candidato, "guerra", "guerra longa") == 0
+    assert tema.escolher([candidato], "guerra", "guerra longa") == []
+
+
+def test_anime_e_oceano_nota_zero():
+    for titulo in ("Battle Anime Episode 1", "Ocean Battle documentary",
+                   "Cartoon soldiers toy commercial"):
+        assert tema.pontuar({"titulo": titulo}, "guerra", "guerra") == 0, titulo
+
+
+def test_world_war_nota_alta_e_termo_forte_vem_antes_de_battle():
+    candidato = {"id": "ww", "titulo": "World War II: soldiers in the trench",
+                 "descricao": "battle footage from the front"}
+    assert tema.pontuar(candidato, "guerra", "guerra longa") >= 6
+    termos = tema.termos_de_busca("guerra", "guerra longa")
+    assert termos.index("world war") < termos.index("battle")
+    assert termos.index("soldiers") < termos.index("battle")
+    assert termos.index("trench") < termos.index("battle")
