@@ -11,7 +11,8 @@ Igual na construção, diferente no conteúdo:
 3. Nome da série pequenininho em cima; legenda pequenininha embaixo, área segura.
    Texto solto com contorno/sombra: NUNCA caixa, moldura, barrinha ou assinatura.
 4. Uma mudança visual a cada poucos segundos (cena nova, filme novo).
-5. Um CTA só, no fim: comentar a palavra / sim ou não. Nunca três pedidos.
+5. Um CTA só, no fim: a pergunta específica do episódio e o pedido da
+   palavra da série. Nada de frase pronta repetida em toda série.
 6. Duração maior e enxuta: 35-50s, com cena de fato e de dica, sem
    silêncio nem enrolação.
 7. Fecha com bordão + próxima edição (loop e retorno).
@@ -42,6 +43,11 @@ def conferir(texto: dict, legenda: str = "", duracao: float = 0) -> list[str]:
             problemas.append("gancho sem número nem pergunta, tendo número no roteiro")
     if legenda and legenda.count("Comenta") > 1:
         problemas.append("mais de um CTA na legenda")
+    enlatadas = ("sim ou não", "você sabia que isso ainda pesa hoje",
+                 "se você concorda, comenta", "quer ver o caso inteiro",
+                 "compartilha com quem precisa ouvir")
+    if any(frase in legenda.lower() for frase in enlatadas):
+        problemas.append("frase pronta no fecho: pergunta tem que ser do episódio")
     if duracao and not (DURACAO_MIN <= duracao <= DURACAO_MAX):
         problemas.append(f"duração fora do padrão: {duracao:.0f}s")
     return problemas

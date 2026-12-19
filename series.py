@@ -341,17 +341,6 @@ PILOTO = {
     },
 }
 
-# O fecho varia: nem todo dia se pede a mesma coisa, senão o povo cansa de comentar.
-PEDIDOS_DE_VOTO = (
-    "Comenta qual série você quer na próxima edição.",
-    "Comenta o tema que você quer ver amanhã.",
-    "Comenta aqui: qual assunto não pode faltar?",
-    "Escolhe a próxima série nos comentários.",
-    "Comenta qual matéria você quer que eu abra.",
-    "Diz nos comentários o que você quer ver na próxima.",
-)
-
-
 PEDIDO_FINAL = (
     "Se você quer aprender a fazer a sua própria série, comenta QUERO. "
     "Começa pela metodologia de pesquisa, que é como eu analiso documento."
@@ -378,15 +367,6 @@ def piloto(serie: str) -> dict:
     return {**ficha, "linhas": [linha.replace("{hora}", hora) for linha in ficha["linhas"]]}
 
 
-def pedido_de_voto(edicao: int = 1, final: bool = False) -> str:
-    """Fecho de votação, trocando a cada edição para não virar fórmula.
-
-    No último episódio da temporada o fecho é outro: chama quem quer aprender a
-    fazer a própria série, que é a porta de entrada do manual e da metodologia.
-    """
-    if final:
-        return PEDIDO_FINAL
-    return PEDIDOS_DE_VOTO[int(edicao or 1) % len(PEDIDOS_DE_VOTO)]
 
 ORDEM = ("cinema", "brasil", "guerra", "questao", "social", "reversa", "replica", "eugenia")
 
@@ -720,23 +700,6 @@ def palavra(serie: str) -> str:
     return (SERIES.get(serie) or {}).get("palavra") or ""
 
 
-CHAMADAS = (
-    "Se você concorda, comenta aqui embaixo.",
-    "Quer ver o caso inteiro? Me segue que eu mostro amanhã.",
-    "Compartilha com quem precisa ouvir isso.",
-)
-
-
-def chamada_do_dia(serie: str, dia: str = "") -> str:
-    """Toda peça ensina, pergunta e pede UMA ação: seguir, comentar ou compartilhar."""
-    escolhida = palavra(serie)
-    pergunta = (
-        f"Você sabia que isso ainda pesa hoje? Se quiser a fonte, comenta {escolhida}."
-        if escolhida
-        else "Você sabia que isso ainda pesa hoje?"
-    )
-    indice = sum(ord(c) for c in (dia or "")) % len(CHAMADAS)
-    return f"{pergunta}\n{CHAMADAS[indice]}"
 
 
 def pedido_de_palavra(serie: str) -> str:

@@ -92,3 +92,28 @@ def test_sem_faixa_entra_cama_de_reserva(monkeypatch, tmp_path):
     destino = tmp_path / "reel.mp4"
     assert musica.trilha(tmp_path / "video.mp4", destino, abertura=2.8) == destino
     assert chamado["total"] == 21.0
+
+
+def test_cama_de_reserva_audivel_e_ducking_leve():
+    # ronco a volume=0.05 com ratio=8 era música presente no papel, ausente no ouvido
+    import inspect
+
+    fonte = inspect.getsource(musica._cama_sintetica)
+    assert "volume=0.22" in fonte
+    assert "volume=0.05" not in fonte
+    assert "ratio=3" in musica._mixagem_final()
+
+
+def test_trilha_entra_em_replica_piloto_e_normal(monkeypatch, tmp_path):
+    import editor
+    import video
+
+    chamadas = []
+    monkeypatch.setattr(video, "montar_replica", lambda *a, **k: chamadas.append("replica"))
+    monkeypatch.setattr(video, "montar_piloto", lambda *a, **k: chamadas.append("piloto"))
+    monkeypatch.setattr(video, "montar", lambda *a, **k: chamadas.append("normal"))
+    monkeypatch.setattr(video, "_duracao", lambda p: 40.0)
+    monkeypatch.setattr(musica, "trilha", lambda v, d, abertura=0.0: chamadas.append("trilha") or d)
+    for pedido in ({"replica": True}, {"piloto": True, "serie": "guerra"}, {}):
+        editor.montar_reel({}, pedido, tmp_path)
+    assert chamadas.count("trilha") == 3

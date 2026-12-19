@@ -314,9 +314,9 @@ def _com_rodape(legenda: str, serie: str) -> str:
 
         # o convite traz o endereço do acervo: é o que permite conferir a peça
         pedido = series_module.pedido_de_palavra(serie) or ""
-        if not pedido or _sem_espaco(pedido) in _sem_espaco(legenda):
-            # o pedido já veio no corpo do reel: a chamada do dia entra no lugar, sem repetir
-            pedido = series_module.chamada_do_dia(serie, _agora().date().isoformat())
+        if not pedido or "comenta a palavra" in _sem_espaco(legenda):
+            # CTA já veio no corpo: rodapé não cola frase pronta por cima
+            pedido = ""
         blocos = [_convite(serie, legenda), pedido, " ".join(series_module.hashtags(serie))]
     except Exception:
         blocos = []
