@@ -78,10 +78,6 @@ def _historia(filme: dict, segundos: int, fio: str, fecho: str) -> str:
 
     import modelo
 
-    montado = modelo._client()
-    if not montado:
-        return ""
-    cliente, modelo = montado
     palavras = max(40, int(segundos * 2.4))
     pedido = (
         "Você narra o Cinema de Arquivo do Pracinha, que apresenta a pesquisa do Dr. John A. "
@@ -105,17 +101,30 @@ def _historia(filme: dict, segundos: int, fio: str, fecho: str) -> str:
         "fale de si mesmo. Não invente número, data, lei ou nome que não esteja acima. "
         "Devolva só a narração, sem título e sem marcação."
     )
-    try:
-        resposta = asyncio.run(
-            cliente.chat.completions.create(
-                model=modelo,
-                messages=[{"role": "user", "content": pedido}],
-                temperature=0.8,
-            )
-        )
-        texto = _limpar(resposta.choices[0].message.content or "")
-    except Exception as exc:
-        print(f"[narracao] o modelo não escreveu a história: {exc}", flush=True)
+
+    async def _tentar() -> str:
+        ultimo: Exception | None = None
+        for cliente, nome_modelo in modelo._todos():
+            try:
+                resposta = await cliente.chat.completions.create(
+                    model=nome_modelo,
+                    messages=[{"role": "user", "content": pedido}],
+                    temperature=0.8,
+                )
+                texto = _limpar(resposta.choices[0].message.content or "")
+                if texto:
+                    return texto
+            except Exception as exc:
+                ultimo = exc
+                print(f"[narracao] provedor falhou ({nome_modelo}): {exc}", flush=True)
+            finally:
+                await cliente.close()
+        if ultimo:
+            print(f"[narracao] o modelo não escreveu a história: {ultimo}", flush=True)
+        return ""
+
+    texto = asyncio.run(_tentar())
+    if not texto:
         return ""
     baixo = texto.lower()
     if len(texto) < 80 or any(palavra in baixo for palavra in PROIBIDAS):

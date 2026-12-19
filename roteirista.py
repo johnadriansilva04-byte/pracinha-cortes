@@ -53,36 +53,46 @@ ESTRUTURA = (
 
 
 async def _uma_vez(pedido: str) -> str:
-    """Um pedido por loop: o cliente nasce e morre dentro do mesmo event loop."""
-    import brain
+    """Um pedido por loop: o cliente nasce e morre dentro do mesmo event loop.
 
-    montado = brain._client()
-    if not montado:
-        return ""
-    cliente, modelo = montado
-    try:
-        resposta = await cliente.chat.completions.create(
-            model=modelo,
-            messages=[
-                {
-                    "role": "system",
-                    "content": (
-                        "Você é o roteirista do Pracinha. Recebe o dossiê do pesquisador e "
-                        "entrega o vídeo pronto para publicação: uma história completa, com "
-                        "fato, documento e fecho, que se entende sozinha, sem depender da "
-                        "série nem de vídeo anterior. Fala de gente, frase curta, zero "
-                        "jargão e zero enrolação. Não invente número, data, lei ou nome que "
-                        "não esteja no dossiê. Se o assunto for o Método Pracinha, escolha "
-                        "uma parte do método e explique essa parte até o fim."
-                    ),
-                },
-                {"role": "user", "content": pedido},
-            ],
-            temperature=0.75,
-        )
-        return _limpar(resposta.choices[0].message.content or "")
-    finally:
-        await cliente.close()
+    Percorre a cadeia de provedores do `modelo`: se um devolve erro
+    (cota, timeout), tenta o próximo em vez de desistir na primeira perna.
+    """
+    import modelo
+
+    ultimo: Exception | None = None
+    for cliente, nome_modelo in modelo._todos():
+        try:
+            resposta = await cliente.chat.completions.create(
+                model=nome_modelo,
+                messages=[
+                    {
+                        "role": "system",
+                        "content": (
+                            "Você é o roteirista do Pracinha. Recebe o dossiê do pesquisador e "
+                            "entrega o vídeo pronto para publicação: uma história completa, com "
+                            "fato, documento e fecho, que se entende sozinha, sem depender da "
+                            "série nem de vídeo anterior. Fala de gente, frase curta, zero "
+                            "jargão e zero enrolação. Não invente número, data, lei ou nome que "
+                            "não esteja no dossiê. Se o assunto for o Método Pracinha, escolha "
+                            "uma parte do método e explique essa parte até o fim."
+                        ),
+                    },
+                    {"role": "user", "content": pedido},
+                ],
+                temperature=0.75,
+            )
+            texto = _limpar(resposta.choices[0].message.content or "")
+            if texto:
+                return texto
+        except Exception as exc:
+            ultimo = exc
+            print(f"[roteirista] provedor falhou ({nome_modelo}): {exc}", flush=True)
+        finally:
+            await cliente.close()
+    if ultimo:
+        raise ultimo
+    return ""
 
 
 def _limpar(texto: str) -> str:
