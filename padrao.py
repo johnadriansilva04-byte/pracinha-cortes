@@ -6,10 +6,10 @@ Igual na construção, diferente no conteúdo:
    o Pracinha" e sem nome da série falado antes do gancho.
 2. Primeiro quadro já é filme/foto do episódio em movimento, com o gancho
    falado por cima. Nada de capa colorida, cartão de abertura nem arte
-   gerada sobreposta em cena nenhuma; no máximo assinatura de texto
-   miúda. Capa do post é foto da caixa ou quadro bom do próprio vídeo,
+   gerada sobreposta em cena nenhuma. Capa do post é foto da caixa ou quadro bom do próprio vídeo,
    nunca arte gerada.
 3. Nome da série pequenininho em cima; legenda pequenininha embaixo, área segura.
+   Texto solto com contorno/sombra: NUNCA caixa, moldura, barrinha ou assinatura.
 4. Uma mudança visual a cada poucos segundos (cena nova, filme novo).
 5. Um CTA só, no fim: comentar a palavra / sim ou não. Nunca três pedidos.
 6. Duração maior e enxuta: 35-50s, com cena de fato e de dica, sem
