@@ -24,16 +24,22 @@ CTA = "Comente a frase da série"
 # Stream do edge-tts que engasga segurava a trava de render para sempre:
 # o conserto anterior pôs teto só em narracao.falar_sincrono, não aqui.
 TETO_VOZ_SEG = 120.0
+# Orçamento de coleta do episódio inteiro: cena lenta não soma com a
+# próxima até estourar a espera do bot. Cada cena recebe a fatia que
+# sobra dividida pelas cenas que faltam; estourado, reaproveita o bruto
+# anterior ou cartão e o episódio nasce mesmo assim.
+ORCAMENTO_COLETA_SEG = 480.0
+TETO_CENA_SEG = 150.0
 
 
 def _ffmpeg() -> str:
     return imageio_ffmpeg.get_ffmpeg_exe()
 
 
-def _rodar(argumentos: list[str]) -> str:
+def _rodar(argumentos: list[str], teto: float = 300) -> str:
     try:
         resultado = subprocess.run(
-            [_ffmpeg(), "-y", *argumentos], capture_output=True, text=True, timeout=300
+            [_ffmpeg(), "-y", *argumentos], capture_output=True, text=True, timeout=teto
         )
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError("ffmpeg demorou demais e foi interrompido") from exc
@@ -327,11 +333,14 @@ def _foto_da_serie(serie: str, semente: int) -> str:
         return ""
 
 
-def _clipe_da_foto(pasta: Path, indice: int, duracao: float, link: str) -> Path | None:
+def _clipe_da_foto(pasta: Path, indice: int, duracao: float, link: str,
+                   teto: float = 90.0) -> Path | None:
     import httpx
 
+    comeco = time.monotonic()
     try:
-        resposta = httpx.get(link, timeout=25, follow_redirects=True)
+        resposta = httpx.get(link, timeout=max(3.0, min(25.0, teto)),
+                             follow_redirects=True)
     except Exception:
         return None
     dados = resposta.content
@@ -357,14 +366,16 @@ def _clipe_da_foto(pasta: Path, indice: int, duracao: float, link: str) -> Path 
                 ),
                 "-c:v", "libx264", "-preset", "faster", "-crf", "20",
                 "-threads", "1", str(saida),
-            ]
+            ],
+            teto=max(5.0, teto - (time.monotonic() - comeco)),
         )
     except Exception:
         return None
     return saida if saida.exists() else None
 
 
-def _clipe_do_autor(pasta: Path, indice: int, duracao: float, serie: str) -> Path | None:
+def _clipe_do_autor(pasta: Path, indice: int, duracao: float, serie: str,
+                    teto: float = 120.0) -> Path | None:
     """O vídeo que o dono subiu para a série entra antes de qualquer filme de arquivo."""
     if not serie:
         return None
@@ -383,8 +394,10 @@ def _clipe_do_autor(pasta: Path, indice: int, duracao: float, serie: str) -> Pat
         return None
     import httpx
 
+    comeco = time.monotonic()
     try:
-        resposta = httpx.get(link, timeout=60, follow_redirects=True)
+        resposta = httpx.get(link, timeout=max(3.0, min(60.0, teto)),
+                             follow_redirects=True)
     except Exception:
         return None
     dados = resposta.content
@@ -405,7 +418,8 @@ def _clipe_do_autor(pasta: Path, indice: int, duracao: float, serie: str) -> Pat
                 ),
                 "-an", "-c:v", "libx264", "-preset", "faster", "-crf", "20",
                 "-threads", "1", str(saida),
-            ]
+            ],
+            teto=max(5.0, teto - (time.monotonic() - comeco)),
         )
     except Exception:
         return None
@@ -415,26 +429,37 @@ def _clipe_do_autor(pasta: Path, indice: int, duracao: float, serie: str) -> Pat
 def _bruto(
     pasta: Path, indice: int, duracao: float, semente: int, serie: str = "",
     tema_texto: str = "", usados: set[str] | None = None,
+    teto_seg: float = TETO_CENA_SEG,
 ) -> Path | None:
     """Pedaço curto de filme real, em 9:16, para a narração correr por cima.
 
     Não precisa da imagem inteira: cinco a dez segundos já dão movimento e cara de
-    documento. O ffmpeg busca só o trecho, sem baixar o filme.
+    documento. O ffmpeg busca só o trecho, sem baixar o filme. Autor, foto
+    e coleta dividem o mesmo teto da cena: o que um gastou, o próximo não
+    ganha de novo.
     """
-    autor = _clipe_do_autor(pasta, indice, duracao, serie)
+    if teto_seg <= 5:
+        return None
+    comeco = time.monotonic()
+
+    def _restante() -> float:
+        return teto_seg - (time.monotonic() - comeco)
+
+    autor = _clipe_do_autor(pasta, indice, duracao, serie, teto=_restante())
     if autor is not None:
         return autor
 
-    foto = _foto_da_serie(serie, semente)
+    foto = _foto_da_serie(serie, semente) if _restante() > 5 else ""
     if foto:
-        clipe = _clipe_da_foto(pasta, indice, duracao, foto)
+        clipe = _clipe_da_foto(pasta, indice, duracao, foto, teto=_restante())
         if clipe is not None:
             return clipe
 
     import coleta
 
     return coleta.trecho_de_fundo(
-        pasta, indice, duracao, semente, serie, tema_texto=tema_texto, usados=usados
+        pasta, indice, duracao, semente, serie, tema_texto=tema_texto,
+        usados=usados, teto_seg=_restante(),
     )
 
 
@@ -483,7 +508,13 @@ def _gravar_cenas(
         pedacos = []
         usados: set[str] = set()
         ultimo_bruto: Path | None = None
+        fim_coleta = time.monotonic() + ORCAMENTO_COLETA_SEG
         for indice, ((kicker, texto), duracao) in enumerate(zip(cenas, duracoes), start=1):
+            # fatia justa do orçamento: cena que estourou não rouba das
+            # seguintes, e cena rápida devolve tempo para as próximas
+            faltam = len(cenas) - indice + 1
+            teto_cena = min(TETO_CENA_SEG,
+                            max(0.0, (fim_coleta - time.monotonic()) / faltam))
             pedaco = pasta / f"cena{indice}.mp4"
             # toda cena, a primeira inclusive, abre em filme/foto em
             # movimento que casa com o tema da cena: nenhum cartão nem
@@ -491,6 +522,7 @@ def _gravar_cenas(
             bruto = _bruto(
                 pasta, indice, duracao, int(time.time()) + indice * 7919, serie,
                 tema_texto=f"{kicker} {texto}", usados=usados,
+                teto_seg=teto_cena,
             )
             if bruto is None and ultimo_bruto is not None:
                 # sem material novo: reaproveita o temático anterior em

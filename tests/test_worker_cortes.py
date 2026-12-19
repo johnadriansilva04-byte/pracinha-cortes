@@ -174,7 +174,9 @@ def test_trabalho_desconhecido_continua_fail_fast(monkeypatch):
     _cofre_falso(monkeypatch)
     worker_cortes._TRABALHOS.clear()
     estado = asyncio.run(worker_cortes.reel_estado("nada"))
-    assert estado == {"pronto": False, "ok": False, "erro": "trabalho desconhecido"}
+    # terminal: pronto True encerra o polling do bot (antes pronto False
+    # fazia o bot esperar para sempre por trabalho que não existia)
+    assert estado == {"pronto": True, "ok": False, "erro": "trabalho desconhecido"}
 
 
 def test_persistencia_poda_e_nunca_levanta(monkeypatch):

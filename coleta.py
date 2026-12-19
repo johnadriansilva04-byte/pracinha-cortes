@@ -20,6 +20,9 @@ LARGURA, ALTURA = 720, 1280
 # tentativa tinha 600s e uma cena somava 4 temáticos + 3 fotos + 4 catálogo,
 # estourando os 30 min que o bot espera com a trava de render presa.
 TETO_CANDIDATO_SEG = 75.0
+# Catálogo INCE (archive.org) entrega: teto menor deixa tentar mais de um
+# filme dentro do orçamento da cena em vez de um candidato comer tudo.
+TETO_CANDIDATO_CATALOGO_SEG = 45.0
 TETO_CENA_SEG = 150.0
 
 
@@ -154,17 +157,23 @@ def _buscar_tematico(termo: str) -> list[dict]:
             continue
         if achados:
             break
-    _CACHE_BUSCA[termo] = achados
+    # só sucesso não-vazio entra no cache: falha/vazio guardados envenenavam
+    # o processo inteiro — a fonte voltava e a cena seguia sem material
+    # até o motor reiniciar.
+    if achados:
+        _CACHE_BUSCA[termo] = achados
     return achados
 
 
-def foto_em_movimento(url: str, pasta: Path, indice: int, segundos: float) -> Path | None:
+def foto_em_movimento(url: str, pasta: Path, indice: int, segundos: float,
+                      teto: float = 90.0) -> Path | None:
     """Foto temática com zoom lento: movimento de verdade, nunca cartão sólido."""
     import httpx
 
+    comeco = time.monotonic()
     try:
         resposta = httpx.get(
-            url, timeout=20, follow_redirects=True,
+            url, timeout=max(3.0, min(20.0, teto)), follow_redirects=True,
             headers={"User-Agent": "Pracinha/1.0 (https://pracinha.online; pesquisa independente)"},
         )
     except Exception:
@@ -196,7 +205,7 @@ def foto_em_movimento(url: str, pasta: Path, indice: int, segundos: float) -> Pa
             ),
             "-an", "-c:v", "libx264", "-preset", "faster", "-crf", "20",
             "-threads", "1", str(saida),
-        ], teto=90)
+        ], teto=max(5.0, teto - (time.monotonic() - comeco)))
     except Exception as exc:
         print(f"[coleta] foto temática falhou: {exc}", flush=True)
         return None
@@ -206,13 +215,21 @@ def foto_em_movimento(url: str, pasta: Path, indice: int, segundos: float) -> Pa
 def _cortar_candidato(item: dict, pasta: Path, indice: int, segundos: float, sorte,
                       teto: float = TETO_CANDIDATO_SEG) -> Path | None:
     saida = pasta / f"bruto{indice}.mp4"
+    comeco = time.monotonic()
     try:
         if item.get("fonte") == "archive.org" or item.get("id"):
-            endereco, total = cinema.dados_do_arquivo(item)
+            # metadado conta no teto do candidato: antes eram até 30s de
+            # rede fora da conta, somados ao ffmpeg de cada tentativa
+            endereco, total = cinema.dados_do_arquivo(
+                item, timeout=max(3.0, min(15.0, teto * 0.3)))
             if not total or total < segundos + 10:
                 return None
+            restante = teto - (time.monotonic() - comeco)
+            if restante <= 5:
+                return None
             inicio = sorte.uniform(5.0, max(6.0, total - segundos - 5.0))
-            return cortar_em_vertical(endereco, saida, segundos, inicio, com_som=False, teto=teto)
+            return cortar_em_vertical(endereco, saida, segundos, inicio,
+                                      com_som=False, teto=restante)
         return cortar_em_vertical(item["url"], saida, segundos, 2.0, com_som=False, teto=teto)
     except Exception as exc:
         print(f"[coleta] trecho temático falhou ({item.get('titulo')}): {exc}", flush=True)
@@ -232,31 +249,40 @@ def trecho_de_fundo(
     """Trecho de filme que CASA com o tema do episódio, para texto por cima.
 
     Ordem: catálogo curado primeiro para cinema/brasil (ele é o tema da
-    série) -> material temático de fora (archive.org/Commons pelo assunto
-    do roteiro, pontuado por título/descrição) -> foto temática em
-    movimento -> catálogo fixo só se casar -> catálogo qualquer como
-    último recurso, porque movimento torto ainda ganha de cartão sólido.
+    série, os 5 filmes elegíveis, não só os de nota > 0) -> material
+    temático de fora (archive.org/Commons pelo assunto do roteiro,
+    pontuado por título/descrição) -> foto temática em movimento ->
+    catálogo de novo como último recurso, com reuso permitido: usado
+    persistido não queima o catálogo, porque movimento repetido ainda
+    ganha de cartão sólido e de fila vazia.
+
+    Orçamento: a fase externa não pode comer a cena inteira — uma fatia
+    fica reservada para o catálogo INCE, que entrega. Estourado o teto,
+    devolve None e a cena reaproveita o bruto anterior (ou cartão): o
+    episódio nasce mesmo com fonte lenta.
     """
     import tema
 
+    if teto_seg <= 5:
+        print(f"[coleta] cena {indice}: orçamento do episódio estourado, "
+              "sem coleta nova", flush=True)
+        return None
     sorte = random.Random(semente)
     ja_usados = set(usados or set()) | _USADOS | _usados_persistidos()
-    # deadline da cena: fonte lenta não soma tentativa sobre tentativa até
-    # estourar a espera do bot; estourou, devolve None e a cena reaproveita
-    # o bruto anterior (ou fundo neutro) em vez de segurar o render inteiro
     fim = time.monotonic() + teto_seg
+    # reserva do catálogo: fonte externa lenta não soma tentativa sobre
+    # tentativa até não sobrar tempo para o INCE, que é quem entrega
+    reserva = min(60.0, teto_seg * 0.4)
+    fim_externo = fim - reserva
+    tentados_catalogo: set[str] = set()
 
-    def _restante() -> float:
-        return fim - time.monotonic()
-
-    def _tentar(item: dict) -> Path | None:
-        restante = _restante()
+    def _tentar(item: dict, limite: float,
+                teto_candidato: float = TETO_CANDIDATO_SEG) -> Path | None:
+        restante = limite - time.monotonic()
         if restante <= 5:
-            print(f"[coleta] cena {indice}: teto de {teto_seg:.0f}s estourado, "
-                  "sem novo candidato", flush=True)
             return None
         return _cortar_candidato(item, pasta, indice, segundos, sorte,
-                                 teto=min(TETO_CANDIDATO_SEG, restante))
+                                 teto=min(teto_candidato, restante))
 
     def _catalogo() -> list[dict]:
         try:
@@ -264,31 +290,65 @@ def trecho_de_fundo(
         except Exception:
             return list(cinema.FILMES)
 
+    def _ordem_catalogo(catalogo: list[dict]) -> list[dict]:
+        """Todos os filmes elegíveis: casa+não usado, resto não usado,
+        depois reuso (casa primeiro). Usado nunca exclui o catálogo."""
+        casando = tema.escolher(catalogo, serie, tema_texto, set())
+        ids_casando = {str(f.get("id")) for f in casando}
+        resto = [f for f in catalogo if str(f.get("id")) not in ids_casando]
+        sorte.shuffle(resto)
+        ordem = (
+            [f for f in casando if str(f.get("id")) not in ja_usados]
+            + [f for f in resto if str(f.get("id")) not in ja_usados]
+            + [f for f in casando if str(f.get("id")) in ja_usados]
+            + [f for f in resto if str(f.get("id")) in ja_usados]
+        )
+        vistos: set[str] = set()
+        saida = []
+        for filme in ordem:
+            chave = str(filme.get("id"))
+            if chave not in vistos:
+                vistos.add(chave)
+                saida.append(filme)
+        return saida
+
+    def _tentar_catalogo(catalogo: list[dict]) -> Path | None:
+        for filme in _ordem_catalogo(catalogo):
+            chave = str(filme.get("id") or "")
+            if chave in tentados_catalogo:
+                continue
+            tentados_catalogo.add(chave)
+            saida = _tentar(filme, fim, TETO_CANDIDATO_CATALOGO_SEG)
+            if saida is not None:
+                _registrar_usado(chave)
+                if usados is not None:
+                    usados.add(chave)
+                print(f"[coleta] fundo do catálogo: {filme.get('titulo')}", flush=True)
+                return saida
+            if fim - time.monotonic() <= 5:
+                break
+        return None
+
+    catalogo: list[dict] = []
     # cinema/brasil contam a história daqueles filmes: o catálogo curado
     # é o próprio tema e vem antes de qualquer fonte aberta — busca livre
     # para "Brasil" trazia conselho municipal americano e programa japonês.
-    catalogo: list[dict] = []
-    casando: list[dict] = []
+    # Incondicional: os 5 entram na ordem, nota 0 e já usado inclusive.
     if serie in ("cinema", "brasil"):
         catalogo = _catalogo()
-        casando = tema.escolher(catalogo, serie, tema_texto, ja_usados)
-        for filme in casando[:3]:
-            saida = _tentar(filme)
-            if saida is not None:
-                _registrar_usado(str(filme.get("id") or ""))
-                if usados is not None:
-                    usados.add(str(filme.get("id") or ""))
-                print(f"[coleta] fundo do catálogo: {filme.get('titulo')}", flush=True)
-                return saida
+        saida = _tentar_catalogo(catalogo)
+        if saida is not None:
+            return saida
 
-    # 1) filme/vídeo temático das fontes livres, pelo assunto do roteiro
+    # 1) filme/vídeo temático das fontes livres, pelo assunto do roteiro,
+    # sem passar do fim da fase externa (a reserva é do catálogo)
     candidatos: list[dict] = []
     for termo in tema.termos_de_busca(serie, tema_texto)[:3]:
-        if _restante() <= 5:
+        if fim_externo - time.monotonic() <= 5:
             break
         candidatos.extend(_buscar_tematico(termo))
     for item in tema.escolher(candidatos, serie, tema_texto, ja_usados)[:3]:
-        saida = _tentar(item)
+        saida = _tentar(item, fim_externo)
         if saida is not None:
             chave = str(item.get("id") or item.get("url") or "")
             _registrar_usado(chave)
@@ -297,17 +357,22 @@ def trecho_de_fundo(
             print(f"[coleta] fundo temático: {item.get('titulo')} ({item.get('fonte')})", flush=True)
             return saida
 
-    # 2) foto temática em movimento, antes de qualquer filme aleatório
+    # 2) foto temática em movimento, antes de qualquer filme aleatório,
+    # também dentro da fase externa
     try:
         import material_livre
 
         fotos: list[dict] = []
         for termo in tema.termos_de_busca(serie, tema_texto)[:2]:
+            if fim_externo - time.monotonic() <= 5:
+                break
             fotos.extend(material_livre.buscar_fotos(termo))
         for item in tema.escolher(fotos, serie, tema_texto, ja_usados)[:2]:
-            if _restante() <= 5:
+            restante = fim_externo - time.monotonic()
+            if restante <= 5:
                 break
-            saida = foto_em_movimento(item["url"], pasta, indice, segundos)
+            saida = foto_em_movimento(item["url"], pasta, indice, segundos,
+                                      teto=min(60.0, restante))
             if saida is not None:
                 _registrar_usado(str(item.get("url") or ""))
                 print(f"[coleta] foto temática: {item.get('titulo')}", flush=True)
@@ -315,23 +380,11 @@ def trecho_de_fundo(
     except Exception as exc:
         print(f"[coleta] foto temática indisponível: {exc}", flush=True)
 
-    # 3) catálogo fixo: só entra na frente se casar com o tema
+    # 3) catálogo INCE com a reserva guardada, reuso permitido: é o que
+    # faz o episódio nascer quando a fonte de fora está lenta/fora
     if not catalogo:
         catalogo = _catalogo()
-    if not casando:
-        casando = tema.escolher(catalogo, serie, tema_texto, ja_usados)
-    # cinema/brasil contam a história daqueles filmes: catálogo é o tema;
-    # para eles o `casando` já foi tentado na frente, aqui só sobra o resto.
-    resto = [f for f in catalogo if f not in casando and str(f.get("id")) not in ja_usados]
-    sorte.shuffle(resto)
-    ordem = ([] if serie in ("cinema", "brasil") else casando) + (resto if serie in ("cinema", "brasil") else resto[:2])
-    for filme in ordem[:3]:
-        saida = _tentar(filme)
-        if saida is not None:
-            _registrar_usado(str(filme.get("id") or ""))
-            return saida
-    return None
-
+    return _tentar_catalogo(catalogo)
 
 # --- fotos de capa: primeiro a caixa do dono, depois a dos baixados ---
 

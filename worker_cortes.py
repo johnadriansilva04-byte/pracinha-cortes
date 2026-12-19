@@ -170,8 +170,10 @@ def raiz() -> dict:
 def saude() -> dict:
     # ocupado de verdade: /saude respondia ok renderizando, e o vigia
     # achava o motor livre e derrubava o render no deploy
+    # trabalho vencido não é render vivo: senão o vigia acha o motor
+    # ocupado para sempre e nunca aplica deploy novo
     ocupado = _TRAVA_RENDER.locked() or any(
-        not t.get("pronto") for t in _TRABALHOS.values()
+        not _terminal(t).get("pronto") for t in _TRABALHOS.values()
     )
     return {
         "ok": True,
@@ -292,6 +294,12 @@ def _trabalho_persistido(trabalho_id: str) -> dict | None:
     return estado if isinstance(estado, dict) else None
 
 
+# Deadline do trabalho inteiro, contando a espera na trava de render:
+# sem ele, trabalho atrás de render lento ficava "pronto: False" para
+# sempre e o bot fazia polling até desistir sem erro claro.
+TETO_TRABALHO_SEG = float(os.environ.get("PRACINHA_TETO_TRABALHO_SEG") or 1800)
+
+
 async def _trabalho(trabalho_id: str, texto, dados: dict) -> None:
     """Renderiza em segundo plano: a requisição não segura a conexão aberta.
 
@@ -302,16 +310,46 @@ async def _trabalho(trabalho_id: str, texto, dados: dict) -> None:
         if isinstance(texto, dict):
             print(f"[reel] roteiro: {texto.get('pergunta') or ''} | "
                   f"{str(texto.get('historia') or texto.get('fato') or '')[:160]}", flush=True)
-        resultado = await _renderizar(_montar_reel, texto, dados)
+        resultado = await asyncio.wait_for(
+            _renderizar(_montar_reel, texto, dados), timeout=TETO_TRABALHO_SEG
+        )
         await asyncio.to_thread(_registrar_trabalho, trabalho_id,
                                 {"pronto": True, "ok": True,
                                  "video": resultado["video"], "capa": resultado.get("capa", "")})
         print(f"[reel] pronto: {resultado['video']}", flush=True)
+    except (asyncio.TimeoutError, TimeoutError):
+        erro = f"trabalho estourou o teto de {TETO_TRABALHO_SEG:.0f}s (fila + render)"
+        _anotar("reel", erro)
+        await asyncio.to_thread(_registrar_trabalho, trabalho_id,
+                                {"pronto": True, "ok": False, "erro": erro})
+        print(f"[reel] falhou: {erro}", flush=True)
     except Exception as exc:
         _anotar("reel", exc)
         await asyncio.to_thread(_registrar_trabalho, trabalho_id,
                                 {"pronto": True, "ok": False, "erro": str(exc)[:300]})
         print(f"[reel] falhou: {exc}", flush=True)
+
+
+def _terminal(estado: dict | None) -> dict:
+    """Estado que o bot pode encerrar: pronto sempre que não há render vivo.
+
+    Desconhecido e "pronto: False" vencido (restart no meio, deadline
+    estourado) viram erro terminal — antes voltavam pronto: False e o
+    bot fazia polling eterno esperando um render que não existia mais.
+    Contrato do bot intacto: ele espera pronto e lê ok/video/erro.
+    """
+    if estado is None:
+        return {"pronto": True, "ok": False, "erro": "trabalho desconhecido"}
+    if not estado.get("pronto"):
+        try:
+            quando = datetime.fromisoformat(str(estado.get("quando") or ""))
+            idade = (datetime.now(timezone.utc) - quando).total_seconds()
+        except ValueError:
+            idade = None
+        if idade is not None and idade > TETO_TRABALHO_SEG + 300:
+            return {"pronto": True, "ok": False,
+                    "erro": "trabalho vencido sem concluir (motor reiniciou ou estourou o teto)"}
+    return estado
 
 
 @app.get("/reel/{trabalho_id}")
@@ -326,7 +364,7 @@ async def reel_estado(trabalho_id: str) -> dict:
         estado = await asyncio.to_thread(_trabalho_persistido, trabalho_id)
         if estado is not None:
             _TRABALHOS[trabalho_id] = estado
-    return estado or {"pronto": False, "ok": False, "erro": "trabalho desconhecido"}
+    return _terminal(estado)
 
 
 @app.post("/reel")
