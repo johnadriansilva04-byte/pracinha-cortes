@@ -80,10 +80,15 @@ def montar_reel(texto: dict, pedido: dict, pasta: Path, capa: Path | None = None
     )
     com_musica = pasta / "reel-musica.mp4"
     try:
-        return musica.trilha(arquivo, com_musica, abertura=0.0) or arquivo
+        final = musica.trilha(arquivo, com_musica, abertura=0.0) or arquivo
     except Exception as exc:
         print(f"[editor] trilha não entrou: {exc}", flush=True)
-        return arquivo
+        final = arquivo
+    # roteiro pobre entregava reel de ~20s com a mesma frase duas vezes:
+    # melhor o bot tentar de novo do que publicar vídeo quebrado
+    if video._duracao(final) < 25.0:
+        raise RuntimeError(f"reel saiu com {video._duracao(final):.0f}s: roteiro pobre demais")
+    return final
 
 
 def finalizar_dono(bloco: Path, texto: str, serie: str, capa: Path | None = None) -> Path:

@@ -203,8 +203,14 @@ def _gancho(pronto: dict) -> str:
 
 
 def _sem_cenas_repetidas(cenas: list[tuple[str, str]]) -> list[tuple[str, str]]:
-    """Nenhuma frase falada duas vezes: pergunta que vira fato e dica repetia no áudio."""
+    """Nenhuma frase falada duas vezes: pergunta que vira fato e dica repetia no áudio.
+
+    O gancho é um recorte da frase inteira: a chave normalizada dele é
+    prefixo da chave da cena que repete o mesmo trecho — sem a checagem
+    de prefixo as duas passavam e a entrada era falada duas vezes.
+    """
     vistas: set[str] = set()
+    longas: list[str] = []
     unicas = []
     for rotulo, texto in cenas:
         frases = []
@@ -212,7 +218,13 @@ def _sem_cenas_repetidas(cenas: list[tuple[str, str]]) -> list[tuple[str, str]]:
             chave = re.sub(r"\W+", "", frase.lower())
             if not chave or chave in vistas:
                 continue
+            if any(
+                len(v) >= 20 and (chave.startswith(v) or (len(chave) >= 20 and v.startswith(chave)))
+                for v in longas
+            ):
+                continue
             vistas.add(chave)
+            longas.append(chave)
             frases.append(frase)
         if frases:
             unicas.append((rotulo, " ".join(frases)))
