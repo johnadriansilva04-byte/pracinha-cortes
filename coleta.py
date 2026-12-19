@@ -231,10 +231,11 @@ def trecho_de_fundo(
 
         fotos: list[dict] = []
         for termo in tema.termos_de_busca(serie, tema_texto)[:2]:
-            try:
-                fotos.extend(material_livre.buscar_fotos_commons(termo))
-            except Exception:
-                continue
+            for busca in (material_livre.buscar_fotos_commons, material_livre.buscar_fotos_openverse):
+                try:
+                    fotos.extend(busca(termo))
+                except Exception:
+                    continue
         for item in tema.escolher(fotos, serie, tema_texto, ja_usados)[:3]:
             saida = foto_em_movimento(item["url"], pasta, indice, segundos)
             if saida is not None:

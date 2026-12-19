@@ -1,4 +1,4 @@
-"""Material livre de fora: Wikimedia Commons e NASA, sem chave.
+"""Material livre de fora: Wikimedia Commons, NASA e Openverse, sem chave.
 
 Amplia o catálogo além do archive.org para o vídeo não repetir filme.
 Só material de licença livre/domínio público, com crédito guardado.
@@ -121,6 +121,32 @@ def buscar_fotos_commons(termo: str, limite: int = 8) -> list[dict]:
             "credito": (meta.get("Artist") or {}).get("value", ""),
         })
     return [a for a in achados if a["url"]]
+
+
+def buscar_fotos_openverse(termo: str, limite: int = 8) -> list[dict]:
+    """Fotos CC do Openverse (Flickr, museus etc.), sem chave."""
+    resposta = httpx.get(
+        "https://api.openverse.org/v1/images/",
+        params={"q": termo, "page_size": limite, "license_type": "all"},
+        headers=CABECALHO, timeout=TIMEOUT,
+    )
+    resposta.raise_for_status()
+    achados = []
+    for item in (resposta.json().get("results")) or []:
+        url = item.get("url") or ""
+        if not url.startswith("http"):
+            continue
+        largura, altura = item.get("width") or 0, item.get("height") or 0
+        if largura and altura and min(largura, altura) < 600:
+            continue
+        achados.append({
+            "titulo": item.get("title") or "",
+            "url": url,
+            "fonte": "Openverse",
+            "licenca": item.get("license") or "",
+            "credito": item.get("creator") or item.get("provider") or "",
+        })
+    return achados
 
 
 def buscar(termo: str) -> list[dict]:
