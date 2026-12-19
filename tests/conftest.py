@@ -18,6 +18,9 @@ def sem_servicos_reais(monkeypatch):
         monkeypatch.delenv(nome, raising=False)
     for nome in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "ALL_PROXY", "all_proxy"):
         monkeypatch.delenv(nome, raising=False)
+    # busca de filme por assunto fala com o archive.org: suíte não tem rede
+    monkeypatch.setenv("BUSCA_DESLIGADA", "1")
+    monkeypatch.delenv("PIPER_MODEL", raising=False)
 
 
 @pytest.fixture(autouse=True)

@@ -98,3 +98,22 @@ def test_sem_marcas_a_legenda_ainda_sai():
     assert dialogos
     assert dialogos[0][0] == 0.0
     assert all("\\N" not in corpo or corpo.count("\\N") == 1 for _, _, corpo in dialogos)
+
+
+def test_teto_total_do_falar_sincrono_inclui_o_piper(monkeypatch, tmp_path):
+    """Edge estourou e o piper salvou depois do teto do edge: o total é a
+    soma dos dois, senão o reserva nascia morto pelo relógio."""
+    import asyncio
+    import time
+
+    async def falar_devagar(texto, destino):
+        await asyncio.sleep(0.5)  # edge estourou, piper entregou
+        return True
+
+    monkeypatch.setattr(narracao, "falar", falar_devagar)
+    monkeypatch.setattr(narracao, "TETO_VOZ_SEG", 0.2)
+    monkeypatch.setattr(narracao.voz_local, "disponivel", lambda: True)
+    monkeypatch.setattr(narracao.voz_local, "teto", lambda: 5.0)
+    inicio = time.monotonic()
+    assert narracao.falar_sincrono("texto", tmp_path / "voz.mp3") is True
+    assert time.monotonic() - inicio < 5

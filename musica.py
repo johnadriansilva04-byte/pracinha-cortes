@@ -241,9 +241,26 @@ ALVO_LUFS = -14
 ALVO_TP = -1
 
 
-def _mixagem_final() -> str:
+def _tem_audio(video: Path) -> bool:
+    """O vídeo tem stream de áudio? Sem isso [0:a] não existe e o ffmpeg morre."""
+    try:
+        resultado = subprocess.run(
+            [_ffmpeg(), "-i", str(video)], capture_output=True, text=True, timeout=30
+        )
+    except Exception as exc:
+        print(f"[musica] não deu pra sondar o áudio de {video}: {exc}", flush=True)
+        return False
+    return "Audio:" in resultado.stderr
+
+
+def _mixagem_final(com_voz: bool = True) -> str:
     """Voz em primeiro plano: a cama abaixa sozinha quando a fala entra (ducking)
-    e o conjunto fecha no alvo de loudness, sem clipping."""
+    e o conjunto fecha no alvo de loudness, sem clipping.
+
+    Sem stream de áudio no vídeo não há voz pra ducking: a cama entra
+    sozinha como trilha, no mesmo alvo de loudness."""
+    if not com_voz:
+        return f"[bed]loudnorm=I={ALVO_LUFS}:TP={ALVO_TP}:LRA=11,aresample=44100[a]"
     return (
         "[0:a]asplit=2[voz][sc];"
         "[bed][sc]sidechaincompress=threshold=0.05:ratio=3:attack=20:release=300[duck];"
@@ -259,10 +276,13 @@ def _cama_sintetica(video: Path, destino: Path, total: float) -> Path | None:
     mudo, porque a trilha dependia de faixa baixada e simplesmente não entrava.
     Acorde audível de verdade: perceptível nas pausas e sob a voz sem competir, ducking leve por cima.
     """
+    com_voz = _tem_audio(video)
+    if not com_voz:
+        print("[musica] vídeo sem stream de áudio: cama entra sozinha como trilha", flush=True)
     filtro = (
         "[1:a][2:a][3:a]amix=inputs=3:normalize=0,volume=0.22,lowpass=f=1200,"
         "tremolo=f=0.2:d=0.4,afade=t=in:st=0:d=0.5,"
-        f"afade=t=out:st={max(0.0, total - 1.2):.2f}:d=1.2[bed];" + _mixagem_final()
+        f"afade=t=out:st={max(0.0, total - 1.2):.2f}:d=1.2[bed];" + _mixagem_final(com_voz)
     )
     try:
         subprocess.run(
@@ -298,6 +318,10 @@ def trilha(
     total_video = _duracao(video)
     if total_video <= 1:
         return None
+    if not _tem_audio(video):
+        # sem [0:a] a mixagem com faixa morre no ffmpeg: cama sozinha é a trilha
+        print("[musica] vídeo sem stream de áudio: cama entra sozinha como trilha", flush=True)
+        return _cama_sintetica(video, destino, total_video)
     total = len(listar())
     if total < 40 and (total < 12 or total % 5 == 0):
         try:  # acervo cresce sozinho: cada cinco peças, entra faixa nova

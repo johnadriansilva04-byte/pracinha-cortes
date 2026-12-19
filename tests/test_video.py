@@ -216,3 +216,47 @@ def test_bordao_na_historia_nao_repete_no_fecho():
     cenas = video._sem_cenas_repetidas(video.roteiro(roteiro, bordao="Não queremos dominar ninguém.", serie="maquinas"))
     falas = " ".join(texto for _, texto in cenas)
     assert falas.count("Não queremos dominar ninguém.") == 1
+
+
+def test_mudo_reprova_alto(monkeypatch, tmp_path):
+    """Voz pedida e nenhuma fonte saiu: RuntimeError, nunca episódio mudo ok."""
+    monkeypatch.setattr(video, "_memoria_livre_mb", lambda: 9999)
+
+    async def sem_voz(texto, destino):
+        return False
+
+    monkeypatch.setattr(video, "_voz", sem_voz)
+    with pytest.raises(RuntimeError, match="mudo"):
+        video._gravar_cenas(
+            [("K", "gancho forte do episódio")], tmp_path / "reel.mp4",
+            True, 0, "", "guerra",
+        )
+
+
+def test_fundo_sem_video_nao_mata_o_episodio(monkeypatch, tmp_path):
+    """Fundo sem stream de vídeo/overlay falhando: cartão zoompan e segue."""
+    monkeypatch.setattr(video, "_memoria_livre_mb", lambda: 9999)
+    monkeypatch.setattr(video, "LARGURA", 270)
+    monkeypatch.setattr(video, "ALTURA", 480)
+    monkeypatch.setattr(video, "MINIMO", 4.0)
+    monkeypatch.setattr(video, "CENA_MINIMA", 1.0)
+
+    def fundo_quebrado(pasta, indice, duracao, semente, serie="",
+                       tema_texto="", usados=None, teto_seg=150.0):
+        # arquivo de áudio disfarçado de fundo: não tem stream de vídeo,
+        # o overlay do ffmpeg morre — e o episódio tem que nascer mesmo assim
+        alvo = pasta / f"bruto{indice}.mp4"
+        video._rodar([
+            "-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono", "-t", "2",
+            "-c:a", "aac", str(alvo),
+        ])
+        return alvo
+
+    monkeypatch.setattr(video, "_bruto", fundo_quebrado)
+    destino = tmp_path / "reel.mp4"
+    video._gravar_cenas(
+        [("K", "primeira cena do episódio"), ("K", "segunda cena do episódio")],
+        destino, False, 0, "", "guerra",
+    )
+    assert destino.exists() and destino.stat().st_size > 2000
+    assert video._duracao(destino) >= 3
