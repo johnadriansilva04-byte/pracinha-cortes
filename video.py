@@ -346,7 +346,7 @@ def _clipe_da_foto(pasta: Path, indice: int, duracao: float, link: str,
     dados = resposta.content
     # página de erro salva como .jpg derrubava o ffmpeg por minutos
     tipo = (resposta.headers.get("content-type") or "").split(";")[0].strip().lower()
-    if (resposta.status_code != 200 or not dados or len(dados) < 8_000
+    if (resposta.status_code != 200 or not dados or len(dados) < 8_000 or len(dados) > 60_000_000
             or (tipo and not tipo.startswith("image/"))
             or not (dados[:3] == b"\xff\xd8\xff" or dados[:8] == b"\x89PNG\r\n\x1a\n")):
         return None
