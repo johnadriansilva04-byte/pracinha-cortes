@@ -35,8 +35,11 @@ def ler(cofre: str, objeto: str, tipo: type = dict, padrao=None, timeout: float 
             dados = resposta.json()
             if isinstance(dados, tipo):
                 return dados
-    except Exception:
-        pass
+            print(f"[cofre] {objeto}: tipo inesperado, usando vazio", flush=True)
+        elif resposta.status_code != 404:
+            print(f"[cofre] ler {objeto}: HTTP {resposta.status_code}", flush=True)
+    except Exception as exc:
+        print(f"[cofre] ler {objeto} falhou: {type(exc).__name__} {exc}", flush=True)
     return vazio
 
 
@@ -57,6 +60,9 @@ def gravar(cofre: str, objeto: str, dados, timeout: float = 15) -> bool:
             content=json.dumps(dados, ensure_ascii=False).encode(),
             timeout=timeout,
         )
+        if resposta.status_code >= 300:
+            print(f"[cofre] gravar {objeto}: HTTP {resposta.status_code}", flush=True)
         return resposta.status_code < 300
-    except Exception:
+    except Exception as exc:
+        print(f"[cofre] gravar {objeto} falhou: {type(exc).__name__} {exc}", flush=True)
         return False

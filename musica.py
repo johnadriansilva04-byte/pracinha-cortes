@@ -186,9 +186,10 @@ def repor(quantidade: int = 3) -> int:
             "https://archive.org/advancedsearch.php",
             params={"q": CONSULTA, "fl[]": ["identifier", "title", "date"],
                     "rows": 40, "output": "json"},
-            timeout=60,
+            timeout=15,
         ).json()
-    except Exception:
+    except Exception as exc:
+        print(f"[musica] busca no archive falhou: {exc}", flush=True)
         return 0
     candidatos = [d for d in busca.get("response", {}).get("docs", [])
                   if f"Internet Archive · {d['identifier']}" not in conhecidos]
@@ -199,8 +200,9 @@ def repor(quantidade: int = 3) -> int:
         if novos >= quantidade:
             break
         try:
-            meta = httpx.get(f"https://archive.org/metadata/{doc['identifier']}", timeout=60).json()
-        except Exception:
+            meta = httpx.get(f"https://archive.org/metadata/{doc['identifier']}", timeout=15).json()
+        except Exception as exc:
+            print(f"[musica] metadata {doc.get('identifier')} falhou, próximo: {exc}", flush=True)
             continue
         licenca = ((meta.get("metadata") or {}).get("licenseurl") or "")
         if "publicdomain" not in licenca:

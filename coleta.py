@@ -43,7 +43,7 @@ def duracao(arquivo: Path) -> float:
                 [ffprobe, "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(arquivo)],
                 capture_output=True,
                 text=True,
-                timeout=60,
+                timeout=15,
             )
             return float(resultado.stdout.strip())
         except (ValueError, subprocess.TimeoutExpired):
@@ -514,7 +514,7 @@ def cortar_blocos(bruto: Path, pasta: Path, cortes: int = 10, segundos: float = 
     saida = []
     for indice in range(quantos):
         alvo = pasta / f"{indice + 1:02d}.mp4"
-        _rodar(["-ss", f"{indice * segundos:.2f}", "-i", str(bruto), "-t", f"{segundos:.2f}",
+        _rodar(["ffmpeg", "-y", "-ss", f"{indice * segundos:.2f}", "-i", str(bruto), "-t", f"{segundos:.2f}",
                 "-c", "copy", "-avoid_negative_ts", "make_zero", str(alvo)], teto=180)
         if alvo.exists() and alvo.stat().st_size:
             saida.append(conferir(alvo))
