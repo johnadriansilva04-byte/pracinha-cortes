@@ -200,16 +200,39 @@ def trecho_de_fundo(
 ) -> Path | None:
     """Trecho de filme que CASA com o tema do episódio, para texto por cima.
 
-    Ordem: material temático de fora (archive.org/Commons pelo assunto do
-    roteiro, pontuado por título/descrição) -> foto temática em movimento
-    -> catálogo fixo só se casar (cinema/brasil são sobre aqueles filmes)
-    -> catálogo qualquer como último recurso, porque movimento torto
-    ainda ganha de cartão sólido ocupando metade do vídeo.
+    Ordem: catálogo curado primeiro para cinema/brasil (ele é o tema da
+    série) -> material temático de fora (archive.org/Commons pelo assunto
+    do roteiro, pontuado por título/descrição) -> foto temática em
+    movimento -> catálogo fixo só se casar -> catálogo qualquer como
+    último recurso, porque movimento torto ainda ganha de cartão sólido.
     """
     import tema
 
     sorte = random.Random(semente)
     ja_usados = set(usados or set()) | _USADOS | _usados_persistidos()
+
+    def _catalogo() -> list[dict]:
+        try:
+            return cinema.filmes(serie or "cinema") or list(cinema.FILMES)
+        except Exception:
+            return list(cinema.FILMES)
+
+    # cinema/brasil contam a história daqueles filmes: o catálogo curado
+    # é o próprio tema e vem antes de qualquer fonte aberta — busca livre
+    # para "Brasil" trazia conselho municipal americano e programa japonês.
+    catalogo: list[dict] = []
+    casando: list[dict] = []
+    if serie in ("cinema", "brasil"):
+        catalogo = _catalogo()
+        casando = tema.escolher(catalogo, serie, tema_texto, ja_usados)
+        for filme in casando[:4]:
+            saida = _cortar_candidato(filme, pasta, indice, segundos, sorte)
+            if saida is not None:
+                _registrar_usado(str(filme.get("id") or ""))
+                if usados is not None:
+                    usados.add(str(filme.get("id") or ""))
+                print(f"[coleta] fundo do catálogo: {filme.get('titulo')}", flush=True)
+                return saida
 
     # 1) filme/vídeo temático das fontes livres, pelo assunto do roteiro
     candidatos: list[dict] = []
@@ -246,15 +269,15 @@ def trecho_de_fundo(
         print(f"[coleta] foto temática indisponível: {exc}", flush=True)
 
     # 3) catálogo fixo: só entra na frente se casar com o tema
-    try:
-        catalogo = cinema.filmes(serie or "cinema") or list(cinema.FILMES)
-    except Exception:
-        catalogo = list(cinema.FILMES)
-    casando = tema.escolher(catalogo, serie, tema_texto, ja_usados)
-    # cinema/brasil contam a história daqueles filmes: catálogo é o tema
+    if not catalogo:
+        catalogo = _catalogo()
+    if not casando:
+        casando = tema.escolher(catalogo, serie, tema_texto, ja_usados)
+    # cinema/brasil contam a história daqueles filmes: catálogo é o tema;
+    # para eles o `casando` já foi tentado na frente, aqui só sobra o resto.
     resto = [f for f in catalogo if f not in casando and str(f.get("id")) not in ja_usados]
     sorte.shuffle(resto)
-    ordem = casando + (resto if serie in ("cinema", "brasil") else resto[:2])
+    ordem = ([] if serie in ("cinema", "brasil") else casando) + (resto if serie in ("cinema", "brasil") else resto[:2])
     for filme in ordem[:4]:
         saida = _cortar_candidato(filme, pasta, indice, segundos, sorte)
         if saida is not None:
