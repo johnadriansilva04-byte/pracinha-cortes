@@ -460,6 +460,11 @@ def ler_marcas(voz: Path) -> list[dict]:
         return []
 
 
+# Teto da voz: hang do edge-tts vira falha rápida (corte sem narração ou
+# reel mudo), nunca trava eterna segurando a trava de render.
+TETO_VOZ_SEG = 120.0
+
+
 async def falar(texto: str, destino: Path) -> bool:
     try:
         with tempfile.TemporaryDirectory() as pasta:
@@ -482,11 +487,11 @@ def falar_sincrono(texto: str, destino: Path) -> bool:
     import concurrent.futures
 
     async def _com_teto() -> bool:
-        return await asyncio.wait_for(falar(texto, destino), timeout=240)
+        return await asyncio.wait_for(falar(texto, destino), timeout=TETO_VOZ_SEG)
 
     pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
     try:
-        return bool(pool.submit(asyncio.run, _com_teto()).result(timeout=300))
+        return bool(pool.submit(asyncio.run, _com_teto()).result(timeout=TETO_VOZ_SEG + 30))
     except Exception:
         return False
     finally:

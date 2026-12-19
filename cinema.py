@@ -248,9 +248,9 @@ def arquivo(filme: dict) -> str:
     raise RuntimeError(f"o acervo não tem mp4 para {filme['id']}")
 
 
-def dados_do_arquivo(filme: dict) -> tuple[str, float]:
+def dados_do_arquivo(filme: dict, timeout: float = 30.0) -> tuple[str, float]:
     """URL do mp4 e duração em segundos, sem baixar o filme inteiro."""
-    with httpx.Client(timeout=30) as http:
+    with httpx.Client(timeout=timeout) as http:
         meta = http.get(f"{ACERVO}/metadata/{filme['id']}").json()
     for item in meta.get("files") or []:
         nome = item.get("name") or ""
