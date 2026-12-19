@@ -126,6 +126,21 @@ def _usados_persistidos() -> set[str]:
         return set()
 
 
+def _banidos() -> set[str]:
+    """Material banido pelo dono (reset 2026-12-19): já gasto não baixa
+    nem reusa de novo, catálogo INCE incluso. Lista permanente no cofre,
+    separada de filmes-usados (que gira e esquece)."""
+    try:
+        import posts
+
+        dados = posts._ler_de("material-banido.json", Path("material-banido.json"))
+        if isinstance(dados, dict):
+            return {str(i) for i in dados.get("ids") or []}
+        return {str(i.get("id")) for i in dados if isinstance(i, dict) and i.get("id")}
+    except Exception:
+        return set()
+
+
 def _registrar_usado(chave: str) -> None:
     if not chave:
         return
@@ -268,7 +283,8 @@ def trecho_de_fundo(
               "sem coleta nova", flush=True)
         return None
     sorte = random.Random(semente)
-    ja_usados = set(usados or set()) | _USADOS | _usados_persistidos()
+    banidos = _banidos()
+    ja_usados = set(usados or set()) | _USADOS | _usados_persistidos() | banidos
     fim = time.monotonic() + teto_seg
     # reserva do catálogo: fonte externa lenta não soma tentativa sobre
     # tentativa até não sobrar tempo para o INCE, que é quem entrega
@@ -292,7 +308,9 @@ def trecho_de_fundo(
 
     def _ordem_catalogo(catalogo: list[dict]) -> list[dict]:
         """Todos os filmes elegíveis: casa+não usado, resto não usado,
-        depois reuso (casa primeiro). Usado nunca exclui o catálogo."""
+        depois reuso (casa primeiro). Banido pelo dono sai de vez:
+        nem reuso, nem catálogo INCE ressuscita material gasto."""
+        catalogo = [f for f in catalogo if str(f.get("id")) not in banidos]
         casando = tema.escolher(catalogo, serie, tema_texto, set())
         ids_casando = {str(f.get("id")) for f in casando}
         resto = [f for f in catalogo if str(f.get("id")) not in ids_casando]
