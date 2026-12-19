@@ -177,7 +177,7 @@ def foto_em_movimento(url: str, pasta: Path, indice: int, segundos: float) -> Pa
     tipo = (resposta.headers.get("content-type") or "").split(";")[0].strip().lower()
     if tipo and not tipo.startswith("image/"):
         return None
-    if not (8_000 <= len(dados) <= 30_000_000):
+    if not (8_000 <= len(dados) <= 60_000_000):
         return None
     if not (dados[:3] == b"\xff\xd8\xff" or dados[:8] == b"\x89PNG\r\n\x1a\n"):
         return None
