@@ -79,8 +79,8 @@ def test_montagem_nao_prepende_capa(monkeypatch, tmp_path):
 
 
 def test_cena_sem_filme_e_fundo_neutro_nao_arte():
-    a = video._cena("Guerra", "O que o filme mostra?", "Pracinha", 0, 1)
-    b = video._cena("Guerra", "O que o filme mostra?", "Pracinha", 0, 99)
+    a = video._cena("Guerra", "O que o filme mostra?", 0, 0, True)
+    b = video._cena("Guerra", "O que o filme mostra?", 0, 99, True)
     assert a == b  # semente não inventa arte nova
 
 

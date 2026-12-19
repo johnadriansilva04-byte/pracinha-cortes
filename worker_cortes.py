@@ -15,6 +15,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
 from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
@@ -22,6 +23,7 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
 
 import cinema
+import cofre
 import coleta
 import cortes
 import editor
@@ -138,10 +140,25 @@ def _processar(pedido: dict) -> dict:
     return {"ok": True, "corte": pedido["id"], "episodio": episodio, "video": url, "capa": capa_url}
 
 
+# Deadline total do render: menor que os 30 min que o bot espera, para o
+# erro chegar claro e a trava soltar — antes um render lento/travado
+# enfileirava todos os próximos atrás dele e a esteira morria em silêncio.
+TETO_RENDER_SEG = float(os.environ.get("PRACINHA_TETO_RENDER_SEG") or 1500)
+
+
 async def _renderizar(funcao, *argumentos):
-    """Um render por vez, venha ele de qual motor vier."""
+    """Um render por vez, venha ele de qual motor vier — com teto total."""
     async with _TRAVA_RENDER:
-        return await asyncio.to_thread(funcao, *argumentos)
+        try:
+            return await asyncio.wait_for(
+                asyncio.to_thread(funcao, *argumentos), timeout=TETO_RENDER_SEG
+            )
+        except (asyncio.TimeoutError, TimeoutError) as exc:
+            # a thread órfã termina sozinha pelos tetos internos (voz,
+            # candidato, cena); a trava solta já para o próximo trabalho
+            raise RuntimeError(
+                f"render estourou o teto de {TETO_RENDER_SEG:.0f}s e foi abandonado"
+            ) from exc
 
 
 @app.get("/")
@@ -246,6 +263,34 @@ def _montar_reel(texto: dict, pedido: dict) -> dict:
 
 _TRABALHOS: dict[str, dict] = {}
 
+# Render órfão: _TRABALHOS é memória e some no restart; se o render passar
+# da espera do bot, a URL se perdia. O estado mínimo mora no cofre (bucket
+# docs, padrão do repo) e /reel/{id} reconsulta lá. Sem nuvem, segue memória.
+_COFRE_TRABALHOS, _OBJETO_TRABALHOS = "docs", "trabalhos-reel.json"
+_TRAVA_PERSISTIR = threading.Lock()  # ler-alterar-gravar sem um apagar o outro
+
+
+def _registrar_trabalho(trabalho_id: str, estado: dict) -> None:
+    """Grava na memória e persiste no cofre (últimos 50). Nunca levanta."""
+    estado = {**estado, "quando": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+    _TRABALHOS[trabalho_id] = estado
+    try:
+        with _TRAVA_PERSISTIR:
+            salvos = cofre.ler(_COFRE_TRABALHOS, _OBJETO_TRABALHOS, dict)
+            salvos.pop(trabalho_id, None)
+            salvos[trabalho_id] = estado
+            cofre.gravar(_COFRE_TRABALHOS, _OBJETO_TRABALHOS, dict(list(salvos.items())[-50:]))
+    except Exception as exc:
+        print(f"[reel] trabalho não persistiu no cofre: {exc}", flush=True)
+
+
+def _trabalho_persistido(trabalho_id: str) -> dict | None:
+    try:
+        estado = cofre.ler(_COFRE_TRABALHOS, _OBJETO_TRABALHOS, dict).get(trabalho_id)
+    except Exception:
+        return None
+    return estado if isinstance(estado, dict) else None
+
 
 async def _trabalho(trabalho_id: str, texto, dados: dict) -> None:
     """Renderiza em segundo plano: a requisição não segura a conexão aberta.
@@ -258,19 +303,30 @@ async def _trabalho(trabalho_id: str, texto, dados: dict) -> None:
             print(f"[reel] roteiro: {texto.get('pergunta') or ''} | "
                   f"{str(texto.get('historia') or texto.get('fato') or '')[:160]}", flush=True)
         resultado = await _renderizar(_montar_reel, texto, dados)
-        _TRABALHOS[trabalho_id] = {"pronto": True, "ok": True,
-                                   "video": resultado["video"], "capa": resultado.get("capa", "")}
+        await asyncio.to_thread(_registrar_trabalho, trabalho_id,
+                                {"pronto": True, "ok": True,
+                                 "video": resultado["video"], "capa": resultado.get("capa", "")})
         print(f"[reel] pronto: {resultado['video']}", flush=True)
     except Exception as exc:
         _anotar("reel", exc)
-        _TRABALHOS[trabalho_id] = {"pronto": True, "ok": False, "erro": str(exc)[:300]}
+        await asyncio.to_thread(_registrar_trabalho, trabalho_id,
+                                {"pronto": True, "ok": False, "erro": str(exc)[:300]})
         print(f"[reel] falhou: {exc}", flush=True)
 
 
 @app.get("/reel/{trabalho_id}")
 async def reel_estado(trabalho_id: str) -> dict:
-    """O bot pergunta aqui, rapidinho, se o vídeo já nasceu."""
-    return _TRABALHOS.get(trabalho_id) or {"pronto": False, "ok": False, "erro": "trabalho desconhecido"}
+    """O bot pergunta aqui, rapidinho, se o vídeo já nasceu.
+
+    Memória primeiro; depois do restart (ou da espera estourada), o cofre
+    ainda sabe o estado — a URL do render órfão não se perde mais.
+    """
+    estado = _TRABALHOS.get(trabalho_id)
+    if estado is None:
+        estado = await asyncio.to_thread(_trabalho_persistido, trabalho_id)
+        if estado is not None:
+            _TRABALHOS[trabalho_id] = estado
+    return estado or {"pronto": False, "ok": False, "erro": "trabalho desconhecido"}
 
 
 @app.post("/reel")
@@ -288,7 +344,7 @@ async def reel(request: Request) -> dict:
         import uuid
 
         trabalho_id = uuid.uuid4().hex[:16]
-        _TRABALHOS[trabalho_id] = {"pronto": False}
+        await asyncio.to_thread(_registrar_trabalho, trabalho_id, {"pronto": False})
         asyncio.create_task(_trabalho(trabalho_id, texto, dados))
         return {"ok": True, "trabalho": trabalho_id}
     try:

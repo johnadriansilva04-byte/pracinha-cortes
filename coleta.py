@@ -9,17 +9,23 @@ e confere (arquivo no disco, duração maior que zero).
 import random
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import baixar
 import cinema
 
 LARGURA, ALTURA = 720, 1280
+# Candidato remoto (archive/Wikimedia) não pode segurar a cena: antes cada
+# tentativa tinha 600s e uma cena somava 4 temáticos + 3 fotos + 4 catálogo,
+# estourando os 30 min que o bot espera com a trava de render presa.
+TETO_CANDIDATO_SEG = 75.0
+TETO_CENA_SEG = 150.0
 
 
-def _rodar(comando: list[str]) -> None:
+def _rodar(comando: list[str], teto: float = 600) -> None:
     try:
-        resultado = subprocess.run(comando, capture_output=True, text=True, timeout=600)
+        resultado = subprocess.run(comando, capture_output=True, text=True, timeout=teto)
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError("ffmpeg demorou demais e foi interrompido") from exc
     if resultado.returncode != 0:
@@ -55,6 +61,7 @@ def cortar_em_vertical(
     segundos: float = 45,
     inicio: float | None = None,
     com_som: bool = True,
+    teto: float = 600,
 ) -> Path:
     """Tira um pedaço do material existente e entrega em 9:16, sem editar."""
     if inicio is None:
@@ -66,13 +73,17 @@ def cortar_em_vertical(
         f"scale={LARGURA}:{ALTURA}:force_original_aspect_ratio=increase,"
         f"crop={LARGURA}:{ALTURA},fps=30,format=yuv420p"
     )
+    # fonte remota que para de responder morre em 15s de silêncio de rede,
+    # sem esperar o teto inteiro do processo
+    rede = ["-rw_timeout", "15000000"] if str(origem).startswith("http") else []
     _rodar(
         [
-            "ffmpeg", "-y", "-ss", f"{inicio:.1f}", "-i", str(origem), "-t", str(segundos),
+            "ffmpeg", "-y", *rede, "-ss", f"{inicio:.1f}", "-i", str(origem), "-t", str(segundos),
             "-vf", filtro, "-c:v", "libx264", "-preset", "veryfast", "-crf", "26",
             * (["-c:a", "aac", "-b:a", "96k"] if com_som else ["-an"]),
             "-movflags", "+faststart", str(destino),
-        ]
+        ],
+        teto=teto,
     )
     return conferir(destino)
 
@@ -82,7 +93,7 @@ def corte_do_filme(filme: dict, pasta: Path, segundos: int) -> Path:
     url_filme, total = cinema.dados_do_arquivo(filme)
     inicio = max(5.0, total * 0.35) if total > segundos + 5 else None
     try:
-        return cortar_em_vertical(url_filme, pasta / "corte.mp4", segundos, inicio)
+        return cortar_em_vertical(url_filme, pasta / "corte.mp4", segundos, inicio, teto=120)
     except RuntimeError:
         origem = pasta / "filme.mp4"
         cinema.baixar(filme, origem)
@@ -132,12 +143,17 @@ def _buscar_tematico(termo: str) -> list[dict]:
         return _CACHE_BUSCA[termo]
     import material_livre
 
+    # fallback rápido: archive rendeu, não espera o Commons (e vice-versa);
+    # somar as duas esperas travava a cena quando uma fonte pendurava
     achados: list[dict] = []
     for fonte in (material_livre.buscar_archive, material_livre.buscar_commons):
         try:
-            achados.extend(fonte(termo))
+            achados = fonte(termo)
         except Exception as exc:
             print(f"[coleta] busca temática falhou ({fonte.__name__} {termo}): {exc}", flush=True)
+            continue
+        if achados:
+            break
     _CACHE_BUSCA[termo] = achados
     return achados
 
@@ -147,7 +163,10 @@ def foto_em_movimento(url: str, pasta: Path, indice: int, segundos: float) -> Pa
     import httpx
 
     try:
-        resposta = httpx.get(url, timeout=60, follow_redirects=True)
+        resposta = httpx.get(
+            url, timeout=20, follow_redirects=True,
+            headers={"User-Agent": "Pracinha/1.0 (https://pracinha.online; pesquisa independente)"},
+        )
     except Exception:
         return None
     dados = resposta.content
@@ -177,14 +196,15 @@ def foto_em_movimento(url: str, pasta: Path, indice: int, segundos: float) -> Pa
             ),
             "-an", "-c:v", "libx264", "-preset", "faster", "-crf", "20",
             "-threads", "1", str(saida),
-        ])
+        ], teto=90)
     except Exception as exc:
         print(f"[coleta] foto temática falhou: {exc}", flush=True)
         return None
     return saida if saida.exists() and saida.stat().st_size else None
 
 
-def _cortar_candidato(item: dict, pasta: Path, indice: int, segundos: float, sorte) -> Path | None:
+def _cortar_candidato(item: dict, pasta: Path, indice: int, segundos: float, sorte,
+                      teto: float = TETO_CANDIDATO_SEG) -> Path | None:
     saida = pasta / f"bruto{indice}.mp4"
     try:
         if item.get("fonte") == "archive.org" or item.get("id"):
@@ -192,8 +212,8 @@ def _cortar_candidato(item: dict, pasta: Path, indice: int, segundos: float, sor
             if not total or total < segundos + 10:
                 return None
             inicio = sorte.uniform(5.0, max(6.0, total - segundos - 5.0))
-            return cortar_em_vertical(endereco, saida, segundos, inicio, com_som=False)
-        return cortar_em_vertical(item["url"], saida, segundos, 2.0, com_som=False)
+            return cortar_em_vertical(endereco, saida, segundos, inicio, com_som=False, teto=teto)
+        return cortar_em_vertical(item["url"], saida, segundos, 2.0, com_som=False, teto=teto)
     except Exception as exc:
         print(f"[coleta] trecho temático falhou ({item.get('titulo')}): {exc}", flush=True)
         return None
@@ -207,6 +227,7 @@ def trecho_de_fundo(
     serie: str = "",
     tema_texto: str = "",
     usados: set[str] | None = None,
+    teto_seg: float = TETO_CENA_SEG,
 ) -> Path | None:
     """Trecho de filme que CASA com o tema do episódio, para texto por cima.
 
@@ -220,6 +241,22 @@ def trecho_de_fundo(
 
     sorte = random.Random(semente)
     ja_usados = set(usados or set()) | _USADOS | _usados_persistidos()
+    # deadline da cena: fonte lenta não soma tentativa sobre tentativa até
+    # estourar a espera do bot; estourou, devolve None e a cena reaproveita
+    # o bruto anterior (ou fundo neutro) em vez de segurar o render inteiro
+    fim = time.monotonic() + teto_seg
+
+    def _restante() -> float:
+        return fim - time.monotonic()
+
+    def _tentar(item: dict) -> Path | None:
+        restante = _restante()
+        if restante <= 5:
+            print(f"[coleta] cena {indice}: teto de {teto_seg:.0f}s estourado, "
+                  "sem novo candidato", flush=True)
+            return None
+        return _cortar_candidato(item, pasta, indice, segundos, sorte,
+                                 teto=min(TETO_CANDIDATO_SEG, restante))
 
     def _catalogo() -> list[dict]:
         try:
@@ -235,8 +272,8 @@ def trecho_de_fundo(
     if serie in ("cinema", "brasil"):
         catalogo = _catalogo()
         casando = tema.escolher(catalogo, serie, tema_texto, ja_usados)
-        for filme in casando[:4]:
-            saida = _cortar_candidato(filme, pasta, indice, segundos, sorte)
+        for filme in casando[:3]:
+            saida = _tentar(filme)
             if saida is not None:
                 _registrar_usado(str(filme.get("id") or ""))
                 if usados is not None:
@@ -247,9 +284,11 @@ def trecho_de_fundo(
     # 1) filme/vídeo temático das fontes livres, pelo assunto do roteiro
     candidatos: list[dict] = []
     for termo in tema.termos_de_busca(serie, tema_texto)[:3]:
+        if _restante() <= 5:
+            break
         candidatos.extend(_buscar_tematico(termo))
-    for item in tema.escolher(candidatos, serie, tema_texto, ja_usados)[:4]:
-        saida = _cortar_candidato(item, pasta, indice, segundos, sorte)
+    for item in tema.escolher(candidatos, serie, tema_texto, ja_usados)[:3]:
+        saida = _tentar(item)
         if saida is not None:
             chave = str(item.get("id") or item.get("url") or "")
             _registrar_usado(chave)
@@ -264,12 +303,10 @@ def trecho_de_fundo(
 
         fotos: list[dict] = []
         for termo in tema.termos_de_busca(serie, tema_texto)[:2]:
-            for busca in (material_livre.buscar_fotos_commons, material_livre.buscar_fotos_openverse):
-                try:
-                    fotos.extend(busca(termo))
-                except Exception:
-                    continue
-        for item in tema.escolher(fotos, serie, tema_texto, ja_usados)[:3]:
+            fotos.extend(material_livre.buscar_fotos(termo))
+        for item in tema.escolher(fotos, serie, tema_texto, ja_usados)[:2]:
+            if _restante() <= 5:
+                break
             saida = foto_em_movimento(item["url"], pasta, indice, segundos)
             if saida is not None:
                 _registrar_usado(str(item.get("url") or ""))
@@ -288,8 +325,8 @@ def trecho_de_fundo(
     resto = [f for f in catalogo if f not in casando and str(f.get("id")) not in ja_usados]
     sorte.shuffle(resto)
     ordem = ([] if serie in ("cinema", "brasil") else casando) + (resto if serie in ("cinema", "brasil") else resto[:2])
-    for filme in ordem[:4]:
-        saida = _cortar_candidato(filme, pasta, indice, segundos, sorte)
+    for filme in ordem[:3]:
+        saida = _tentar(filme)
         if saida is not None:
             _registrar_usado(str(filme.get("id") or ""))
             return saida
@@ -370,7 +407,8 @@ def extrair_foto_boa(video: Path, pasta: Path, serie: str = "") -> Path | None:
                     "-frames:v", "1", "-vf",
                     f"scale={LARGURA}:{ALTURA}:force_original_aspect_ratio=increase,crop={LARGURA}:{ALTURA}",
                     "-q:v", "3", str(quadro),
-                ]
+                ],
+                teto=45,
             )
         except RuntimeError:
             continue
@@ -424,7 +462,7 @@ def cortar_blocos(bruto: Path, pasta: Path, cortes: int = 10, segundos: float = 
     for indice in range(quantos):
         alvo = pasta / f"{indice + 1:02d}.mp4"
         _rodar(["-ss", f"{indice * segundos:.2f}", "-i", str(bruto), "-t", f"{segundos:.2f}",
-                "-c", "copy", "-avoid_negative_ts", "make_zero", str(alvo)])
+                "-c", "copy", "-avoid_negative_ts", "make_zero", str(alvo)], teto=180)
         if alvo.exists() and alvo.stat().st_size:
             saida.append(conferir(alvo))
     return saida

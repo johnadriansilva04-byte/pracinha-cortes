@@ -6,8 +6,10 @@ Só material de licença livre/domínio público, com crédito guardado.
 
 import httpx
 
-TIMEOUT = 30.0
-CABECALHO = {"User-Agent": "Pracinha/1.0 (pesquisa; contato pelo site)"}
+# fonte instável não pode segurar a cena: teto curto por item e
+# user-agent identificável (política de robô do Wikimedia pede contato)
+TIMEOUT = 10.0
+CABECALHO = {"User-Agent": "Pracinha/1.0 (https://pracinha.online; pesquisa independente)"}
 
 
 def buscar_commons(termo: str, limite: int = 8) -> list[dict]:
@@ -149,12 +151,28 @@ def buscar_fotos_openverse(termo: str, limite: int = 8) -> list[dict]:
     return achados
 
 
-def buscar(termo: str) -> list[dict]:
-    """Commons primeiro, NASA depois; falha de uma fonte não derruba a outra."""
-    achados: list[dict] = []
-    for fonte in (buscar_commons, buscar_nasa):
+def _primeira_que_render(fontes, termo: str) -> list[dict]:
+    """Fallback rápido: a próxima fonte só entra se a anterior falhar/vier vazia.
+
+    Esperar todas as fontes em sequência somava timeout sobre timeout e a
+    cena caía em cartão sólido; quem rendeu primeiro já alimenta a escolha.
+    """
+    for fonte in fontes:
         try:
-            achados.extend(fonte(termo))
+            achados = fonte(termo)
         except Exception as exc:
             print(f"[material] fonte falhou ({fonte.__name__}): {exc}", flush=True)
-    return achados
+            continue
+        if achados:
+            return achados
+    return []
+
+
+def buscar(termo: str) -> list[dict]:
+    """Commons primeiro, NASA de reserva; falha de uma não derruba a outra."""
+    return _primeira_que_render((buscar_commons, buscar_nasa), termo)
+
+
+def buscar_fotos(termo: str) -> list[dict]:
+    """Foto temática: Commons primeiro, Openverse de reserva, sem somar espera."""
+    return _primeira_que_render((buscar_fotos_commons, buscar_fotos_openverse), termo)

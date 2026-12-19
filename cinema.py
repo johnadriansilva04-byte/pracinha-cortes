@@ -262,10 +262,17 @@ def dados_do_arquivo(filme: dict) -> tuple[str, float]:
 
 def baixar(filme: dict, destino: Path) -> Path:
     destino.parent.mkdir(parents=True, exist_ok=True)
-    with httpx.stream("GET", arquivo(filme), timeout=300, follow_redirects=True) as resposta:
+    # timeout do httpx é por leitura: gotejamento lento segurava o render
+    # sem teto total; aqui o download inteiro tem deadline
+    import time
+
+    fim = time.monotonic() + 240
+    with httpx.stream("GET", arquivo(filme), timeout=60, follow_redirects=True) as resposta:
         resposta.raise_for_status()
         with destino.open("wb") as saida:
             for pedaco in resposta.iter_bytes(1 << 20):
+                if time.monotonic() > fim:
+                    raise RuntimeError("download do filme estourou o teto de 240s")
                 saida.write(pedaco)
     return destino
 

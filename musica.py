@@ -109,7 +109,10 @@ def _ffmpeg() -> str:
 def _duracao(arquivo: Path) -> float:
     import re
 
-    saida = subprocess.run([_ffmpeg(), "-i", str(arquivo)], capture_output=True, text=True)
+    try:
+        saida = subprocess.run([_ffmpeg(), "-i", str(arquivo)], capture_output=True, text=True, timeout=30)
+    except Exception:
+        return 0.0
     achado = re.search(r"Duration: (\d+):(\d+):(\d+\.\d+)", saida.stderr)
     if not achado:
         return 0.0
