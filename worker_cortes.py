@@ -254,6 +254,9 @@ async def _trabalho(trabalho_id: str, texto, dados: dict) -> None:
     perdia no meio. Agora o bot pergunta de tempos em tempos se ficou pronto.
     """
     try:
+        if isinstance(texto, dict):
+            print(f"[reel] roteiro: {texto.get('pergunta') or ''} | "
+                  f"{str(texto.get('historia') or texto.get('fato') or '')[:160]}", flush=True)
         resultado = await _renderizar(_montar_reel, texto, dados)
         _TRABALHOS[trabalho_id] = {"pronto": True, "ok": True,
                                    "video": resultado["video"], "capa": resultado.get("capa", "")}
