@@ -46,8 +46,10 @@ def test_roteiro_comeca_pelo_gancho_e_fecha_pedindo_resposta():
     textos = [texto for _, texto in cenas]
     assert ROTEIRO["fato"] in textos
     assert ROTEIRO["dica"] in textos
-    assert "sim ou não" in cenas[-2][1]
-    assert cenas[-1][0] == "Próxima edição"
+    # fecho específico do episódio, sem frase pronta repetida em toda série
+    assert "sim ou não" not in " ".join(textos)
+    assert cenas[-1][0] == "Sua vez"
+    assert ROTEIRO["pergunta"] in cenas[-1][1]
 
 
 def test_gancho_prefere_frase_com_numero():
@@ -72,11 +74,13 @@ def test_ultimo_episodio_chama_quem_quer_aprender_a_fazer_serie():
     assert "comenta QUERO" in cenas[-1][1]
 
 
-def test_fecho_de_votacao_varia_a_cada_edicao():
-    import series
-
-    fechos = {series.pedido_de_voto(e) for e in range(1, len(series.PEDIDOS_DE_VOTO) + 1)}
-    assert len(fechos) > 1
+def test_fecho_sem_frase_pronta_e_um_cta_so():
+    cenas = video.roteiro(ROTEIRO, serie="questao", bordao="Quem responde não cai.")
+    fecho = cenas[-1][1]
+    assert "sim ou não" not in fecho
+    assert "Você sabia que isso ainda pesa hoje" not in fecho
+    assert fecho.count("Comenta a palavra") == 1
+    assert ROTEIRO["pergunta"] in fecho
 
 
 def test_frase_longa_nao_termina_em_palavra_cortada():

@@ -241,7 +241,7 @@ def _mixagem_final() -> str:
     e o conjunto fecha no alvo de loudness, sem clipping."""
     return (
         "[0:a]asplit=2[voz][sc];"
-        "[bed][sc]sidechaincompress=threshold=0.02:ratio=8:attack=20:release=300[duck];"
+        "[bed][sc]sidechaincompress=threshold=0.05:ratio=3:attack=20:release=300[duck];"
         f"[voz][duck]amix=inputs=2:duration=first:normalize=0,"
         f"loudnorm=I={ALVO_LUFS}:TP={ALVO_TP}:LRA=11,aresample=44100[a]"
     )
@@ -252,10 +252,10 @@ def _cama_sintetica(video: Path, destino: Path, total: float) -> Path | None:
 
     Era o defeito ouvido: abertura muda, pausas mudas entre frases e fim
     mudo, porque a trilha dependia de faixa baixada e simplesmente não entrava.
-    Acorde grave discreto, bem abaixo da voz, com ducking por cima.
+    Acorde audível de verdade: perceptível nas pausas e sob a voz sem competir, ducking leve por cima.
     """
     filtro = (
-        "[1:a][2:a][3:a]amix=inputs=3:normalize=0,volume=0.05,lowpass=f=800,"
+        "[1:a][2:a][3:a]amix=inputs=3:normalize=0,volume=0.22,lowpass=f=1200,"
         "tremolo=f=0.2:d=0.4,afade=t=in:st=0:d=0.5,"
         f"afade=t=out:st={max(0.0, total - 1.2):.2f}:d=1.2[bed];" + _mixagem_final()
     )

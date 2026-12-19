@@ -131,7 +131,7 @@ def _processar(pedido: dict) -> dict:
     cortes.concluir(
         pedido["id"],
         url,
-        cinema.legenda(filme, episodio, series.dados(serie)["cta"], fio, series.pedido_de_voto(episodio)),
+        cinema.legenda(filme, episodio, series.dados(serie)["cta"], fio),
         capa=capa_url,
     )
     cinema.marcar_episodio(episodio, serie)

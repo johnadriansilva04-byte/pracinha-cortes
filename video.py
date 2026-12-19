@@ -130,7 +130,6 @@ def montar_replica(dados: dict, destino: Path, voz: bool = True, estilo: int = 0
         ("O documento", dados.get("fato") or ""),
         ("A fonte", dados.get("fonte") or ""),
         ("Sua vez", dados.get("convite") or ""),
-        ("Próxima edição", series.pedido_de_voto(edicao)),
     ]
     return _gravar_cenas(cenas, destino, voz, estilo, series.bordao("replica"), "replica")
 
@@ -261,10 +260,17 @@ def roteiro(
             ("O que muda pra você", _curto(dica or pergunta, 160)),
             ("Na prática", _curto(dica, 160)),
         ]
-    cenas += [
-        ("Sua vez", _curto(f"{bordao} Responde aqui embaixo: sim ou não?".strip(), 90)),
-        ("Fim da temporada" if final else "Próxima edição", series.pedido_de_voto(edicao, final)),
-    ]
+    # fecho do episódio, sem frase pronta: bordão + pergunta específica
+    # do roteiro + um CTA só (a palavra da série). Nada de "sim ou não"
+    # repetido em toda série, nem segundo pedido de voto empilhado.
+    if final:
+        cenas += [("Fim da temporada", series.PEDIDO_FINAL)]
+    else:
+        cta = ""
+        if serie in series.SERIES:
+            cta = series.dados(serie).get("cta") or ""
+        fecho = " ".join(p for p in (bordao, pergunta, cta) if p)
+        cenas += [("Sua vez", _curto(fecho, 220))]
     return cenas
 
 

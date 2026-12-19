@@ -59,25 +59,24 @@ def montar_reel(texto: dict, pedido: dict, pasta: Path, capa: Path | None = None
             pedido.get("dados") or {}, arquivo, bool(pedido.get("voz", True)),
             int(pedido.get("estilo") or 0), 1,
         )
-        return arquivo
-    if pedido.get("piloto"):
+    elif pedido.get("piloto"):
         video.montar_piloto(
             str(pedido.get("serie") or ""), arquivo, bool(pedido.get("voz", True)),
             int(pedido.get("estilo") or 0),
         )
-        return arquivo
-    video.montar(
-        texto,
-        arquivo,
-        bool(pedido.get("voz", True)),
-        int(pedido.get("estilo") or 0),
-        int(pedido.get("edicao") or 1),
-        str(pedido.get("kicker") or ""),
-        str(pedido.get("bordao") or ""),
-        str(pedido.get("serie") or ""),
-        bool(pedido.get("final")),
-        capa=capa,
-    )
+    else:
+        video.montar(
+            texto,
+            arquivo,
+            bool(pedido.get("voz", True)),
+            int(pedido.get("estilo") or 0),
+            int(pedido.get("edicao") or 1),
+            str(pedido.get("kicker") or ""),
+            str(pedido.get("bordao") or ""),
+            str(pedido.get("serie") or ""),
+            bool(pedido.get("final")),
+            capa=capa,
+        )
     com_musica = pasta / "reel-musica.mp4"
     try:
         final = musica.trilha(arquivo, com_musica, abertura=0.0) or arquivo
@@ -86,7 +85,7 @@ def montar_reel(texto: dict, pedido: dict, pasta: Path, capa: Path | None = None
         final = arquivo
     # roteiro pobre entregava reel de ~20s com a mesma frase duas vezes:
     # melhor o bot tentar de novo do que publicar vídeo quebrado
-    if video._duracao(final) < 25.0:
+    if not (pedido.get("replica") or pedido.get("piloto")) and video._duracao(final) < 25.0:
         raise RuntimeError(f"reel saiu com {video._duracao(final):.0f}s: roteiro pobre demais")
     return final
 
