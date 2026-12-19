@@ -18,3 +18,24 @@ def test_roteiro_reprovado_nao_segue():
         raise AssertionError("devia reprovar")
     except RuntimeError:
         pass
+
+
+class _Registro:
+    def gravar(self, *args):
+        pass
+
+
+def test_baixar_recusa_mp4_acima_do_teto(monkeypatch, tmp_path):
+    """Comercial: candidato gigante pula pro próximo, nunca trava a vaga."""
+    monkeypatch.setattr(
+        fontes, "_get_json",
+        lambda url, teto=30: {"files": [
+            {"name": "gigante.mp4",
+             "size": str(fontes.TETO_MP4_BYTES + 1)}]})
+    try:
+        fontes.baixar({"identifier": "gigante", "title": "Gigante",
+                       "licenca": "dominio_publico", "pontos": 5},
+                      tmp_path, _Registro())
+        raise AssertionError("devia recusar pelo teto")
+    except RuntimeError as exc:
+        assert "teto" in str(exc)

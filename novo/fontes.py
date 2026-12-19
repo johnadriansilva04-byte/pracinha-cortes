@@ -5,6 +5,7 @@ não entra. Banido nunca volta. Teto de tempo em tudo (Lei 1).
 """
 import json
 import subprocess
+import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -13,6 +14,9 @@ BANIDOS = ("aranhas", "orchidas", "orquideas", "victoria-regia",
            "vitoria-regia", "kamayura", "flores-do-campo", "ince")
 COLECOES_PD = {"prelinger", "prelingerhomemovies", "usgovfilms", "FedFlix"}
 UA = {"User-Agent": "PracinhaNovo/1.0"}
+# Teto do mp4: candidato acima disso é pulado pro próximo aprovado,
+# nunca baixa arquivo gigante que estoura o tempo da vaga (Lei 1).
+TETO_MP4_BYTES = 250_000_000
 
 
 def _get_json(url, teto=30):
@@ -70,21 +74,32 @@ def baixar(candidato, destino_dir: Path, registro, teto=240):
     ident = candidato["identifier"]
     meta = _get_json(f"https://archive.org/metadata/{ident}", teto=30)
     mp4s = [f for f in meta.get("files", [])
-            if f["name"].lower().endswith(".mp4") and int(f.get("size") or 0) > 100_000]
+            if f["name"].lower().endswith(".mp4")
+            and 100_000 < int(f.get("size") or 0) <= TETO_MP4_BYTES]
     if not mp4s:
-        raise RuntimeError(f"{ident}: sem mp4 aproveitavel")
+        raise RuntimeError(
+            f"{ident}: sem mp4 aproveitavel dentro do teto "
+            f"de {TETO_MP4_BYTES // 1_000_000}MB")
     arquivo = min(mp4s, key=lambda f: int(f.get("size") or 0))
     destino_dir.mkdir(parents=True, exist_ok=True)
     destino = destino_dir / f"{ident}.mp4"
     if not destino.exists() or destino.stat().st_size != int(arquivo.get("size") or -1):
         url = f"https://archive.org/download/{ident}/{urllib.parse.quote(arquivo['name'])}"
         req = urllib.request.Request(url, headers=UA)
-        with urllib.request.urlopen(req, timeout=teto) as r, destino.open("wb") as f:
-            while True:
-                bloco = r.read(1 << 20)
-                if not bloco:
-                    break
-                f.write(bloco)
+        prazo = time.monotonic() + teto
+        try:
+            with urllib.request.urlopen(req, timeout=teto) as r, destino.open("wb") as f:
+                while True:
+                    if time.monotonic() > prazo:
+                        raise RuntimeError(
+                            f"{ident}: download estourou o teto de {teto}s")
+                    bloco = r.read(1 << 20)
+                    if not bloco:
+                        break
+                    f.write(bloco)
+        except Exception:
+            destino.unlink(missing_ok=True)
+            raise
     prova = subprocess.run(
         ["ffprobe", "-v", "error", "-select_streams", "v:0",
          "-show_entries", "stream=width,height,codec_name",
