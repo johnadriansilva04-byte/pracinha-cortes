@@ -27,7 +27,7 @@ ROTEIRO = {
 
 
 def test_cena_e_vertical_do_reels():
-    imagem = Image.open(__import__("io").BytesIO(video._cena("A questão do dia", "Pergunta?", "site")))
+    imagem = Image.open(__import__("io").BytesIO(video._cena("A questão do dia", "Pergunta?")))
     assert imagem.size == (video.LARGURA, video.ALTURA)
     assert video.ALTURA > video.LARGURA
 
@@ -122,15 +122,39 @@ def test_monta_mp4_com_voz(reel_curto, tmp_path, monkeypatch):
     assert "Audio: aac" in saida
 
 
-def test_a_cena_assina_pracinha_por_cima_do_filme():
+def test_cena_sem_caixa_moldura_barrinha_nem_assinatura():
+    """Trava do dono: texto solto sobre o filme, nada de caixa preta.
+
+    O véu transparente só pode pintar as letras (nome da série em cima,
+    legenda embaixo): onde ficavam caixa, barrinha verde, moldura e a
+    assinatura "Pracinha" tem que continuar transparente.
+    """
     import io
 
     from PIL import Image
 
-    imagem = Image.open(io.BytesIO(video._cena("Cinema de arquivo", "O que o filme mostra?", video.ASSINATURA, 1, 2, veu=True)))
+    imagem = Image.open(io.BytesIO(video._cena(
+        "Cinema de arquivo", "O que o filme mostra de verdade aqui?", 1, 2, veu=True)))
     assert imagem.mode == "RGBA"
     assert imagem.size == (video.LARGURA, video.ALTURA)
-    assert video.ASSINATURA == "Pracinha"
+    assert not hasattr(video, "ASSINATURA")
+    alfa = imagem.getchannel("A")
+    pintados = sum(1 for v in alfa.tobytes() if v > 10)
+    assert pintados < imagem.width * imagem.height * 0.05  # só as letras
+    for xy in [(20, 20), (video.LARGURA - 20, 20), (20, video.ALTURA - 20),
+               (36, video.ALTURA - 160), (52, video.ALTURA - 200),
+               (video.LARGURA // 2, 145), (video.LARGURA // 2, video.ALTURA - 108),
+               (10, video.ALTURA // 2)]:
+        assert imagem.getpixel(xy)[3] == 0, xy
+
+
+def test_legenda_ass_sem_caixa_so_contorno_e_sombra():
+    """BorderStyle 1 = contorno/sombra; 3 seria a caixa opaca atrás da legenda."""
+    import narracao
+
+    estilo = [l for l in narracao._cabecalho_ass() if l.startswith("Style:")][0]
+    campos = estilo.split(",")
+    assert campos[-8] == "1"
 
 
 def test_sem_capa_colorida_no_destino(reel_curto, tmp_path):
@@ -145,8 +169,8 @@ def test_sem_capa_colorida_no_destino(reel_curto, tmp_path):
 
 def test_cena_sem_filme_nao_gera_arte_colorida():
     # semente diferente não muda o fundo: sem filme é fundo neutro, não arte
-    a = video._cena("Cinema", "O que o filme mostra?", "Pracinha", 0, 1)
-    b = video._cena("Cinema", "O que o filme mostra?", "Pracinha", 0, 99)
+    a = video._cena("Cinema", "O que o filme mostra?", 0, 1)
+    b = video._cena("Cinema", "O que o filme mostra?", 0, 99)
     assert a == b
 
 

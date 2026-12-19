@@ -21,7 +21,6 @@ VOZ = "pt-BR-AntonioNeural"
 MINIMO = 35.0
 CENA_MINIMA = 2.0
 CTA = "Comente a frase da série"
-ASSINATURA = "Pracinha"
 
 
 def _ffmpeg() -> str:
@@ -50,32 +49,41 @@ def _duracao(caminho: Path) -> float:
 
 
 PALETAS = (
-    {"fundo": "#0b0f0c", "borda": "#1f7a44", "kicker": "#3ddc84", "texto": "#f4f7f5", "rodape": "#8a9a90"},
-    {"fundo": "#f5f1e6", "borda": "#1f7a44", "kicker": "#1f7a44", "texto": "#14140f", "rodape": "#6b6455"},
-    {"fundo": "#101418", "borda": "#ffffff", "kicker": "#b6ffd2", "texto": "#ffffff", "rodape": "#eaf3ec"},
+    {"fundo": "#0b0f0c", "kicker": "#3ddc84", "texto": "#f4f7f5"},
+    {"fundo": "#f5f1e6", "kicker": "#1f7a44", "texto": "#14140f"},
+    {"fundo": "#101418", "kicker": "#b6ffd2", "texto": "#ffffff"},
 )
 
 
-def _cena(kicker: str, texto: str, rodape: str, estilo: int = 0, semente: int = 0, veu: bool = False) -> bytes:
-    """O cartão da cena. Com `veu`, sai transparente para ir por cima do filme.
+def _texto_com_sombra(desenho, xy, texto, fonte, fill, claro: bool = False) -> None:
+    """Texto solto sobre o filme: contorno e sombra pra ler, nunca caixa atrás."""
+    contorno = (255, 255, 255, 210) if claro else (0, 0, 0, 215)
+    x, y = xy
+    desenho.text((x + 2, y + 2), texto, font=fonte, fill=(0, 0, 0, 160),
+                 stroke_width=2, stroke_fill=(0, 0, 0, 160))
+    desenho.text((x, y), texto, font=fonte, fill=fill,
+                 stroke_width=2, stroke_fill=contorno)
 
-    A frase fica no rodapé, pequena e sempre no mesmo lugar: o filme aparece inteiro
-    e o olho lê a legenda sem parar no meio do quadro.
+
+def _cena(kicker: str, texto: str, estilo: int = 0, semente: int = 0, veu: bool = False) -> bytes:
+    """A cena sem caixa: filme/foto na tela inteira, texto solto por cima.
+
+    Ordem do dono: nada de caixa preta, moldura, barrinha ou assinatura.
+    Só o nome da série pequenininho em cima e a legenda pequenininha
+    embaixo, na área segura, com contorno/sombra pra ler sobre o filme.
+    Com `veu`, sai transparente para ir por cima do filme; sem filme,
+    fundo neutro escuro, nunca arte colorida gerada.
     """
     cor = PALETAS[estilo % len(PALETAS)]
     if veu:
         imagem = Image.new("RGBA", (LARGURA, ALTURA), (0, 0, 0, 0))
-        cor = {"fundo": None, "borda": "#ffffff", "kicker": "#b6ffd2", "texto": "#ffffff", "rodape": "#cfe8d8"}
+        cor = {"fundo": None, "kicker": "#b6ffd2", "texto": "#ffffff"}
     else:
-        # sem filme/foto nesta cena: fundo neutro escuro, nunca arte
-        # colorida gerada — capa colorida não entra em cena nenhuma
         imagem = Image.new("RGB", (LARGURA, ALTURA), cor.get("fundo") or "#0b0f0c").convert("RGBA")
     desenho = ImageDraw.Draw(imagem)
     claro = not veu and cor["texto"] == "#14140f"
-    caixa = (247, 243, 234, 232) if claro else (6, 9, 12, 168)
 
-    margem = 36
-    util = LARGURA - margem * 2 - 64
+    util = LARGURA - 96
     tamanho = 27
     while tamanho > 20:
         fonte = fontes._fonte("DejaVuSans-Bold.ttf", tamanho)
@@ -84,37 +92,17 @@ def _cena(kicker: str, texto: str, rodape: str, estilo: int = 0, semente: int = 
             break
         tamanho -= 2
     altura_linha = int(tamanho * 1.32)
-    bloco = altura_linha * len(linhas)
-    pad = 26
-    base = ALTURA - 150
-    topo = base - bloco - pad * 2
-
-    desenho.rounded_rectangle([margem, topo, LARGURA - margem, base], radius=22, fill=caixa)
-    acento = cor["kicker"]
-    desenho.rounded_rectangle([margem + 16, topo + 22, margem + 22, base - 22], radius=3, fill=acento)
-
-    y = topo + pad
+    y = ALTURA - 150 - altura_linha * len(linhas)
     for linha in linhas:
         largura = desenho.textlength(linha, font=fonte)
-        desenho.text(((LARGURA - largura) / 2, y), linha, font=fonte, fill=cor["texto"])
+        _texto_com_sombra(desenho, ((LARGURA - largura) / 2, y), linha, fonte,
+                          cor["texto"], claro)
         y += altura_linha
 
     fonte_kicker = fontes._fonte_do_titulo(desenho, kicker.upper(), LARGURA - 220, 21)
     largura_kicker = desenho.textlength(kicker.upper(), font=fonte_kicker)
-    desenho.text(((LARGURA - largura_kicker) / 2, 104), kicker.upper(), font=fonte_kicker, fill=acento)
-    desenho.rounded_rectangle(
-        [(LARGURA - 70) / 2, 104 + int(fonte_kicker.size * 1.7), (LARGURA + 70) / 2, 104 + int(fonte_kicker.size * 1.7) + 4],
-        radius=2, fill=acento,
-    )
-
-    fonte_rodape = fontes._fonte("DejaVuSans.ttf", 24)
-    largura_rodape = desenho.textlength(rodape, font=fonte_rodape)
-    x_rodape = (LARGURA - largura_rodape) / 2
-    sombra = (0, 0, 0, 150) if not claro else (255, 255, 255, 170)
-    desenho.text((x_rodape + 2, ALTURA - 106), rodape, font=fonte_rodape, fill=sombra)
-    desenho.text((x_rodape, ALTURA - 108), rodape, font=fonte_rodape, fill=cor["rodape"])
-
-    desenho.rounded_rectangle([20, 20, LARGURA - 20, ALTURA - 20], radius=34, outline=cor["borda"], width=2)
+    _texto_com_sombra(desenho, ((LARGURA - largura_kicker) / 2, 96),
+                      kicker.upper(), fonte_kicker, cor["kicker"], claro)
 
     saida = io.BytesIO()
     imagem.convert("RGBA").save(saida, format="PNG", optimize=True)
@@ -469,7 +457,7 @@ def _gravar_cenas(
             if bruto is not None:
                 camada = pasta / f"cena{indice}.png"
                 camada.write_bytes(
-                    _cena(kicker, texto, ASSINATURA, estilo + indice, estilo * 13 + indice, veu=True)
+                    _cena(kicker, texto, estilo + indice, estilo * 13 + indice, veu=True)
                 )
                 _rodar(
                     [
@@ -481,7 +469,7 @@ def _gravar_cenas(
                 )
             else:
                 imagem = pasta / f"cena{indice}.png"
-                imagem.write_bytes(_cena(kicker, texto, ASSINATURA, estilo + indice, estilo * 13 + indice))
+                imagem.write_bytes(_cena(kicker, texto, estilo + indice, estilo * 13 + indice))
                 quadros = int(duracao * FPS)
                 _rodar(
                     [

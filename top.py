@@ -79,7 +79,6 @@ def _desenhar(serie: str, variante: int = 0):
     imagem = Image.new("RGB", (LARGURA, ALTURA), "#0b0f0c")  # fundo neutro, sem arte colorida gerada
     desenho = ImageDraw.Draw(imagem)
 
-    desenho.rectangle([40, 40, LARGURA - 40, ALTURA - 40], outline=acento, width=5)
     kicker = capas._kicker(serie)
     fonte_kicker = questao._fonte_do_titulo(desenho, kicker, LARGURA - 200, 44)
     desenho.text((100, 104), kicker, font=fonte_kicker, fill=acento)
@@ -103,8 +102,6 @@ def _desenhar(serie: str, variante: int = 0):
         desenho.text((100, y_fecho), linha, font=fonte_fecho, fill=acento)
         y_fecho += 42
 
-    marca = questao._fonte("DejaVuSans-Bold.ttf", 34)
-    desenho.text((100, ALTURA - 150), "Pracinha", font=marca, fill="#ffffff")
     return imagem
 
 
