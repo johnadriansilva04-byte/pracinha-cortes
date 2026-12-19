@@ -474,11 +474,23 @@ async def falar(texto: str, destino: Path) -> bool:
 
 
 def falar_sincrono(texto: str, destino: Path) -> bool:
-    """O edge_tts é assíncrono; quem monta vídeo trabalha em série e em outra thread."""
+    """O edge_tts é assíncrono; quem monta vídeo trabalha em série e em outra thread.
+
+    Sem teto, um stream do edge-tts que engasga segurava a trava de render
+    para sempre e o motor ficava morto até alguém reiniciar na mão.
+    """
     import concurrent.futures
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-        return bool(pool.submit(asyncio.run, falar(texto, destino)).result())
+    async def _com_teto() -> bool:
+        return await asyncio.wait_for(falar(texto, destino), timeout=240)
+
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+    try:
+        return bool(pool.submit(asyncio.run, _com_teto()).result(timeout=300))
+    except Exception:
+        return False
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
 
 
 def duracao(arquivo: Path) -> float:

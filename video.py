@@ -318,10 +318,15 @@ def _clipe_da_foto(pasta: Path, indice: int, duracao: float, link: str) -> Path 
     import httpx
 
     try:
-        dados = httpx.get(link, timeout=60, follow_redirects=True).content
+        resposta = httpx.get(link, timeout=60, follow_redirects=True)
     except Exception:
         return None
-    if not dados:
+    dados = resposta.content
+    # página de erro salva como .jpg derrubava o ffmpeg por minutos
+    tipo = (resposta.headers.get("content-type") or "").split(";")[0].strip().lower()
+    if (resposta.status_code != 200 or not dados or len(dados) < 8_000
+            or (tipo and not tipo.startswith("image/"))
+            or not (dados[:3] == b"\xff\xd8\xff" or dados[:8] == b"\x89PNG\r\n\x1a\n")):
         return None
     foto = pasta / f"foto{indice}.jpg"
     foto.write_bytes(dados)
@@ -366,10 +371,13 @@ def _clipe_do_autor(pasta: Path, indice: int, duracao: float, serie: str) -> Pat
     import httpx
 
     try:
-        dados = httpx.get(link, timeout=120, follow_redirects=True).content
+        resposta = httpx.get(link, timeout=120, follow_redirects=True)
     except Exception:
         return None
-    if not dados:
+    dados = resposta.content
+    # HTML de erro não é vídeo: sem a checagem o ffmpeg moía a cena inteira
+    if (resposta.status_code != 200 or len(dados) < 20_000
+            or b"<html" in dados[:2_000].lower() or b"<!doctype" in dados[:2_000].lower()):
         return None
     bruto = pasta / f"autor{indice}.mp4"
     bruto.write_bytes(dados)
