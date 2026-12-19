@@ -4,9 +4,8 @@ O motor não agenda, não publica e não fala com ninguém: ele devolve o
 endereço público do arquivo pronto e o Pracinha faz o resto.
 """
 
+import hashlib
 import os
-import time
-import uuid
 
 import httpx
 
@@ -27,7 +26,10 @@ def subir(dados: bytes, extensao: str = "mp4", tipo: str = "video/mp4") -> str:
         nuvem.abrir_espaco(len(dados) / (1024 * 1024))
     except Exception as exc:
         print(f"[entrega] não abri espaço no cofre: {exc}", flush=True)
-    nome = f"motor-{int(time.time())}-{uuid.uuid4().hex[:8]}.{extensao}"
+    # nome deriva do conteúdo (Lei 1): retry após timeout cai no mesmo
+    # endereço e sobe por cima, em vez de criar arquivo novo que o bot
+    # não reconhece como o mesmo episódio
+    nome = f"motor-{hashlib.sha256(dados).hexdigest()[:24]}.{extensao}"
     for tentativa in (1, 2):  # soluço do Supabase não mata render pronto
         try:
             resposta = httpx.post(
