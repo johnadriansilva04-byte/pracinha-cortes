@@ -391,7 +391,10 @@ def _clipe_do_autor(pasta: Path, indice: int, duracao: float, serie: str) -> Pat
     return saida if saida.exists() else None
 
 
-def _bruto(pasta: Path, indice: int, duracao: float, semente: int, serie: str = "") -> Path | None:
+def _bruto(
+    pasta: Path, indice: int, duracao: float, semente: int, serie: str = "",
+    tema_texto: str = "", usados: set[str] | None = None,
+) -> Path | None:
     """Pedaço curto de filme real, em 9:16, para a narração correr por cima.
 
     Não precisa da imagem inteira: cinco a dez segundos já dão movimento e cara de
@@ -409,7 +412,9 @@ def _bruto(pasta: Path, indice: int, duracao: float, semente: int, serie: str = 
 
     import coleta
 
-    return coleta.trecho_de_fundo(pasta, indice, duracao, semente, serie)
+    return coleta.trecho_de_fundo(
+        pasta, indice, duracao, semente, serie, tema_texto=tema_texto, usados=usados
+    )
 
 
 def _gravar_cenas(
@@ -455,11 +460,34 @@ def _gravar_cenas(
         duracoes = [d * escala for d in duracoes]
 
         pedacos = []
+        usados: set[str] = set()
+        ultimo_bruto: Path | None = None
         for indice, ((kicker, texto), duracao) in enumerate(zip(cenas, duracoes), start=1):
             pedaco = pasta / f"cena{indice}.mp4"
             # toda cena, a primeira inclusive, abre em filme/foto em
-            # movimento: nenhum cartão nem capa colorida na frente
-            bruto = _bruto(pasta, indice, duracao, int(time.time()) + indice * 7919, serie)
+            # movimento que casa com o tema da cena: nenhum cartão nem
+            # capa colorida na frente, nenhum filme aleatório
+            bruto = _bruto(
+                pasta, indice, duracao, int(time.time()) + indice * 7919, serie,
+                tema_texto=f"{kicker} {texto}", usados=usados,
+            )
+            if bruto is None and ultimo_bruto is not None:
+                # sem material novo: reaproveita o temático anterior em
+                # outro trecho, nunca cartão sólido ocupando a cena
+                bruto = pasta / f"bruto{indice}.mp4"
+                try:
+                    _rodar([
+                        "-ss", f"{indice * 2.0:.1f}", "-i", str(ultimo_bruto),
+                        "-t", f"{duracao:.2f}", "-vf",
+                        f"scale={LARGURA}:{ALTURA}:force_original_aspect_ratio=increase,"
+                        f"crop={LARGURA}:{ALTURA},fps={FPS},format=yuv420p",
+                        "-an", "-c:v", "libx264", "-preset", "faster", "-crf", "20",
+                        "-threads", "1", str(bruto),
+                    ])
+                except Exception:
+                    bruto = None
+            if bruto is not None:
+                ultimo_bruto = bruto
             if bruto is not None:
                 camada = pasta / f"cena{indice}.png"
                 camada.write_bytes(

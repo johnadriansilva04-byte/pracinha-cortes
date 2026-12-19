@@ -97,48 +97,168 @@ def fonte_de_url(url: str, pasta: Path) -> Path:
     return fonte
 
 
-def trecho_de_fundo(pasta: Path, indice: int, segundos: float, semente: int, serie: str = "") -> Path | None:
-    """Trecho curto de filme real do catálogo, para o editor pôr texto por cima."""
+# memória de material já usado: episódio seguido não repete o mesmo filme
+_USADOS: set[str] = set()
+_CACHE_BUSCA: dict[str, list[dict]] = {}
+
+
+def _usados_persistidos() -> set[str]:
+    try:
+        import posts
+
+        itens = posts._ler_de("filmes-usados.json", Path("filmes-usados.json"))
+        return {str(i.get("id")) for i in itens if i.get("id")}
+    except Exception:
+        return set()
+
+
+def _registrar_usado(chave: str) -> None:
+    if not chave:
+        return
+    _USADOS.add(chave)
+    try:
+        import posts
+
+        itens = posts._ler_de("filmes-usados.json", Path("filmes-usados.json"))
+        itens = [i for i in itens if str(i.get("id")) != chave][-59:]
+        itens.append({"id": chave})
+        posts._gravar_em("filmes-usados.json", Path("filmes-usados.json"), itens)
+    except Exception:
+        pass
+
+
+def _buscar_tematico(termo: str) -> list[dict]:
+    if termo in _CACHE_BUSCA:
+        return _CACHE_BUSCA[termo]
+    import material_livre
+
+    achados: list[dict] = []
+    for fonte in (material_livre.buscar_archive, material_livre.buscar_commons):
+        try:
+            achados.extend(fonte(termo))
+        except Exception as exc:
+            print(f"[coleta] busca temática falhou ({fonte.__name__} {termo}): {exc}", flush=True)
+    _CACHE_BUSCA[termo] = achados
+    return achados
+
+
+def foto_em_movimento(url: str, pasta: Path, indice: int, segundos: float) -> Path | None:
+    """Foto temática com zoom lento: movimento de verdade, nunca cartão sólido."""
+    import httpx
+
+    try:
+        dados = httpx.get(url, timeout=60, follow_redirects=True).content
+    except Exception:
+        return None
+    if not dados:
+        return None
+    foto = pasta / f"foto-tema{indice}.jpg"
+    foto.write_bytes(dados)
+    saida = pasta / f"bruto{indice}.mp4"
+    quadros = max(2, int(segundos * 30))
+    try:
+        _rodar([
+            "ffmpeg", "-y", "-loop", "1", "-i", str(foto), "-t", f"{segundos:.2f}",
+            "-vf", (
+                f"scale={LARGURA}:{ALTURA}:force_original_aspect_ratio=increase,"
+                f"crop={LARGURA}:{ALTURA},"
+                f"zoompan=z='min(zoom+0.0008,1.12)':d={quadros}:s={LARGURA}x{ALTURA}:fps=30,"
+                "format=yuv420p"
+            ),
+            "-an", "-c:v", "libx264", "-preset", "faster", "-crf", "20",
+            "-threads", "1", str(saida),
+        ])
+    except Exception as exc:
+        print(f"[coleta] foto temática falhou: {exc}", flush=True)
+        return None
+    return saida if saida.exists() and saida.stat().st_size else None
+
+
+def _cortar_candidato(item: dict, pasta: Path, indice: int, segundos: float, sorte) -> Path | None:
+    saida = pasta / f"bruto{indice}.mp4"
+    try:
+        if item.get("fonte") == "archive.org" or item.get("id"):
+            endereco, total = cinema.dados_do_arquivo(item)
+            if not total or total < segundos + 10:
+                return None
+            inicio = sorte.uniform(5.0, max(6.0, total - segundos - 5.0))
+            return cortar_em_vertical(endereco, saida, segundos, inicio, com_som=False)
+        return cortar_em_vertical(item["url"], saida, segundos, 2.0, com_som=False)
+    except Exception as exc:
+        print(f"[coleta] trecho temático falhou ({item.get('titulo')}): {exc}", flush=True)
+        return None
+
+
+def trecho_de_fundo(
+    pasta: Path,
+    indice: int,
+    segundos: float,
+    semente: int,
+    serie: str = "",
+    tema_texto: str = "",
+    usados: set[str] | None = None,
+) -> Path | None:
+    """Trecho de filme que CASA com o tema do episódio, para texto por cima.
+
+    Ordem: material temático de fora (archive.org/Commons pelo assunto do
+    roteiro, pontuado por título/descrição) -> foto temática em movimento
+    -> catálogo fixo só se casar (cinema/brasil são sobre aqueles filmes)
+    -> catálogo qualquer como último recurso, porque movimento torto
+    ainda ganha de cartão sólido ocupando metade do vídeo.
+    """
+    import tema
+
+    sorte = random.Random(semente)
+    ja_usados = set(usados or set()) | _USADOS | _usados_persistidos()
+
+    # 1) filme/vídeo temático das fontes livres, pelo assunto do roteiro
+    candidatos: list[dict] = []
+    for termo in tema.termos_de_busca(serie, tema_texto)[:3]:
+        candidatos.extend(_buscar_tematico(termo))
+    for item in tema.escolher(candidatos, serie, tema_texto, ja_usados)[:4]:
+        saida = _cortar_candidato(item, pasta, indice, segundos, sorte)
+        if saida is not None:
+            chave = str(item.get("id") or item.get("url") or "")
+            _registrar_usado(chave)
+            if usados is not None:
+                usados.add(chave)
+            print(f"[coleta] fundo temático: {item.get('titulo')} ({item.get('fonte')})", flush=True)
+            return saida
+
+    # 2) foto temática em movimento, antes de qualquer filme aleatório
+    try:
+        import material_livre
+
+        fotos: list[dict] = []
+        for termo in tema.termos_de_busca(serie, tema_texto)[:2]:
+            try:
+                fotos.extend(material_livre.buscar_fotos_commons(termo))
+            except Exception:
+                continue
+        for item in tema.escolher(fotos, serie, tema_texto, ja_usados)[:3]:
+            saida = foto_em_movimento(item["url"], pasta, indice, segundos)
+            if saida is not None:
+                _registrar_usado(str(item.get("url") or ""))
+                print(f"[coleta] foto temática: {item.get('titulo')}", flush=True)
+                return saida
+    except Exception as exc:
+        print(f"[coleta] foto temática indisponível: {exc}", flush=True)
+
+    # 3) catálogo fixo: só entra na frente se casar com o tema
     try:
         catalogo = cinema.filmes(serie or "cinema") or list(cinema.FILMES)
     except Exception:
         catalogo = list(cinema.FILMES)
-    if not catalogo:
-        return None
-    sorte = random.Random(semente)
-    ordem = list(range(len(catalogo)))
-    sorte.shuffle(ordem)
-    for posicao in ordem[:4]:
-        filme = catalogo[posicao]
-        try:
-            endereco, total = cinema.dados_do_arquivo(filme)
-        except Exception as exc:
-            print(f"[coleta] sem filme para o fundo ({filme.get('id')}): {exc}", flush=True)
-            continue
-        if not total or total < segundos + 10:
-            continue
-        inicio = sorte.uniform(5.0, max(6.0, total - segundos - 5.0))
-        saida = pasta / f"bruto{indice}.mp4"
-        try:
-            cortar_em_vertical(endereco, saida, segundos, inicio, com_som=False)
-        except Exception as exc:
-            print(f"[coleta] trecho de filme falhou ({filme.get('id')}): {exc}", flush=True)
-            continue
-        return saida
-    # catálogo não rendeu: material livre de fora (Commons/NASA), sem repetir filme
-    try:
-        import material_livre
-        for item in material_livre.buscar(serie or "brasil")[:4]:
-            if item["fonte"] != "Wikimedia Commons":
-                continue
-            saida = pasta / f"bruto{indice}.mp4"
-            try:
-                cortar_em_vertical(item["url"], saida, segundos, 2.0, com_som=False)
-                return saida
-            except Exception as exc:
-                print(f"[coleta] material livre falhou: {exc}", flush=True)
-    except Exception as exc:
-        print(f"[coleta] material livre indisponível: {exc}", flush=True)
+    casando = tema.escolher(catalogo, serie, tema_texto, ja_usados)
+    # cinema/brasil contam a história daqueles filmes: catálogo é o tema
+    resto = [f for f in catalogo if f not in casando and str(f.get("id")) not in ja_usados]
+    sorte.shuffle(resto)
+    ordem = casando + (resto if serie in ("cinema", "brasil") else resto[:2])
+    for filme in ordem[:4]:
+        saida = _cortar_candidato(filme, pasta, indice, segundos, sorte)
+        if saida is not None:
+            _registrar_usado(str(filme.get("id") or ""))
+            return saida
     return None
 
 

@@ -63,6 +63,66 @@ def buscar_nasa(termo: str, limite: int = 8) -> list[dict]:
     return [a for a in achados if a["url"]]
 
 
+def buscar_archive(termo: str, limite: int = 8) -> list[dict]:
+    """Filmes do archive.org pelo assunto: título e descrição pra pontuar."""
+    resposta = httpx.get(
+        "https://archive.org/advancedsearch.php",
+        params={
+            "q": f"({termo}) AND mediatype:(movies)",
+            "fl[]": ["identifier", "title", "description"],
+            "rows": limite, "output": "json",
+        },
+        headers=CABECALHO, timeout=TIMEOUT,
+    )
+    resposta.raise_for_status()
+    docs = ((resposta.json().get("response") or {}).get("docs")) or []
+    achados = []
+    for doc in docs:
+        descricao = doc.get("description") or ""
+        if isinstance(descricao, list):
+            descricao = " ".join(descricao)
+        achados.append({
+            "id": doc.get("identifier", ""),
+            "titulo": doc.get("title", ""),
+            "descricao": str(descricao)[:400],
+            "url": f"https://archive.org/details/{doc.get('identifier', '')}",
+            "fonte": "archive.org",
+            "licenca": "acervo público",
+            "credito": "archive.org",
+        })
+    return [a for a in achados if a["id"]]
+
+
+def buscar_fotos_commons(termo: str, limite: int = 8) -> list[dict]:
+    """Fotos livres do Wikimedia Commons pelo assunto (reserva temática)."""
+    resposta = httpx.get(
+        "https://commons.wikimedia.org/w/api.php",
+        params={
+            "action": "query", "format": "json", "generator": "search",
+            "gsrsearch": f"filetype:bitmap {termo}", "gsrnamespace": 6,
+            "gsrlimit": limite, "prop": "imageinfo",
+            "iiprop": "url|size|mime|extmetadata",
+        },
+        headers=CABECALHO, timeout=TIMEOUT,
+    )
+    resposta.raise_for_status()
+    paginas = (resposta.json().get("query") or {}).get("pages") or {}
+    achados = []
+    for pagina in paginas.values():
+        info = (pagina.get("imageinfo") or [{}])[0]
+        if not str(info.get("mime", "")).startswith("image/"):
+            continue
+        meta = info.get("extmetadata") or {}
+        achados.append({
+            "titulo": pagina.get("title", ""),
+            "url": info.get("url", ""),
+            "fonte": "Wikimedia Commons (foto)",
+            "licenca": (meta.get("LicenseShortName") or {}).get("value", ""),
+            "credito": (meta.get("Artist") or {}).get("value", ""),
+        })
+    return [a for a in achados if a["url"]]
+
+
 def buscar(termo: str) -> list[dict]:
     """Commons primeiro, NASA depois; falha de uma fonte não derruba a outra."""
     achados: list[dict] = []
