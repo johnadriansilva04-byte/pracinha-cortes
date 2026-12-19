@@ -151,8 +151,14 @@ def raiz() -> dict:
 
 @app.get("/saude")
 def saude() -> dict:
+    # ocupado de verdade: /saude respondia ok renderizando, e o vigia
+    # achava o motor livre e derrubava o render no deploy
+    ocupado = _TRAVA_RENDER.locked() or any(
+        not t.get("pronto") for t in _TRABALHOS.values()
+    )
     return {
         "ok": True,
+        "ocupado": ocupado,
         "filmes": len(cinema.FILMES),
         "commit": (os.environ.get("RENDER_GIT_COMMIT") or "")[:7],
         "rotas": sorted(r.path for r in app.routes if getattr(r, "path", "").startswith("/")),
