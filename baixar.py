@@ -44,7 +44,10 @@ def _ytdlp(url: str, destino: Path) -> Path:
             "quiet": True,
             "no_warnings": True,
             "noplaylist": True,
-            "socket_timeout": 30,
+            "socket_timeout": 20,
+            "retries": 1,
+            "fragment_retries": 1,
+            "extractor_retries": 1,
             "max_filesize": 500 * 1024 * 1024,
             **extra,
         }
@@ -53,6 +56,7 @@ def _ytdlp(url: str, destino: Path) -> Path:
                 baixador.download([url])
         except Exception as exc:
             erro = str(exc)[:200]
+            print(f"[baixar] yt-dlp falhou, próxima configuração: {erro}", flush=True)
             continue
         if destino.exists() and destino.stat().st_size > 0:
             return destino

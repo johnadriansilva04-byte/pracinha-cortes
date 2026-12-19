@@ -28,12 +28,22 @@ def subir(dados: bytes, extensao: str = "mp4", tipo: str = "video/mp4") -> str:
     except Exception as exc:
         print(f"[entrega] não abri espaço no cofre: {exc}", flush=True)
     nome = f"motor-{int(time.time())}-{uuid.uuid4().hex[:8]}.{extensao}"
-    resposta = httpx.post(
-        f"{url}/storage/v1/object/posts/{nome}",
-        headers={"apikey": chave, "Authorization": f"Bearer {chave}", "Content-Type": tipo, "x-upsert": "true"},
-        content=dados,
-        timeout=120,
-    )
-    if resposta.status_code >= 300:
-        raise RuntimeError(f"upload falhou {resposta.status_code}: {resposta.text[:150]}")
+    for tentativa in (1, 2):  # soluço do Supabase não mata render pronto
+        try:
+            resposta = httpx.post(
+                f"{url}/storage/v1/object/posts/{nome}",
+                headers={"apikey": chave, "Authorization": f"Bearer {chave}", "Content-Type": tipo, "x-upsert": "true"},
+                content=dados,
+                timeout=120,
+            )
+        except Exception as exc:
+            print(f"[entrega] upload tentativa {tentativa} falhou: {exc}", flush=True)
+            if tentativa == 2:
+                raise
+            continue
+        if resposta.status_code < 300:
+            break
+        print(f"[entrega] upload tentativa {tentativa}: HTTP {resposta.status_code}", flush=True)
+        if tentativa == 2:
+            raise RuntimeError(f"upload falhou {resposta.status_code}: {resposta.text[:150]}")
     return f"{url}/storage/v1/object/public/posts/{nome}"
