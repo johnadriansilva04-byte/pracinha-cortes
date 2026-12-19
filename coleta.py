@@ -147,10 +147,20 @@ def foto_em_movimento(url: str, pasta: Path, indice: int, segundos: float) -> Pa
     import httpx
 
     try:
-        dados = httpx.get(url, timeout=60, follow_redirects=True).content
+        resposta = httpx.get(url, timeout=60, follow_redirects=True)
     except Exception:
         return None
-    if not dados:
+    dados = resposta.content
+    # página de erro (HTML do Wikimedia, 401 do archive) salva como .jpg
+    # derrubava o ffmpeg por 10 min: só entra imagem de verdade
+    if resposta.status_code != 200 or not dados:
+        return None
+    tipo = (resposta.headers.get("content-type") or "").split(";")[0].strip().lower()
+    if tipo and not tipo.startswith("image/"):
+        return None
+    if not (8_000 <= len(dados) <= 30_000_000):
+        return None
+    if not (dados[:3] == b"\xff\xd8\xff" or dados[:8] == b"\x89PNG\r\n\x1a\n"):
         return None
     foto = pasta / f"foto-tema{indice}.jpg"
     foto.write_bytes(dados)
