@@ -495,7 +495,10 @@ def falar_sincrono(texto: str, destino: Path) -> bool:
 
 def duracao(arquivo: Path) -> float:
     """Segundos do arquivo, lidos do próprio ffmpeg."""
-    saida = subprocess.run([_ffmpeg(), "-i", str(arquivo)], capture_output=True, text=True)
+    try:
+        saida = subprocess.run([_ffmpeg(), "-i", str(arquivo)], capture_output=True, text=True, timeout=30)
+    except Exception:
+        return 0.0
     achado = re.search(r"Duration: (\d+):(\d+):(\d+\.\d+)", saida.stderr)
     if not achado:
         return 0.0
@@ -503,7 +506,10 @@ def duracao(arquivo: Path) -> float:
 
 
 def tem_som(arquivo: Path) -> bool:
-    resultado = subprocess.run([_ffmpeg(), "-i", str(arquivo)], capture_output=True, text=True)
+    try:
+        resultado = subprocess.run([_ffmpeg(), "-i", str(arquivo)], capture_output=True, text=True, timeout=30)
+    except Exception:
+        return False
     return "Audio:" in resultado.stderr
 
 
@@ -571,7 +577,9 @@ def narrar(
     with tempfile.TemporaryDirectory() as pasta:
         voz = Path(pasta) / "voz.mp3"
         texto = roteiro(filme, segundos, fio, fecho, dossie=dossie)
-        if not asyncio.run(falar(texto, voz)):
+        # falar_sincrono tem teto; asyncio.run(falar(...)) aqui segurava a
+        # trava de render para sempre se o stream do edge-tts engasgasse
+        if not falar_sincrono(texto, voz):
             return corte
         # fala curta deixa o fim mudo: pede mais uma vez, agora sabendo quanto faltou
         falado = duracao(voz)
@@ -579,7 +587,7 @@ def narrar(
             alvo = int(min(segundos * 1.5, segundos * segundos / max(falado, 1.0)))
             maior = roteiro(filme, alvo, fio, fecho, dossie=dossie)
             outra = Path(pasta) / "voz-longa.mp3"
-            if maior != texto and asyncio.run(falar(maior, outra)) and duracao(outra) > falado:
+            if maior != texto and falar_sincrono(maior, outra) and duracao(outra) > falado:
                 voz, texto = outra, maior
         misturado = misturar(corte, voz, destino)
         final = queimar_legendas(

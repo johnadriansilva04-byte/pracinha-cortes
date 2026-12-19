@@ -50,6 +50,7 @@ def test_reel_sobe_video_e_capa_foto_sem_arte_gerada(monkeypatch):
         return f"https://x.test/{len(subidos)}"
 
     monkeypatch.setattr(video, "montar", montar)
+    monkeypatch.setattr(video, "_duracao", lambda arquivo: 40.0)  # trava do roteiro pobre
     monkeypatch.setattr(musica, "trilha", lambda *a, **k: None)
     monkeypatch.setattr(worker_cortes.coleta, "capa_para", capa_para)
     monkeypatch.setattr(worker_cortes.entrega, "subir", subir)
@@ -145,3 +146,47 @@ def test_sem_foto_a_capa_sai_de_uma_parte_boa_do_video(monkeypatch, tmp_path):
     capa = coleta.capa_para("cinema", tmp_path, video)
     assert capa is not None and capa.exists()
     assert coleta._nota_do_quadro(capa) > 0
+
+
+def _cofre_falso(monkeypatch):
+    """Cofre em memória: simula o bucket docs sem rede."""
+    caixa = {}
+    monkeypatch.setattr(worker_cortes.cofre, "ler",
+                        lambda c, o, tipo=dict, **k: dict(caixa.get((c, o), {})))
+    monkeypatch.setattr(worker_cortes.cofre, "gravar",
+                        lambda c, o, dados, **k: caixa.__setitem__((c, o), dict(dados)) or True)
+    return caixa
+
+
+def test_trabalho_concluido_sobrevive_restart(monkeypatch):
+    """Render órfão: restart apaga a memória, /reel/{id} acha a URL no cofre."""
+    _cofre_falso(monkeypatch)
+    worker_cortes._TRABALHOS.clear()
+    worker_cortes._registrar_trabalho("abc123", {"pronto": True, "ok": True,
+                                                 "video": "https://x/v.mp4", "capa": ""})
+    worker_cortes._TRABALHOS.clear()  # restart do motor
+    estado = asyncio.run(worker_cortes.reel_estado("abc123"))
+    assert estado["pronto"] is True and estado["video"] == "https://x/v.mp4"
+    worker_cortes._TRABALHOS.clear()
+
+
+def test_trabalho_desconhecido_continua_fail_fast(monkeypatch):
+    _cofre_falso(monkeypatch)
+    worker_cortes._TRABALHOS.clear()
+    estado = asyncio.run(worker_cortes.reel_estado("nada"))
+    assert estado == {"pronto": False, "ok": False, "erro": "trabalho desconhecido"}
+
+
+def test_persistencia_poda_e_nunca_levanta(monkeypatch):
+    caixa = _cofre_falso(monkeypatch)
+    worker_cortes._TRABALHOS.clear()
+    for i in range(55):
+        worker_cortes._registrar_trabalho(f"t{i}", {"pronto": True, "ok": True, "video": "u"})
+    salvos = caixa[("docs", "trabalhos-reel.json")]
+    assert len(salvos) == 50 and "t54" in salvos and "t0" not in salvos
+    # cofre fora do ar: registra na memória e não levanta
+    monkeypatch.setattr(worker_cortes.cofre, "ler",
+                        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("fora")))
+    worker_cortes._registrar_trabalho("zz", {"pronto": False})
+    assert worker_cortes._TRABALHOS["zz"]["pronto"] is False
+    worker_cortes._TRABALHOS.clear()

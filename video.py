@@ -21,6 +21,9 @@ VOZ = "pt-BR-AntonioNeural"
 MINIMO = 35.0
 CENA_MINIMA = 2.0
 CTA = "Comente a frase da série"
+# Stream do edge-tts que engasga segurava a trava de render para sempre:
+# o conserto anterior pôs teto só em narracao.falar_sincrono, não aqui.
+TETO_VOZ_SEG = 120.0
 
 
 def _ffmpeg() -> str:
@@ -40,7 +43,12 @@ def _rodar(argumentos: list[str]) -> str:
 
 
 def _duracao(caminho: Path) -> float:
-    saida = subprocess.run([_ffmpeg(), "-i", str(caminho)], capture_output=True, text=True).stderr
+    try:
+        saida = subprocess.run(
+            [_ffmpeg(), "-i", str(caminho)], capture_output=True, text=True, timeout=30
+        ).stderr
+    except Exception:
+        return 0.0
     achado = re.search(r"Duration: (\d+):(\d+):(\d+\.\d+)", saida)
     if not achado:
         return 0.0
@@ -127,14 +135,19 @@ async def _voz(texto: str, destino: Path) -> bool:
         import edge_tts
 
         # a mesma voz da narração audiovisual: é o mesmo Pracinha nos dois motores
-        await edge_tts.Communicate(
-            texto,
-            VOZ,
-            rate=os.environ.get("VOZ_RATE") or "+8%",
-            pitch=os.environ.get("VOZ_PITCH") or "-4Hz",
-        ).save(str(destino))
+        # teto duro: voz travada vira "sem áudio" rápido, nunca motor morto
+        await asyncio.wait_for(
+            edge_tts.Communicate(
+                texto,
+                VOZ,
+                rate=os.environ.get("VOZ_RATE") or "+8%",
+                pitch=os.environ.get("VOZ_PITCH") or "-4Hz",
+            ).save(str(destino)),
+            timeout=TETO_VOZ_SEG,
+        )
         return destino.exists() and destino.stat().st_size > 1000
-    except Exception:
+    except Exception as exc:
+        print(f"[video] voz não saiu (teto {TETO_VOZ_SEG:.0f}s): {exc}", flush=True)
         return False
 
 
@@ -318,7 +331,7 @@ def _clipe_da_foto(pasta: Path, indice: int, duracao: float, link: str) -> Path 
     import httpx
 
     try:
-        resposta = httpx.get(link, timeout=60, follow_redirects=True)
+        resposta = httpx.get(link, timeout=25, follow_redirects=True)
     except Exception:
         return None
     dados = resposta.content
@@ -371,7 +384,7 @@ def _clipe_do_autor(pasta: Path, indice: int, duracao: float, serie: str) -> Pat
     import httpx
 
     try:
-        resposta = httpx.get(link, timeout=120, follow_redirects=True)
+        resposta = httpx.get(link, timeout=60, follow_redirects=True)
     except Exception:
         return None
     dados = resposta.content
