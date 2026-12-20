@@ -393,6 +393,20 @@ def _media_db(arquivo):
     return float(m.group(1)) if m else -99.0
 
 
+def _fracao_cartao(arquivo, duracao_s):
+    """Fração de quadros cartão/créditos no vídeo FINAL, remedida.
+
+    A conferência confiava no carimbo trechos_aprovados e deixou
+    passar comercial inteiro em tela de texto em inglês (20/12).
+    Aqui o arquivo pronto é medido de novo, quadro a quadro.
+    """
+    quadros = melhores._quadros(arquivo, 0, duracao_s)
+    if not quadros:
+        return 1.0
+    cartoes = sum(1 for _, q in quadros if melhores.medir(q)["cartao"])
+    return cartoes / len(quadros)
+
+
 def conferir(roteiro, filme, montagem, cap, destino_quadros: Path):
     """Conferência item a item; reprova alto se qualquer item falhar."""
     arquivo = montagem["arquivo"]
@@ -409,6 +423,7 @@ def conferir(roteiro, filme, montagem, cap, destino_quadros: Path):
     loud = _loudness(arquivo)
     maior_pausa = _maior_pausa(arquivo)
     silencio_inicial = _silencio_inicial(arquivo)
+    fracao_cartao = _fracao_cartao(arquivo, d)
     itens = {
         "duracao_35_50": 35 <= d <= 50,
         "resolucao_720x1280": (video.get("width"), video.get("height")) == (720, 1280),
@@ -418,6 +433,7 @@ def conferir(roteiro, filme, montagem, cap, destino_quadros: Path):
         "trechos_melhores_aprovados": bool(
             montagem.get("trechos_aprovados")),
         "filme_do_tema": bool(filme.get("tema_aprovado")),
+        "sem_cartao_texto": fracao_cartao <= 0.2,
         "musica_audivel_stem": stem_db > -40,
         "audio_lufs_-14_aprox": -16.5 <= loud["lufs"] <= -11.5,
         "pico_sem_clipping": loud["pico_tp"] <= -0.3,
@@ -435,6 +451,7 @@ def conferir(roteiro, filme, montagem, cap, destino_quadros: Path):
                  "maior_pausa_s": round(maior_pausa, 2),
                  "silencio_inicial_s": round(silencio_inicial, 2),
                  "trilhas_audio": trilhas_audio,
+                 "fracao_cartao": round(fracao_cartao, 2),
                  "quadros": str(destino_quadros), "aprovado": aprovado}
     if not aprovado:
         raise RuntimeError("conferencia reprovou: " +
