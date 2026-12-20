@@ -1,68 +1,12 @@
 # Plano free do Render: sem cartão, sem pré-pagamento. HTTPS grátis.
 # Limites do free: o serviço dorme após 15 min sem uso e o disco é temporário.
-# São dois serviços: o bot (leve) e o motor de cortes (ffmpeg, precisa de memória).
+# Este repo é o motor da extensão do Muse: ffmpeg + rotas /pesquisar,
+# /baixar, /cortar e /editar. O bot (fila/publicação) é o outro repo.
 services:
-  - type: web
-    name: pracinha-bot
-    runtime: docker
-    plan: free
-    healthCheckPath: /healthz
-    envVars:
-      - key: PUBLIC_URL
-        sync: false
-      - key: SUPABASE_URL
-        sync: false
-      - key: SUPABASE_KEY
-        sync: false
-      - key: IG_ID
-        sync: false
-      - key: IG_ACCESS_TOKEN
-        sync: false
-      - key: FB_PAGE_ID
-        sync: false
-      - key: PAGE_ID
-        sync: false
-      - key: PAGE_ACCESS_TOKEN
-        sync: false
-      - key: META_VERIFY_TOKEN
-        sync: false
-      - key: APP_ID
-        sync: false
-      - key: APP_SECRET
-        sync: false
-      - key: OAUTH_STATE
-        sync: false
-      - key: MODEL_API_KEY
-        sync: false
-      - key: LLM_BASE_URL
-        sync: false
-      - key: LLM_MODEL
-        sync: false
-      - key: PAINEL_SENHA
-        sync: false
-      - key: POSTS_SEGREDO
-        sync: false
-      - key: PAINEL_SEGREDO
-        sync: false
-      - key: KIT_SEGREDO
-        sync: false
-      - key: MP_ACCESS_TOKEN
-        sync: false
-      - key: MP_WEBHOOK_SECRET
-        sync: false
-      - key: KIT_PRECO_VALOR
-        sync: false
-      - key: HACKERS_LINK
-        value: https://hackersdobem.org.br
-      - key: CORTES_URL
-        sync: false
-      - key: CORTES_CHAVE
-        sync: false
-
   - type: web
     name: pracinha-cortes
     runtime: docker
-    dockerfilePath: ./Dockerfile.cortes
+    dockerfilePath: ./Dockerfile
     plan: free
     healthCheckPath: /saude
     envVars:
@@ -78,3 +22,5 @@ services:
         value: "-8Hz"
       - key: LEGENDAS_NO_VIDEO
         value: "1"
+      - key: PRACINHA_TETO_RENDER_SEG
+        value: "300"

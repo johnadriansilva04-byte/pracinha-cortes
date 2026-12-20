@@ -7,9 +7,11 @@ endereço e sobe por cima, nunca duplica.
 """
 import hashlib
 import json
+import re
 import urllib.request
 from pathlib import Path
 
+from . import clipes as clipes_mod
 from . import fontes, midia
 from .config import Config
 from .registro import Registro
@@ -45,6 +47,236 @@ class Motor:
             self.registro.gravar("entrega", "RETRY",
                                  f"{nome} tentativa {tentativa}: {ultimo}")
         raise RuntimeError(f"upload falhou {nome}: {ultimo}")
+
+    # --- extensão do Muse: cada peça numa requisição, nada de filme inteiro ---
+    def _pasta_extensao(self, identificador: str) -> Path:
+        seguro = re.sub(r"[^A-Za-z0-9._-]+", "-", str(identificador or ""))[:120].strip("-")
+        if not seguro:
+            raise RuntimeError("identificador vazio")
+        pasta = self.cfg.data_dir / "extensao" / seguro
+        pasta.mkdir(parents=True, exist_ok=True)
+        return pasta
+
+    def _guardar(self, identificador: str, nome: str, dados) -> None:
+        (self._pasta_extensao(identificador) / nome).write_text(
+            json.dumps(dados, ensure_ascii=False), encoding="utf-8"
+        )
+
+    def _ler(self, identificador: str, nome: str):
+        arquivo = self._pasta_extensao(identificador) / nome
+        if not arquivo.exists():
+            return None
+        return json.loads(arquivo.read_text(encoding="utf-8"))
+
+    def _subir_ou_aviso(self, arquivo: Path, nome: str, tipo: str) -> tuple[str, str]:
+        """Sobe a peça; sem cofre, devolve o caminho local e o aviso, nunca silêncio."""
+        try:
+            return self._subir(arquivo, nome, tipo), ""
+        except Exception as exc:
+            return "", f"peça não subiu ao cofre ({exc}); use o caminho local no agente"
+
+    def pesquisar(self, roteiro: dict) -> dict:
+        """Só pesquisa: devolve candidatos com licença, sem baixar nada."""
+        roteiro = midia.aprovar_roteiro(roteiro)
+        banidos = fontes.carregar_banidos(self.cfg, self.registro)
+        candidatos = fontes.buscar(roteiro, self.registro, banidos)
+        return {
+            "roteiro": {
+                k: roteiro.get(k)
+                for k in ("tema", "busca", "termos", "termos_obrigatorios",
+                          "termos_proibidos", "cenas", "cta", "roteiro",
+                          "fonte", "pesquisa")
+            },
+            "candidatos": [
+                {
+                    "identificador": c.get("identifier"),
+                    "titulo": c.get("title"),
+                    "licenca": c.get("licenca"),
+                    "pontos": c.get("pontos"),
+                    "url_item": f"https://archive.org/details/{c.get('identifier')}",
+                }
+                for c in candidatos
+            ],
+        }
+
+    def baixar(self, candidato: dict, roteiro: dict) -> dict:
+        """Baixa o filme escolhido pelo Muse e guarda o caminho local."""
+        roteiro = midia.aprovar_roteiro(roteiro)
+        candidato = dict(candidato or {})
+        # O manifesto devolve `identificador`/`titulo`; fontes.baixar
+        # fala `identifier`/`title`. Normaliza aqui para o Muse não
+        # precisar conhecer o nome interno do archive.org.
+        candidato.setdefault("identifier", candidato.get("identificador"))
+        candidato.setdefault("title", candidato.get("titulo"))
+        identificador = str(candidato.get("identifier") or "")
+        if not identificador:
+            raise RuntimeError("baixar: candidato sem identificador")
+        if not candidato.get("licenca"):
+            raise RuntimeError("baixar: candidato sem licença declarada")
+        filme = fontes.baixar(
+            candidato,
+            self.cfg.data_dir / "fontes" / re.sub(r"[^A-Za-z0-9._-]+", "-", identificador)[:120],
+            self.registro,
+            roteiro=roteiro,
+        )
+        self._guardar(identificador, "filme.json", filme)
+        self._guardar(identificador, "roteiro.json", roteiro)
+        return {
+            "identificador": filme.get("identificador"),
+            "titulo": filme.get("titulo"),
+            "licenca": filme.get("licenca"),
+            "duracao_s": filme.get("duracao_s"),
+            "tema_aprovado": filme.get("tema_aprovado"),
+            "aprovado": filme.get("aprovado"),
+        }
+
+    def cortar(
+        self,
+        identificador: str,
+        roteiro: dict,
+        segundos: int = 50,
+        tamanho: float = 4.0,
+        maximo: int = 16,
+    ) -> dict:
+        """Corta o filme em clipes curtos para o Muse conferir e escolher."""
+        filme = self._ler(identificador, "filme.json")
+        if not filme:
+            raise RuntimeError("cortar: baixe o filme primeiro")
+        roteiro = midia.aprovar_roteiro(roteiro)
+        pasta = self._pasta_extensao(identificador)
+        corte = midia.selecionar(
+            filme, segundos=segundos,
+            teto=self.cfg.teto_render, roteiro=roteiro,
+        )
+        pedacos = clipes_mod.cortar(
+            filme, corte.get("trechos") or [], pasta / "clipes",
+            tamanho=max(3.0, min(float(tamanho), 5.0)),
+            maximo=max(1, min(int(maximo), 20)),
+        )
+        for pedaco in pedacos:
+            marca = hashlib.sha256(
+                f"{identificador}|{pedaco['indice']}|{pedaco['inicio_s']}".encode()
+            ).hexdigest()[:12]
+            url, aviso = self._subir_ou_aviso(
+                Path(pedaco["arquivo"]),
+                f"muse-{marca}-clipe-{pedaco['indice']:02d}.mp4",
+                "video/mp4",
+            )
+            pedaco["url"] = url
+            if aviso:
+                pedaco["aviso"] = aviso
+        self._guardar(
+            identificador, "clipes.json",
+            {"filme": filme, "roteiro": roteiro, "corte": corte, "clipes": pedacos},
+        )
+        return {
+            "identificador": identificador,
+            "filme": {
+                "identificador": filme.get("identificador"),
+                "titulo": filme.get("titulo"),
+                "licenca": filme.get("licenca"),
+                "duracao_s": filme.get("duracao_s"),
+            },
+            "janelas_aprovadas": corte.get("janelas_aprovadas"),
+            "clipes": pedacos,
+        }
+
+    def _escolhidos(self, todos: list[dict], escolhidos) -> list[dict]:
+        if not escolhidos:
+            return list(todos)
+        indices: set[int] = set()
+        for escolha in escolhidos:
+            if isinstance(escolha, dict):
+                escolha = escolha.get("indice")
+            try:
+                indices.add(int(escolha))
+            except (TypeError, ValueError):
+                continue
+        filtrados = [c for c in todos if int(c.get("indice") or 0) in indices]
+        if not filtrados:
+            raise RuntimeError("editar: nenhum clipe escolhido existe")
+        return filtrados
+
+    def editar(
+        self,
+        identificador: str,
+        roteiro: dict,
+        escolhidos=None,
+        serie: str = "",
+        quando: str = "",
+        chave: str = "",
+        nome: str = "",
+    ) -> dict:
+        """Monta o episódio com os clipes escolhidos pelo Muse e confere item a item."""
+        dados = self._ler(identificador, "clipes.json")
+        if not dados:
+            raise RuntimeError("editar: corte os clipes primeiro")
+        filme = dados.get("filme") or {}
+        roteiro = midia.aprovar_roteiro(roteiro)
+        pasta = self._pasta_extensao(identificador)
+        pedacos = self._escolhidos(dados.get("clipes") or [], escolhidos)
+        voz = midia.narrar(roteiro, pasta / "voz.wav", self.cfg.piper_model)
+        total_clipes = sum(float(c.get("duracao_s") or 0) for c in pedacos)
+        if total_clipes < float(voz.get("duracao_s") or 0) + 0.5:
+            faltam = float(voz.get("duracao_s") or 0) + 0.5 - total_clipes
+            raise RuntimeError(
+                f"editar: clipes somam {total_clipes:.1f}s e a voz pede "
+                f"{voz.get('duracao_s'):.1f}s; escolha mais {faltam:.1f}s de clipe"
+            )
+        junto = clipes_mod.juntar(pedacos, pasta / "corte-escolhido.mp4")
+        corte = {
+            "arquivo": str(junto),
+            "duracao_s": total_clipes,
+            "trechos": pedacos,
+            "aprovado": True,
+        }
+        legenda = midia.legenda(
+            roteiro, voz, nome or serie or "PRACINHA", pasta / "legenda.ass"
+        )
+        montagem = midia.montar(
+            corte, voz, legenda, pasta / "video.mp4", pasta,
+            teto=self.cfg.teto_render,
+        )
+        capa = midia.capa(corte, montagem, pasta / "capa.jpg")
+        conferencia = midia.conferir(
+            roteiro, filme, montagem, capa, pasta / "quadros.jpg"
+        )
+        chave = chave or (
+            f"{serie}-{quando[:10]}-{quando[11:16].replace(':', '')}"
+            if serie and quando else ""
+        )
+        marca = hashlib.sha256(
+            (chave or f"{identificador}|{total_clipes}").encode()
+        ).hexdigest()[:16]
+        video_url, aviso_video = self._subir_ou_aviso(
+            Path(montagem["arquivo"]), f"muse-{marca}.mp4", "video/mp4"
+        )
+        capa_url, aviso_capa = self._subir_ou_aviso(
+            Path(capa["arquivo"]), f"muse-{marca}.jpg", "image/jpeg"
+        )
+        corpo = {
+            "chave": chave,
+            "serie": serie,
+            "nome": nome,
+            "quando": quando,
+            "tema": roteiro.get("tema") or "",
+            "video": video_url,
+            "capa": capa_url,
+            "duracao_s": montagem.get("duracao_s"),
+            "filme": filme.get("identificador") or identificador,
+            "licenca_filme": filme.get("licenca") or "",
+            "conferencia": conferencia,
+            "clipes": [c.get("indice") for c in pedacos],
+            "legenda": (
+                f"{roteiro.get('tema') or ''}\n\n{roteiro.get('roteiro') or ''}\n\n"
+                f"#{serie} #pracinha"
+            ).strip(),
+            "origem": "muse",
+        }
+        avisos = [a for a in (aviso_video, aviso_capa) if a]
+        if avisos:
+            corpo["aviso"] = "; ".join(avisos)
+        return corpo
 
     def produzir(self, vaga, chave, roteiro):
         serie = vaga["serie"]

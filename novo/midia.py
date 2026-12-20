@@ -35,7 +35,9 @@ def duracao(arquivo):
 
 
 def aprovar_roteiro(roteiro):
-    texto = roteiro["roteiro"]
+    if not isinstance(roteiro, dict) or not str(roteiro.get("roteiro") or "").strip():
+        raise RuntimeError("roteiro vazio: falta o texto falado")
+    texto = str(roteiro["roteiro"])
     palavras = len(texto.split())
     problemas = []
     if not 85 <= palavras <= 125:
@@ -52,6 +54,24 @@ def aprovar_roteiro(roteiro):
         raise RuntimeError("roteiro reprovado: " + "; ".join(problemas))
     return {**roteiro, "palavras": palavras, "texto_falado": falado,
             "aprovado": True}
+
+
+def selecionar(filme, segundos=44, roteiro=None, teto=300):
+    """Só escolhe as janelas do filme; não renderiza o corte inteiro.
+
+    O caminho do Muse corta cada janela em clipe curto; renderizar o
+    corte de 44s antes seria trabalho jogado fora.
+    """
+    if not filme.get("aprovado"):
+        raise RuntimeError("selecionar: filme nao aprovado")
+    selecao = melhores.selecionar(
+        filme["arquivo"], filme["duracao_s"], segundos,
+        roteiro=roteiro, teto=teto)
+    return {
+        "trechos": selecao["trechos"],
+        "janelas_aprovadas": selecao["janelas_aprovadas"],
+        "aprovado": True,
+    }
 
 
 def cortar(filme, destino: Path, segundos=52, teto=300, roteiro=None):

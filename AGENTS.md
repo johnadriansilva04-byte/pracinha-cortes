@@ -40,6 +40,10 @@ rede, ele está errado. Um teste novo entra no arquivo do módulo que ele cobre
   legenda queimada). Sem capa colorida nem arte gerada na abertura:
   primeiro quadro é filme/foto e a capa é foto da caixa ou quadro bom.
   `worker_cortes.py` amarra o pipeline.
+- `novo/clipes.py`: pedaços de 3–5s do filme para o Muse conferir antes
+  da edição. `novo/produzir.py` ganhou `pesquisar`, `baixar`, `cortar`
+  e `editar`; `novo/servidor.py` expõe as rotas da extensão. Contrato
+  em `EXTENSAO-MUSE.md`.
 - `brain.py`, `inspecao.py`, `palavras.py`: resposta do bot e defesa contra prompt.
 - `metodo.py`, `pagamento.py`, `vendas.py`: produto, checkout e entrega.
 - `emergencia.py`, `presenca.py`, `ausencia.py`, `autonomia.py`: freios e limites.
@@ -59,7 +63,8 @@ rede, ele está errado. Um teste novo entra no arquivo do módulo que ele cobre
 
 ## Deploy
 
-`render.yaml` descreve os dois serviços (`pracinha-bot` e `pracinha-cortes`).
-O bot roda `Dockerfile`; o motor roda `Dockerfile.cortes`. Variáveis em
-`.env.example`. O plano free dorme: o `/healthz` do bot e o `/saude` do motor
-existem para o Render acordar o serviço.
+`render.yaml` sobe o motor com o `Dockerfile` da raiz
+(`python -m novo servidor-motor`). O bot é o outro repo, `pracinha`.
+O `Dockerfile.cortes` é o worker antigo e não tem as rotas novas.
+Variáveis em `.env.example`. O plano free dorme: o `/saude` do motor
+existe para o Render acordar o serviço.

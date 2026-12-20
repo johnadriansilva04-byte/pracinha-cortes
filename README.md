@@ -1,5 +1,10 @@
 # Pracinha
 
+> **Motor novo (extensão do Muse, local):** rode
+> `PORT=8001 python -m novo servidor-motor`. O
+> `uvicorn worker_cortes:app` é o worker antigo: ele não tem
+> `/produzir`, `/pesquisar`, `/baixar`, `/cortar` nem `/editar`.
+
 Atendimento automático das DMs do Instagram (`@el_john_john04`) e da página do Facebook,
 com venda do "Método Pracinha — manual analítico" por Mercado Pago.
 
@@ -19,7 +24,10 @@ com venda do "Método Pracinha — manual analítico" por Mercado Pago.
 
 ```bash
 pip install -r requirements.txt
-uvicorn app:app --reload
+# motor novo (extensão do Muse):
+python -m novo servidor-motor
+# worker antigo (sem /produzir, /pesquisar, /baixar, /cortar, /editar):
+uvicorn worker_cortes:app --reload --port 8001
 ```
 
 Variáveis obrigatórias: `META_VERIFY_TOKEN`, `IG_ID`, `IG_ACCESS_TOKEN`, `APP_SECRET`,
@@ -70,6 +78,24 @@ O mesmo aviso não repete por 5 minutos, para não virar enxurrada quando a Meta
   ficam em memória. O estado do WhatsApp e a fila de lembretes vão para arquivo.
 - Áudio não é transcrito: o modelo usado só entende texto.
 - O arquivo de estado vive no disco do Render, que é recriado a cada deploy.
+
+## Extensão do Muse
+
+O motor é o lado pesado da extensão: o Muse manda a requisição e ele
+pesquisa, baixa, corta em clipes de 3–5s, narra, monta e confere. As
+rotas são `GET /ferramentas`, `POST /pesquisar`, `POST /baixar`,
+`POST /cortar` e `POST /editar`, com `X-Cortes-Chave`. O contrato
+completo está em [`EXTENSAO-MUSE.md`](EXTENSAO-MUSE.md); o fluxo do
+Muse e a fila/publicação ficam no repo `pracinha`.
+
+```bash
+python -m novo servidor-motor
+```
+
+Se o bot estiver na mesma máquina, suba o motor em outra porta
+(`PORT=8001 python -m novo servidor-motor`) e ponha
+`CORTES_URL=http://127.0.0.1:8001` no bot. No Render, cada serviço tem
+a própria URL e a porta 8000 interna.
 
 ## Testes
 

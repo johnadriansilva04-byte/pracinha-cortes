@@ -15,6 +15,58 @@ from .produzir import Motor
 _TRAVA = threading.Lock()
 ESTADO = {"ocupado": False, "ultima_chave": "", "ultimo_erro": ""}
 
+MANIFESTO = {
+    "nome": "pracinha-motor",
+    "versao": "1",
+    "descricao": (
+        "Os três motores do Pracinha. O Muse manda a requisição; baixar, "
+        "cortar, narrar, montar e conferir rodam na máquina do cliente."
+    ),
+    "motores": {
+        "pesquisa": {"ferramentas": ["pesquisar"]},
+        "download_corte": {"ferramentas": ["baixar", "cortar"]},
+        "audiovisual": {"ferramentas": ["editar"]},
+    },
+    "ferramentas": [
+        {
+            "nome": "pesquisar",
+            "metodo": "POST",
+            "rota": "/pesquisar",
+            "entrada": {"roteiro": "objeto aprovado com tema, busca, termos e cenas"},
+            "saida": {"candidatos": "lista de {identificador, titulo, licenca, pontos, url_item}"},
+        },
+        {
+            "nome": "baixar",
+            "metodo": "POST",
+            "rota": "/baixar",
+            "entrada": {"candidato": "item de /pesquisar", "roteiro": "mesmo roteiro"},
+            "saida": {"identificador": "id", "licenca": "texto", "duracao_s": "número"},
+        },
+        {
+            "nome": "cortar",
+            "metodo": "POST",
+            "rota": "/cortar",
+            "entrada": {"identificador": "id baixado", "roteiro": "objeto",
+                        "segundos": "50", "tamanho": "4", "maximo": "16"},
+            "saida": {"clipes": "lista de {indice, url, inicio_s, duracao_s, visual}"},
+        },
+        {
+            "nome": "editar",
+            "metodo": "POST",
+            "rota": "/editar",
+            "entrada": {"identificador": "id", "roteiro": "objeto",
+                        "clipes": "lista de índices escolhidos", "serie": "texto",
+                        "quando": "ISO", "chave": "id do episódio", "nome": "texto"},
+            "saida": {"video": "URL", "capa": "URL", "conferencia": "objeto",
+                      "duracao_s": "número", "legenda": "texto"},
+        },
+    ],
+}
+
+
+def _resumo(caminho: str) -> str:
+    return (caminho or "/").partition("?")[0].rstrip("/") or "/"
+
 
 def servir():
     cfg = Config()
@@ -32,37 +84,26 @@ def servir():
             self.end_headers()
             self.wfile.write(dados)
 
-        def do_GET(self):
-            if self.path.startswith("/saude"):
-                self._responder(200, {"ok": True, "novo": True, **ESTADO})
-            else:
-                self._responder(200, {"ok": True, "novo": True,
-                                      "servico": "pracinha-novo motor"})
+        def _autorizado(self) -> bool:
+            if not cfg.cortes_chave:
+                return True
+            return self.headers.get("X-Cortes-Chave") == cfg.cortes_chave
 
-        def do_POST(self):
-            if not self.path.startswith("/produzir"):
-                self._responder(404, {"erro": "rota desconhecida"})
-                return
-            if cfg.cortes_chave and \
-                    self.headers.get("X-Cortes-Chave") != cfg.cortes_chave:
-                self._responder(403, {"erro": "chave do motor não confere"})
-                return
+        def _corpo(self) -> dict:
             tamanho = int(self.headers.get("Content-Length") or 0)
-            try:
-                pedido = json.loads(self.rfile.read(tamanho).decode("utf-8"))
-                vaga, chave, roteiro = (pedido["vaga"], pedido["chave"],
-                                        pedido["roteiro"])
-            except Exception as exc:
-                self._responder(400, {"erro": f"pedido inválido: {exc}"})
-                return
+            if tamanho <= 0:
+                return {}
+            return json.loads(self.rfile.read(tamanho).decode("utf-8"))
+
+        def _executar(self, funcao, *args, chave: str = ""):
             if not _TRAVA.acquire(blocking=False):
                 self._responder(409, {"erro": "motor ocupado, um render por vez"})
                 return
-            ESTADO.update(ocupado=True, ultima_chave=chave)
+            ESTADO.update(ocupado=True, ultima_chave=chave or ESTADO["ultima_chave"])
             try:
-                episodio = motor.produzir(vaga, chave, roteiro)
+                resultado = funcao(*args)
                 ESTADO.update(ultimo_erro="")
-                self._responder(200, episodio)
+                self._responder(200, resultado)
             except Exception as exc:
                 ESTADO.update(ultimo_erro=str(exc)[:300])
                 print(f"[novo-motor] ERRO_ALTO {chave}: {exc}", flush=True)
@@ -71,6 +112,75 @@ def servir():
             finally:
                 ESTADO.update(ocupado=False)
                 _TRAVA.release()
+
+        def do_GET(self):
+            caminho = _resumo(self.path)
+            if caminho == "/saude":
+                self._responder(200, {"ok": True, "novo": True, **ESTADO})
+            elif caminho in ("/ferramentas", "/muse/ferramentas"):
+                self._responder(200, MANIFESTO)
+            else:
+                self._responder(200, {"ok": True, "novo": True,
+                                      "servico": "pracinha-novo motor",
+                                      "ferramentas": "/ferramentas"})
+
+        def do_POST(self):
+            caminho = _resumo(self.path)
+            rotas = {"/produzir", "/pesquisar", "/baixar", "/cortar", "/editar"}
+            if caminho not in rotas:
+                self._responder(404, {"erro": "rota desconhecida"})
+                return
+            if not self._autorizado():
+                self._responder(403, {"erro": "chave do motor não confere"})
+                return
+            try:
+                pedido = self._corpo()
+            except Exception as exc:
+                self._responder(400, {"erro": f"pedido inválido: {exc}"})
+                return
+
+            if caminho == "/produzir":
+                try:
+                    vaga, chave, roteiro = (pedido["vaga"], pedido["chave"],
+                                            pedido["roteiro"])
+                except Exception as exc:
+                    self._responder(400, {"erro": f"pedido inválido: {exc}"})
+                    return
+                self._executar(motor.produzir, vaga, chave, roteiro, chave=chave)
+                return
+
+            if caminho == "/pesquisar":
+                self._executar(motor.pesquisar, pedido.get("roteiro") or {},
+                               chave=str(pedido.get("chave") or "pesquisar"))
+            elif caminho == "/baixar":
+                self._executar(
+                    motor.baixar,
+                    pedido.get("candidato") or {},
+                    pedido.get("roteiro") or {},
+                    chave=str((pedido.get("candidato") or {}).get("identificador") or "baixar"),
+                )
+            elif caminho == "/cortar":
+                self._executar(
+                    motor.cortar,
+                    str(pedido.get("identificador") or ""),
+                    pedido.get("roteiro") or {},
+                    int(pedido.get("segundos") or 50),
+                    float(pedido.get("tamanho") or 4.0),
+                    int(pedido.get("maximo") or 16),
+                    chave=str(pedido.get("identificador") or "cortar"),
+                )
+            else:  # /editar
+                self._executar(
+                    motor.editar,
+                    str(pedido.get("identificador") or ""),
+                    pedido.get("roteiro") or {},
+                    pedido.get("clipes") or [],
+                    str(pedido.get("serie") or ""),
+                    str(pedido.get("quando") or ""),
+                    str(pedido.get("chave") or ""),
+                    str(pedido.get("nome") or ""),
+                    chave=str(pedido.get("chave") or "editar"),
+                )
 
     print(f"[novo-motor] de pé na porta {cfg.port}", flush=True)
     ThreadingHTTPServer(("0.0.0.0", cfg.port), Handler).serve_forever()
