@@ -33,13 +33,27 @@ def _licenca(doc):
     return ""
 
 
+def _tema_confere(roteiro, texto):
+    """Filme fora do tema reprova aqui, antes de baixar/enfileirar.
+
+    termos_obrigatorios: pelo menos um tem que estar no titulo ou na
+    descricao. termos_proibidos: nenhum pode estar. Sem os campos,
+    vale o casamento de termos de sempre (pontos > 0 em buscar).
+    """
+    obrigatorios = [t.lower() for t in roteiro.get("termos_obrigatorios") or []]
+    proibidos = [t.lower() for t in roteiro.get("termos_proibidos") or []]
+    if obrigatorios and not any(t in texto for t in obrigatorios):
+        return False
+    return not any(t in texto for t in proibidos)
+
+
 def buscar(roteiro, registro):
-    """Candidatos pontuados pelo tema; devolve o melhor aprovado."""
+    """Candidatos pontuados pelo tema; fora do tema nem entra."""
     candidatos = {}
     for termo in roteiro["busca"]:
         q = urllib.parse.urlencode(
             {"q": f"{termo} AND mediatype:movies",
-             "fl[]": ["identifier", "title", "licenseurl", "collection", "date"],
+             "fl[]": ["identifier", "title", "description", "licenseurl", "collection", "date"],
              "rows": 10, "output": "json"}, doseq=True)
         try:
             docs = _get_json(f"https://archive.org/advancedsearch.php?{q}")["response"]["docs"]
@@ -48,7 +62,10 @@ def buscar(roteiro, registro):
             continue
         for doc in docs:
             ident = doc.get("identifier", "")
-            texto = (ident + " " + (doc.get("title") or "")).lower()
+            texto = (ident + " " + (doc.get("title") or "") + " "
+                     + str(doc.get("description") or "")).lower()
+            if not _tema_confere(roteiro, texto):
+                continue
             if any(b in texto for b in BANIDOS):
                 continue
             lic = _licenca(doc)
@@ -65,10 +82,18 @@ def buscar(roteiro, registro):
     return ordenados
 
 
-def baixar(candidato, destino_dir: Path, registro, teto=240):
+def baixar(candidato, destino_dir: Path, registro, teto=240, roteiro=None):
     """Baixa o menor mp4 do item; prova stream com ffprobe."""
     ident = candidato["identifier"]
     meta = _get_json(f"https://archive.org/metadata/{ident}", teto=30)
+    if roteiro is not None:
+        md = meta.get("metadata") or {}
+        texto = (ident + " " + str(md.get("title") or "") + " "
+                 + str(md.get("description") or "")).lower()
+        if not _tema_confere(roteiro, texto):
+            raise RuntimeError(
+                f"{ident}: filme fora do tema (titulo/descricao nao "
+                "casam com o roteiro) - reprovado antes de baixar")
     mp4s = [f for f in meta.get("files", [])
             if f["name"].lower().endswith(".mp4") and int(f.get("size") or 0) > 100_000]
     if not mp4s:
@@ -102,5 +127,6 @@ def baixar(candidato, destino_dir: Path, registro, teto=240):
         "arquivo": str(destino),
         "duracao_s": float(dados["format"]["duration"]),
         "pontos": candidato["pontos"],
+        "tema_aprovado": True,
         "aprovado": True,
     }
