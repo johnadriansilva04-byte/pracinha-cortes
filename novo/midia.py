@@ -12,7 +12,7 @@ import sys
 import urllib.request
 from pathlib import Path
 
-from . import melhores
+from . import fala, melhores
 
 MUSICA = {
     "titulo": "Banda do Batalhão Naval — Capitão Caçula (1918)",
@@ -46,9 +46,12 @@ def aprovar_roteiro(roteiro):
         problemas.append("frase pronta proibida")
     if "?" not in texto:
         problemas.append("sem pergunta especifica")
+    falado = fala.normalizar(texto, cta=roteiro.get("cta") or "")
+    problemas += fala.problemas(falado)
     if problemas:
         raise RuntimeError("roteiro reprovado: " + "; ".join(problemas))
-    return {**roteiro, "palavras": palavras, "aprovado": True}
+    return {**roteiro, "palavras": palavras, "texto_falado": falado,
+            "aprovado": True}
 
 
 def cortar(filme, destino: Path, segundos=52, teto=300, roteiro=None):
@@ -69,7 +72,7 @@ def cortar(filme, destino: Path, segundos=52, teto=300, roteiro=None):
         entradas += ["-ss", str(trecho["inicio_s"]), "-t",
                      str(trecho["duracao_s"]), "-i", filme["arquivo"]]
         filtros.append(
-            f"[{i}:v]crop='min(iw,ih*9/16)':ih,scale=720:1280,fps=30,"
+            f"[{i}:v]crop='min(iw,ih*9/16)':ih,scale=720:1280,fps=30,eq=brightness=0.10:contrast=1.08,"
             f"setsar=1[v{i}]")
     filtros.append("".join(f"[v{i}]" for i in range(len(selecao["trechos"])))
                    + f"concat=n={len(selecao['trechos'])}:v=1:a=0[vout]")
@@ -100,20 +103,127 @@ def _python_piper():
     raise RuntimeError("voz: piper nao encontrado")
 
 
+# Voz do veterano: viva, grave, sem soar robô (medido em 2026-12-19
+# contra a base Piper pura: F0 mediano 175->~165 Hz, presença 2-5 kHz
+# 2,1%->3,0% da energia, maior pausa 0,88s->pausa exata por pontuação).
+VOZ = {
+    # Piper: noise acima do padrão (0.5) dá variação de entonação;
+    # noise_w acima de 0.333 quebra o ritmo metronômico dos fonemas.
+    "noise_scale": 0.62,
+    "noise_w_scale": 0.55,
+    # Começa sem pressa e nunca acelera abaixo de 0.90 (não atropela).
+    # Escala inicial estimada pelas palavras (~3,14 palavras/s a escala
+    # 1, medido no faber com bordas aparadas), rumo a ~40,5s de voz.
+    "palavras_por_s": 3.14,
+    "escala_min": 0.90,
+    "escala_max": 1.30,
+    "alvo_s": 40.5,
+    # Pausa exata depois de cada frase, conforme a pontuação final.
+    "pausas_s": {".": 0.32, "?": 0.42, "!": 0.38},
+    # Ritmo por tipo de frase: gancho entra direto, pergunta respira,
+    # CTA final fecha com peso. Multiplica a escala global.
+    "ritmo_primeira": 0.98,
+    "ritmo_pergunta": 1.04,
+    "ritmo_exclamacao": 0.98,
+    "ritmo_cta": 1.05,
+    # Pós leve: -1 semitom com formante preservado (grave sem virar
+    # monstro), peito em 110 Hz, presença em 3,2 kHz, de-esser,
+    # compressão suave e teto de pico. Loudnorm da voz em -16 LUFS;
+    # a mixagem final segue mirando -14.
+    "pos": ("rubberband=pitch=0.94:formant=preserved,"
+            "highpass=f=65,bass=g=3:f=110:w=0.6,"
+            "equalizer=f=3200:t=o:w=1.2:g=2,deesser=i=0.3,"
+            "acompressor=threshold=0.125:ratio=3:attack=8:release=140:makeup=1.5,"
+            "loudnorm=I=-16:TP=-1.5:LRA=7,alimiter=limit=0.89"),
+    "maior_pausa_max_s": 0.95,
+}
+
+
+def _frases(texto):
+    """Frases com a pontuação final; travessão vira respiro de vírgula."""
+    texto = re.sub(r"\s+", " ", texto.replace("—", ", ").replace("...", ".")).strip()
+    frases = [f.strip() for f in re.findall(r"[^.!?]+[.!?]+|[^.!?]+$", texto)]
+    return [f for f in frases if f]
+
+
+def _texto_falado(roteiro):
+    """Fala corrida, sem soletração: sigla por extenso, número em
+    palavra, estrangeira traduzida, caixa alta como palavra comum.
+    A legenda guarda o roteiro original; só a voz recebe isto."""
+    return fala.normalizar(roteiro["roteiro"], cta=roteiro.get("cta") or "")
+
+
+def _maior_pausa(arquivo):
+    r = subprocess.run(
+        ["ffmpeg", "-i", str(arquivo), "-af", "silencedetect=noise=-45dB:d=0.3",
+         "-f", "null", "-"], capture_output=True, text=True, timeout=120)
+    pausas = [float(v) for v in re.findall(r"silence_duration:\s*([\d.]+)", r.stderr)]
+    return max(pausas, default=0.0)
+
+
+def _narrar_uma_vez(py, modelo, frases, destino, escala, teto):
+    pasta = destino.parent
+    partes = []
+    try:
+        for i, frase in enumerate(frases):
+            parte = pasta / f".{destino.stem}-frase{i}.wav"
+            partes.append(parte)
+            ritmo = 1.0
+            if i == 0:
+                ritmo = VOZ["ritmo_primeira"]
+            if frase.endswith("?"):
+                ritmo *= VOZ["ritmo_pergunta"]
+            elif frase.endswith("!"):
+                ritmo *= VOZ["ritmo_exclamacao"]
+            if i == len(frases) - 1 and len(frases) > 1:
+                ritmo *= VOZ["ritmo_cta"]
+            r = subprocess.run(
+                [py, "-m", "piper", "-m", str(modelo), "-f", str(parte),
+                 "--length-scale", f"{escala * ritmo:.3f}",
+                 "--noise-scale", str(VOZ["noise_scale"]),
+                 "--noise-w-scale", str(VOZ["noise_w_scale"]),
+                 "--sentence-silence", "0"],
+                input=frase, capture_output=True, text=True, timeout=teto)
+            if r.returncode != 0:
+                raise RuntimeError(f"voz: {r.stderr.strip()[-300:]}")
+        # Aparar o silêncio das bordas de cada frase e colar com a pausa
+        # exata da pontuação: respiro de gente, sem silêncio morto.
+        entradas, filtros = [], []
+        for i, (parte, frase) in enumerate(zip(partes, frases)):
+            entradas += ["-i", str(parte)]
+            pausa = 0.0 if i == len(frases) - 1 else VOZ["pausas_s"].get(frase[-1], 0.32)
+            aparo = ("silenceremove=start_periods=1:start_silence=0.03:"
+                     "start_threshold=-45dB,areverse,"
+                     "silenceremove=start_periods=1:start_silence=0.03:"
+                     "start_threshold=-45dB,areverse")
+            filtros.append(f"[{i}:a]{aparo},apad=pad_dur={pausa}[f{i}]")
+        coladas = "".join(f"[f{i}]" for i in range(len(frases)))
+        filtros.append(f"{coladas}concat=n={len(frases)}:v=0:a=1,{VOZ['pos']}[voz]")
+        rodar(["ffmpeg", "-y", "-v", "error"] + entradas +
+              ["-filter_complex", ";".join(filtros), "-map", "[voz]",
+               "-ar", "44100", "-ac", "1", "-c:a", "pcm_s16le", str(destino)],
+              teto, "voz-pos")
+    finally:
+        for parte in partes:
+            parte.unlink(missing_ok=True)
+
+
 def _narrar_edge(roteiro, destino: Path, teto=180):
     """Voz de veterano pelo edge-tts (já vinha nas dependências do motor).
 
     Sem PIPER_MODEL na máquina, é este o caminho: nada pro dono
-    configurar. Ajusta a velocidade rumo a 42s, igual ao Piper.
+    configurar. AntonioNeural um pouco mais grave (-6Hz) e sem pressa
+    (começa a -4%), ajustando a velocidade rumo a ~40s, igual ao Piper.
     """
     destino_mp3 = destino.with_suffix(".mp3")
-    taxa = 0
+    taxa = -4
     for _ in range(3):
         sinal = f"+{taxa}%" if taxa >= 0 else f"{taxa}%"
         r = subprocess.run(
             [sys.executable, "-m", "edge_tts", "--voice",
-             "pt-BR-AntonioNeural", f"--rate={sinal}",
-             "--text", roteiro["roteiro"], "--write-media", str(destino_mp3)],
+             "pt-BR-AntonioNeural", f"--rate={sinal}", "--pitch=-6Hz",
+             "--text", _texto_falado(roteiro),
+             "--write-media", str(destino_mp3)],
             capture_output=True, text=True, timeout=teto)
         if r.returncode != 0:
             raise RuntimeError(f"voz edge: {r.stderr.strip()[-300:]}")
@@ -121,9 +231,15 @@ def _narrar_edge(roteiro, destino: Path, teto=180):
                "-ar", "22050", "-ac", "1", str(destino)], 120, "voz-wav")
         d = duracao(destino)
         if 35 <= d + 0.8 <= 50:
-            return {"arquivo": str(destino), "duracao_s": d,
-                    "escala": taxa, "aprovado": True, "fonte": "edge-tts"}
-        taxa = int(min(max(taxa + (d - 42.0) / max(d, 1) * 100, -25), 40))
+            pausa = _maior_pausa(destino)
+            if pausa > VOZ["maior_pausa_max_s"]:
+                raise RuntimeError(
+                    f"voz reprovada: pausa de {pausa:.2f}s (silencio morto)")
+            return {"arquivo": str(destino), "duracao_s": d, "escala": taxa,
+                    "maior_pausa_s": round(pausa, 2),
+                    "aprovado": True, "fonte": "edge-tts"}
+        taxa = int(min(max(taxa + (d - VOZ["alvo_s"]) / max(d, 1) * 100,
+                           -25), 40))
     raise RuntimeError(f"voz reprovada: {d:.1f}s fora da faixa 35-50s")
 
 
@@ -133,20 +249,32 @@ def narrar(roteiro, destino: Path, modelo, teto=180):
     if not modelo or not Path(modelo).exists():
         return _narrar_edge(roteiro, destino, teto)
     py = _python_piper()
-    escala = 1.0
-    for _ in range(3):
-        r = subprocess.run(
-            [py, "-m", "piper", "-m", str(modelo), "-f", str(destino),
-             "--length-scale", str(escala), "--sentence-silence", "0.25"],
-            input=roteiro["roteiro"], capture_output=True, text=True, timeout=teto)
-        if r.returncode != 0:
-            raise RuntimeError(f"voz: {r.stderr.strip()[-300:]}")
+    frases = _frases(_texto_falado(roteiro))
+    if not frases:
+        raise RuntimeError("voz: roteiro sem frases")
+    palavras = len(roteiro["roteiro"].split())
+    escala = min(max(VOZ["alvo_s"] * VOZ["palavras_por_s"] / max(palavras, 1),
+                     VOZ["escala_min"]), VOZ["escala_max"])
+    d = 0.0
+    for tentativa in range(3):
+        _narrar_uma_vez(py, modelo, frases, destino, escala, teto)
         d = duracao(destino)
-        if 35 <= d + 0.8 <= 50:
-            return {"arquivo": str(destino), "duracao_s": d,
-                    "escala": escala, "aprovado": True}
-        # ajusta a velocidade rumo a 42s, sem deformar (teto 1.35)
-        escala = min(max(escala * 42.0 / max(d, 1), 0.8), 1.35)
+        total = d + 0.8
+        # Aceita de primeira na faixa confortável; na última tentativa,
+        # qualquer total dentro do padrão 35-50s.
+        if 39 <= total <= 47 or (tentativa == 2 and 35 <= total <= 50):
+            pausa = _maior_pausa(destino)
+            if pausa > VOZ["maior_pausa_max_s"]:
+                raise RuntimeError(
+                    f"voz reprovada: pausa de {pausa:.2f}s (silencio morto)")
+            return {"arquivo": str(destino), "duracao_s": d, "escala": escala,
+                    "frases": len(frases), "maior_pausa_s": round(pausa, 2),
+                    "receita": {k: VOZ[k] for k in
+                                ("noise_scale", "noise_w_scale", "pausas_s")},
+                    "aprovado": True}
+        # Ajusta rumo ao alvo sem atropelar nem arrastar.
+        escala = min(max(escala * VOZ["alvo_s"] / max(d, 1),
+                         VOZ["escala_min"]), VOZ["escala_max"])
     raise RuntimeError(f"voz reprovada: {d:.1f}s fora da faixa 35-50s")
 
 
@@ -200,9 +328,12 @@ def montar(corte, voz, leg, destino: Path, pasta: Path, teto=300):
     stem = pasta / "musica-stem.wav"
     filtro = (
         "[1:a]adelay=50|50,apad=whole_dur={t},asplit=2[voz][vozsc];"
-        "[2:a]aloop=loop=-1:size=2e9,atrim=0:{t},volume=-7dB,"
+        # Ducking mais leve (ratio 5, música a -5dB): com a voz nova,
+        # mais presente, o ratio 8 enterrava a música (stem a -40,6dB
+        # de média); assim ela segue audível sob a voz, sem competir.
+        "[2:a]aloop=loop=-1:size=2e9,atrim=0:{t},volume=-5dB,"
         "afade=t=in:d=1,afade=t=out:st={fade}:d=2[mus];"
-        "[mus][vozsc]sidechaincompress=threshold=0.03:ratio=8:attack=20:release=300[musd];"
+        "[mus][vozsc]sidechaincompress=threshold=0.03:ratio=5:attack=20:release=300[musd];"
         "[musd]asplit=2[stem][musmix];"
         "[voz][musmix]amix=inputs=2:duration=first:normalize=0,"
         "loudnorm=I=-14:TP=-1.5:LRA=11[aout]"
@@ -211,6 +342,8 @@ def montar(corte, voz, leg, destino: Path, pasta: Path, teto=300):
            "-i", corte["arquivo"], "-i", voz["arquivo"], "-i", str(musica),
            "-filter_complex",
            f"[0:v]trim=0:{total},subtitles={leg['arquivo']}[vout];" + filtro,
+           # Stem da música é saída separada: sem o -map depois do destino,
+           # ele vazava como 2ª faixa de áudio dentro do mp4.
            "-map", "[vout]", "-map", "[aout]",
            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-threads", "2",
            "-c:a", "aac", "-b:a", "160k", "-shortest", str(destino),
@@ -241,6 +374,18 @@ def _silencio_inicial(arquivo):
     return float(m.group(1)) if m else 0.0
 
 
+def _loudness(arquivo):
+    """LUFS integrado e pico verdadeiro, medidos (loudnorm print)."""
+    r = subprocess.run(["ffmpeg", "-i", str(arquivo), "-vn", "-af",
+                        "loudnorm=print_format=json", "-f", "null", "-"],
+                       capture_output=True, text=True, timeout=180)
+    m = re.search(r'"input_i"\s*:\s*"(-?[\d.]+)".*?"input_tp"\s*:\s*"(-?[\d.]+)"',
+                  r.stderr, re.S)
+    if not m:
+        raise RuntimeError("conferencia: loudness nao medido")
+    return {"lufs": float(m.group(1)), "pico_tp": float(m.group(2))}
+
+
 def _media_db(arquivo):
     r = subprocess.run(["ffmpeg", "-i", str(arquivo), "-af", "volumedetect",
                         "-f", "null", "-"], capture_output=True, text=True, timeout=120)
@@ -259,9 +404,11 @@ def conferir(roteiro, filme, montagem, cap, destino_quadros: Path):
     trilhas_audio = sum(1 for s in dados["streams"]
                         if s["codec_type"] == "audio")
     tem_audio = trilhas_audio >= 1
-    silencio_inicial = _silencio_inicial(arquivo)
     d = float(dados["format"]["duration"])
     stem_db = _media_db(montagem["stem"])
+    loud = _loudness(arquivo)
+    maior_pausa = _maior_pausa(arquivo)
+    silencio_inicial = _silencio_inicial(arquivo)
     itens = {
         "duracao_35_50": 35 <= d <= 50,
         "resolucao_720x1280": (video.get("width"), video.get("height")) == (720, 1280),
@@ -272,6 +419,9 @@ def conferir(roteiro, filme, montagem, cap, destino_quadros: Path):
             montagem.get("trechos_aprovados")),
         "filme_do_tema": bool(filme.get("tema_aprovado")),
         "musica_audivel_stem": stem_db > -40,
+        "audio_lufs_-14_aprox": -16.5 <= loud["lufs"] <= -11.5,
+        "pico_sem_clipping": loud["pico_tp"] <= -0.3,
+        "sem_silencio_morto": maior_pausa < 1.0,
         "roteiro_aprovado": bool(roteiro.get("aprovado")),
         "filme_com_licenca": bool(filme.get("licenca")),
         "capa_do_video": Path(cap["arquivo"]).exists(),
@@ -281,8 +431,10 @@ def conferir(roteiro, filme, montagem, cap, destino_quadros: Path):
            str(destino_quadros)], 120, "quadros")
     aprovado = all(itens.values())
     resultado = {"itens": itens, "duracao_s": d, "stem_musica_db": stem_db,
-                 "trilhas_audio": trilhas_audio,
+                 "lufs": loud["lufs"], "pico_tp": loud["pico_tp"],
+                 "maior_pausa_s": round(maior_pausa, 2),
                  "silencio_inicial_s": round(silencio_inicial, 2),
+                 "trilhas_audio": trilhas_audio,
                  "quadros": str(destino_quadros), "aprovado": aprovado}
     if not aprovado:
         raise RuntimeError("conferencia reprovou: " +

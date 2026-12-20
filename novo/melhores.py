@@ -32,7 +32,7 @@ def _quadros(arquivo, inicio, fim, teto=240):
     cmd = ["ffmpeg", "-v", "error", "-ss", str(inicio), "-i", str(arquivo)]
     if fim:
         cmd += ["-t", str(max(fim - inicio, 1))]
-    cmd += ["-vf", f"fps=1/{PASSO_S:g},scale={LARG}:{ALT}",
+    cmd += ["-vf", f"fps=1/{PASSO_S:g},eq=brightness=0.10:contrast=1.08,scale={LARG}:{ALT}",
             "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
     r = subprocess.run(cmd, capture_output=True, timeout=teto)
     if r.returncode != 0:
