@@ -407,6 +407,26 @@ def _fracao_cartao(arquivo, duracao_s):
     return cartoes / len(quadros)
 
 
+def _abertura(arquivo):
+    """Primeiros 2s remedidos no video FINAL: filme em movimento,
+    nunca tela solida/cartao de abertura (Cinema 19/12 abriu bege)."""
+    cmd = ["ffmpeg", "-v", "error", "-i", str(arquivo), "-t", "2",
+           "-vf", f"fps=2,scale={melhores.LARG}:{melhores.ALT}",
+           "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
+    r = subprocess.run(cmd, capture_output=True, timeout=60)
+    tamanho = melhores.LARG * melhores.ALT * 3
+    quadros = [r.stdout[i * tamanho:(i + 1) * tamanho]
+               for i in range(len(r.stdout) // tamanho)]
+    if not quadros:
+        return {"aprovada": False, "motivo": "sem quadro de abertura"}
+    medidas = [melhores.medir(q) for q in quadros]
+    ruins = sum(1 for m in medidas if m["solido"] or m["cartao"])
+    return {"aprovada": ruins == 0, "quadros": len(quadros),
+            "solidos_ou_cartao": ruins,
+            "desvio_medio": round(
+                sum(m["desvio"] for m in medidas) / len(medidas), 1)}
+
+
 def conferir(roteiro, filme, montagem, cap, destino_quadros: Path):
     """Conferência item a item; reprova alto se qualquer item falhar."""
     arquivo = montagem["arquivo"]
@@ -424,6 +444,7 @@ def conferir(roteiro, filme, montagem, cap, destino_quadros: Path):
     maior_pausa = _maior_pausa(arquivo)
     silencio_inicial = _silencio_inicial(arquivo)
     fracao_cartao = _fracao_cartao(arquivo, d)
+    abertura = _abertura(arquivo)
     itens = {
         "duracao_35_50": 35 <= d <= 50,
         "resolucao_720x1280": (video.get("width"), video.get("height")) == (720, 1280),
@@ -434,6 +455,7 @@ def conferir(roteiro, filme, montagem, cap, destino_quadros: Path):
             montagem.get("trechos_aprovados")),
         "filme_do_tema": bool(filme.get("tema_aprovado")),
         "sem_cartao_texto": fracao_cartao <= 0.2,
+        "abertura_filme_movimento": abertura["aprovada"],
         "musica_audivel_stem": stem_db > -40,
         "audio_lufs_-14_aprox": -16.5 <= loud["lufs"] <= -11.5,
         "pico_sem_clipping": loud["pico_tp"] <= -0.3,
@@ -452,6 +474,8 @@ def conferir(roteiro, filme, montagem, cap, destino_quadros: Path):
                  "silencio_inicial_s": round(silencio_inicial, 2),
                  "trilhas_audio": trilhas_audio,
                  "fracao_cartao": round(fracao_cartao, 2),
+                 "abertura": abertura,
+                 "filme": filme.get("identificador") or "",
                  "quadros": str(destino_quadros), "aprovado": aprovado}
     if not aprovado:
         raise RuntimeError("conferencia reprovou: " +
