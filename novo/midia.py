@@ -12,6 +12,8 @@ import sys
 import urllib.request
 from pathlib import Path
 
+from . import melhores
+
 MUSICA = {
     "titulo": "Banda do Batalhão Naval — Capitão Caçula (1918)",
     "licenca": "dominio_publico",
@@ -49,38 +51,43 @@ def aprovar_roteiro(roteiro):
     return {**roteiro, "palavras": palavras, "aprovado": True}
 
 
-def cortar(filme, destino: Path, segundos=52, teto=300):
-    """9:16 em movimento desde o 1º quadro; pula cartão de título inicial."""
+def cortar(filme, destino: Path, segundos=52, teto=300, roteiro=None):
+    """Melhores partes do filme, cena a cena, em 9:16.
+
+    Nada de inicio fixo: melhores.selecionar mede movimento, nitidez,
+    contraste e rosto/acao, reprova solido/cartao/creditos e casa cada
+    cena do roteiro com o trecho. Sem trecho bom, erro alto aqui -
+    filme fora do tema nao chega na fila.
+    """
     if not filme.get("aprovado"):
         raise RuntimeError("corte: filme nao aprovado")
-    total = filme["duracao_s"]
-    inicios = [44, 20, 8, 2, 60, 90]
-    ultimo = None
-    for inicio in inicios:
-        if inicio + 10 > total:
-            continue
-        trecho = min(segundos, total - inicio)
-        if trecho < 40 and total >= 40:
-            continue
-        # fonte curta: repete em loop ate cobrir a voz, movimento mantido
-        loop = ["-stream_loop", "-1"] if total < segundos else []
-        trecho = segundos if loop else trecho
-        rodar(["ffmpeg", "-y", "-v", "error", "-ss", str(inicio)] + loop +
-              ["-i", filme["arquivo"], "-t", str(trecho),
-               "-vf", "crop='min(iw,ih*9/16)':ih,scale=720:1280,fps=30",
-               "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
-               "-threads", "2", str(destino)], teto, "corte")
-        # movimento provado: sem congelamento >=2s
-        r = subprocess.run(
-            ["ffmpeg", "-i", str(destino), "-vf", "freezedetect=n=-50dB:d=2",
-             "-f", "null", "-"], capture_output=True, text=True, timeout=180)
-        paradas = r.stderr.count("freeze_start")
-        if paradas == 0:
-            return {"arquivo": str(destino), "inicio_fonte_s": inicio,
-                    "duracao_s": duracao(destino), "congelamentos": 0,
-                    "aprovado": True}
-        ultimo = f"inicio {inicio}s com {paradas} congelamento(s)"
-    raise RuntimeError(f"corte reprovado: {ultimo}")
+    selecao = melhores.selecionar(
+        filme["arquivo"], filme["duracao_s"], segundos,
+        roteiro=roteiro, teto=teto)
+    entradas, filtros = [], []
+    for i, trecho in enumerate(selecao["trechos"]):
+        entradas += ["-ss", str(trecho["inicio_s"]), "-t",
+                     str(trecho["duracao_s"]), "-i", filme["arquivo"]]
+        filtros.append(
+            f"[{i}:v]crop='min(iw,ih*9/16)':ih,scale=720:1280,fps=30,"
+            f"setsar=1[v{i}]")
+    filtros.append("".join(f"[v{i}]" for i in range(len(selecao["trechos"])))
+                   + f"concat=n={len(selecao['trechos'])}:v=1:a=0[vout]")
+    rodar(["ffmpeg", "-y", "-v", "error"] + entradas +
+          ["-filter_complex", ";".join(filtros), "-map", "[vout]",
+           "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+           "-threads", "2", str(destino)], teto, "corte")
+    # Movimento provado no corte final: sem congelamento >=2s.
+    r = subprocess.run(
+        ["ffmpeg", "-i", str(destino), "-vf", "freezedetect=n=-50dB:d=2",
+         "-f", "null", "-"], capture_output=True, text=True, timeout=180)
+    paradas = r.stderr.count("freeze_start")
+    if paradas:
+        raise RuntimeError(f"corte reprovado: {paradas} congelamento(s)")
+    return {"arquivo": str(destino), "duracao_s": duracao(destino),
+            "trechos": selecao["trechos"],
+            "janelas_aprovadas": selecao["janelas_aprovadas"],
+            "congelamentos": 0, "aprovado": True}
 
 
 def _python_piper():
@@ -162,7 +169,7 @@ def legenda(roteiro, voz, nome_serie, destino: Path):
     feita = 0
     for trecho in trechos:
         fim = feita + total * len(trecho.split()) / len(palavras)
-        linhas.append(f"Dialogue: 0,{_tempo(feita + 0.4)},{_tempo(fim + 0.4)},Legenda,,0,0,0,,{trecho}")
+        linhas.append(f"Dialogue: 0,{_tempo(feita + 0.05)},{_tempo(fim + 0.05)},Legenda,,0,0,0,,{trecho}")
         feita = fim
     destino.write_text("\n".join(linhas), encoding="utf-8")
     return {"arquivo": str(destino), "trechos": len(trechos), "aprovado": True}
@@ -192,7 +199,7 @@ def montar(corte, voz, leg, destino: Path, pasta: Path, teto=300):
     musica = _musica(pasta / "musica-fonte.mp3")
     stem = pasta / "musica-stem.wav"
     filtro = (
-        "[1:a]adelay=400|400,apad=whole_dur={t},asplit=2[voz][vozsc];"
+        "[1:a]adelay=50|50,apad=whole_dur={t},asplit=2[voz][vozsc];"
         "[2:a]aloop=loop=-1:size=2e9,atrim=0:{t},volume=-7dB,"
         "afade=t=in:d=1,afade=t=out:st={fade}:d=2[mus];"
         "[mus][vozsc]sidechaincompress=threshold=0.03:ratio=8:attack=20:release=300[musd];"
@@ -204,12 +211,14 @@ def montar(corte, voz, leg, destino: Path, pasta: Path, teto=300):
            "-i", corte["arquivo"], "-i", voz["arquivo"], "-i", str(musica),
            "-filter_complex",
            f"[0:v]trim=0:{total},subtitles={leg['arquivo']}[vout];" + filtro,
-           "-map", "[vout]", "-map", "[aout]", "-map", "[stem]",
+           "-map", "[vout]", "-map", "[aout]",
            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-threads", "2",
            "-c:a", "aac", "-b:a", "160k", "-shortest", str(destino),
-           "-c:a", "pcm_s16le", str(stem)], teto, "montagem")
+           "-map", "[stem]", "-c:a", "pcm_s16le", str(stem)], teto, "montagem")
     return {"arquivo": str(destino), "duracao_s": duracao(destino),
-            "musica": MUSICA, "stem": str(stem), "aprovado": True}
+            "musica": MUSICA, "stem": str(stem),
+            "trechos_aprovados": bool(corte.get("trechos")),
+            "aprovado": True}
 
 
 def capa(corte, montagem, destino: Path, teto=120):
@@ -219,6 +228,17 @@ def capa(corte, montagem, destino: Path, teto=120):
            "-i", corte["arquivo"], "-frames:v", "1", "-q:v", "3", str(destino)],
           teto, "capa")
     return {"arquivo": str(destino), "segundo": meio, "aprovado": True}
+
+
+def _silencio_inicial(arquivo):
+    """Segundos de silencio antes do primeiro som (gancho atrasado)."""
+    r = subprocess.run(
+        ["ffmpeg", "-i", str(arquivo), "-af",
+         "silencedetect=noise=-45dB:d=0.05", "-f", "null", "-"],
+        capture_output=True, text=True, timeout=120)
+    m = re.search(r"silence_start:\s*0(?:\.0+)?\b.*?silence_end:\s*([\d.]+)",
+                  r.stderr, re.S)
+    return float(m.group(1)) if m else 0.0
 
 
 def _media_db(arquivo):
@@ -236,13 +256,21 @@ def conferir(roteiro, filme, montagem, cap, destino_quadros: Path):
                "-of", "json", arquivo], 60, "conferencia")
     dados = json.loads(r.stdout)
     video = next((s for s in dados["streams"] if s["codec_type"] == "video"), {})
-    tem_audio = any(s["codec_type"] == "audio" for s in dados["streams"])
+    trilhas_audio = sum(1 for s in dados["streams"]
+                        if s["codec_type"] == "audio")
+    tem_audio = trilhas_audio >= 1
+    silencio_inicial = _silencio_inicial(arquivo)
     d = float(dados["format"]["duration"])
     stem_db = _media_db(montagem["stem"])
     itens = {
         "duracao_35_50": 35 <= d <= 50,
         "resolucao_720x1280": (video.get("width"), video.get("height")) == (720, 1280),
         "audio_presente": tem_audio,
+        "uma_trilha_audio_mixada": trilhas_audio == 1,
+        "sem_silencio_inicial": silencio_inicial < 0.25,
+        "trechos_melhores_aprovados": bool(
+            montagem.get("trechos_aprovados")),
+        "filme_do_tema": bool(filme.get("tema_aprovado")),
         "musica_audivel_stem": stem_db > -40,
         "roteiro_aprovado": bool(roteiro.get("aprovado")),
         "filme_com_licenca": bool(filme.get("licenca")),
@@ -253,6 +281,8 @@ def conferir(roteiro, filme, montagem, cap, destino_quadros: Path):
            str(destino_quadros)], 120, "quadros")
     aprovado = all(itens.values())
     resultado = {"itens": itens, "duracao_s": d, "stem_musica_db": stem_db,
+                 "trilhas_audio": trilhas_audio,
+                 "silencio_inicial_s": round(silencio_inicial, 2),
                  "quadros": str(destino_quadros), "aprovado": aprovado}
     if not aprovado:
         raise RuntimeError("conferencia reprovou: " +

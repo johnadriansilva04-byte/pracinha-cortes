@@ -54,21 +54,26 @@ class Motor:
                              f"{serie} {vaga['quando']}", chave)
         roteiro = midia.aprovar_roteiro(roteiro)
 
-        filme = None
+        filme = corte = None
         for candidato in fontes.buscar(roteiro, self.registro):
             try:
                 filme = fontes.baixar(
                     candidato, self.cfg.data_dir / "fontes" / serie,
-                    self.registro)
+                    self.registro, roteiro=roteiro)
+                # Melhores partes ja aqui: filme fora do tema ou sem
+                # trecho bom reprova alto e pula pro proximo candidato,
+                # nunca entrega torto em silencio.
+                corte = midia.cortar(filme, pasta / "corte-916.mp4",
+                                     teto=self.cfg.teto_render,
+                                     roteiro=roteiro)
                 break
             except Exception as exc:
+                filme = corte = None
                 self.registro.gravar("fontes", "PULOU_CANDIDATO",
                                      f"{candidato['identifier']}: {exc}", chave)
-        if not filme:
-            raise RuntimeError(f"{serie}: nenhuma fonte livre aprovada")
-
-        corte = midia.cortar(filme, pasta / "corte-916.mp4",
-                             teto=self.cfg.teto_render)
+        if not filme or not corte:
+            raise RuntimeError(
+                f"{serie}: nenhuma fonte livre do tema com trecho aprovado")
         voz = midia.narrar(roteiro, pasta / "voz.wav", self.cfg.piper_model)
         leg = midia.legenda(roteiro, voz, vaga["nome"], pasta / "legenda.ass")
         montagem = midia.montar(corte, voz, leg, pasta / "video.mp4", pasta,
