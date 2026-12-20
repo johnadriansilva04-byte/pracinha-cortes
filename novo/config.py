@@ -1,4 +1,10 @@
-"""Configuração do motor novo: MESMAS variáveis que já existem."""
+"""Configuração do motor novo: MESMAS variáveis que já existem.
+
+Fontes de vídeo (novo/fontes.py): archive.org sempre; bancos de
+stock entram se a chave existir — PEXELS_KEY (pexels.com/api) e/ou
+PIXABAY_KEY (pixabay.com/api/docs), as duas grátis. Sem chave, a
+fonte não entra e o archive segue sozinho.
+"""
 import os
 from pathlib import Path
 
