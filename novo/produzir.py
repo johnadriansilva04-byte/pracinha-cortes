@@ -55,7 +55,8 @@ class Motor:
         roteiro = midia.aprovar_roteiro(roteiro)
 
         filme = corte = None
-        for candidato in fontes.buscar(roteiro, self.registro):
+        banidos = fontes.carregar_banidos(self.cfg, self.registro)
+        for candidato in fontes.buscar(roteiro, self.registro, banidos):
             try:
                 filme = fontes.baixar(
                     candidato, self.cfg.data_dir / "fontes" / serie,
@@ -106,5 +107,5 @@ class Motor:
             "duracao_s": montagem["duracao_s"],
             "filme": filme["identificador"],
             "licenca_filme": filme["licenca"],
-            "conferencia": conferencia["itens"],
+            "conferencia": conferencia,
         }
