@@ -9,8 +9,12 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+# Material gasto nomeado. "ince" generico saiu: banir o catalogo
+# inteiro foi largo demais (correcao do dono 19/12); banido de
+# verdade e o id no registro material-banido.json do cofre, que
+# sobrevive a reset e e lido em carregar_banidos().
 BANIDOS = ("aranhas", "orchidas", "orquideas", "victoria-regia",
-           "vitoria-regia", "kamayura", "flores-do-campo", "ince")
+           "vitoria-regia", "kamayura", "flores-do-campo")
 COLECOES_PD = {"prelinger", "prelingerhomemovies", "usgovfilms", "FedFlix"}
 UA = {"User-Agent": "PracinhaNovo/1.0"}
 
@@ -47,7 +51,29 @@ def _tema_confere(roteiro, texto):
     return not any(t in texto for t in proibidos)
 
 
-def buscar(roteiro, registro):
+def carregar_banidos(cfg, registro):
+    """Ids banidos do cofre (material-banido.json). Fail-closed:
+    cofre ligado e registro ilegivel = erro alto, nao libera."""
+    if not cfg.cofre_ligado:
+        return []
+    url = (f"{cfg.supabase_url}/storage/v1/object/docs/"
+           "material-banido.json")
+    req = urllib.request.Request(url, headers={
+        "apikey": cfg.supabase_key,
+        "Authorization": f"Bearer {cfg.supabase_key}"})
+    try:
+        with urllib.request.urlopen(req, timeout=15) as r:
+            dados = json.loads(r.read().decode("utf-8"))
+    except Exception as exc:
+        raise RuntimeError(
+            f"fontes: registro de banidos ilegivel, nao produzo "
+            f"as cegas: {exc}")
+    ids = [str(i).lower() for i in dados.get("ids") or [] if i]
+    registro.gravar("fontes", "BANIDOS", f"{len(ids)} ids do cofre")
+    return ids
+
+
+def buscar(roteiro, registro, banidos_ids=()):
     """Candidatos pontuados pelo tema; fora do tema nem entra."""
     candidatos = {}
     for termo in roteiro["busca"]:
@@ -65,6 +91,8 @@ def buscar(roteiro, registro):
             texto = (ident + " " + (doc.get("title") or "") + " "
                      + str(doc.get("description") or "")).lower()
             if not _tema_confere(roteiro, texto):
+                continue
+            if ident.lower() in set(banidos_ids):
                 continue
             if any(b in texto for b in BANIDOS):
                 continue
