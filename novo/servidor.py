@@ -9,6 +9,7 @@ import threading
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from . import imagens
 from .config import Config
 from .produzir import Motor
 
@@ -49,6 +50,16 @@ MANIFESTO = {
             "entrada": {"identificador": "id baixado", "roteiro": "objeto",
                         "segundos": "50", "tamanho": "4", "maximo": "16"},
             "saida": {"clipes": "lista de {indice, url, inicio_s, duracao_s, visual}"},
+        },
+        {
+            "nome": "imagem",
+            "metodo": "POST",
+            "rota": "/imagem",
+            "entrada": {"prompt": "texto do que desenhar", "largura": "1080",
+                        "altura": "1920", "seed": "opcional"},
+            "saida": {"url": "URL pública da imagem (confere e usa direto)",
+                      "arquivo": "caminho", "seed": "número",
+                      "licenca": "texto"},
         },
         {
             "nome": "editar",
@@ -126,7 +137,8 @@ def servir():
 
         def do_POST(self):
             caminho = _resumo(self.path)
-            rotas = {"/produzir", "/pesquisar", "/baixar", "/cortar", "/editar"}
+            rotas = {"/produzir", "/pesquisar", "/baixar", "/cortar",
+                     "/editar", "/imagem"}
             if caminho not in rotas:
                 self._responder(404, {"erro": "rota desconhecida"})
                 return
@@ -168,6 +180,18 @@ def servir():
                     float(pedido.get("tamanho") or 4.0),
                     int(pedido.get("maximo") or 16),
                     chave=str(pedido.get("identificador") or "cortar"),
+                )
+            elif caminho == "/imagem":
+                prompt = str(pedido.get("prompt") or "")
+                if not prompt.strip():
+                    self._responder(400, {"erro": "prompt vazio"})
+                    return
+                self._executar(
+                    imagens.gerar, prompt, cfg,
+                    int(pedido.get("largura") or 1080),
+                    int(pedido.get("altura") or 1920),
+                    pedido.get("seed"),
+                    chave=f"imagem:{prompt[:40]}",
                 )
             else:  # /editar
                 self._executar(

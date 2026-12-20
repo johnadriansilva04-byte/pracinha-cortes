@@ -1,0 +1,124 @@
+"""Gerador de imagem: prompt -> arquivo, sem chave e sem gastar cota.
+
+Pollinations.ai é a fonte: API pública de geração (FLUX por trás),
+não pede token e não mexe na conta Cloudflare do dono — por isso a
+imagem não compete com os neurônios do LLM que atende o direct.
+Decisão do dono 20/12/2026: nada de Workers AI para imagem, a cota
+é do atendimento.
+
+Lei 1: teto de tempo em tudo — imagem que não sai em 180s reprova
+alto; o Muse retenta com outro prompt em vez de esperar muda.
+"""
+import hashlib
+import json
+import random
+import time
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+URL_BASE = "https://image.pollinations.ai/prompt/"
+TETO_SEG = 180
+MIN_BYTES = 10_000
+
+
+def _parece_imagem(dados: bytes) -> bool:
+    """Confere os magic bytes: erro da API vem JSON/texto, não imagem."""
+    if len(dados) < MIN_BYTES:
+        return False
+    return (dados[:3] == b"\xff\xd8\xff"          # jpeg
+            or dados[:8] == b"\x89PNG\r\n\x1a\n"  # png
+            or dados[:4] == b"RIFF" and dados[8:12] == b"WEBP")
+
+
+def _tipo(dados: bytes) -> str:
+    """Content-Type certo pro Supabase: a API pode devolver png/webp."""
+    if dados[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if dados[:4] == b"RIFF" and dados[8:12] == b"WEBP":
+        return "image/webp"
+    return "image/jpeg"
+
+
+def _subir(cfg, arquivo: Path, nome: str, tipo: str) -> str:
+    """Sobe pro bucket público: o Muse recebe URL, não caminho de máquina.
+
+    Mesmo padrão do _subir do Motor (vídeo/capa): duas tentativas,
+    falha alta — imagem sem URL não serve pro fluxo do Muse.
+    """
+    if not cfg.cofre_ligado:
+        raise RuntimeError("Supabase não configurado no motor "
+                           "(SUPABASE_URL/SUPABASE_KEY)")
+    dados = arquivo.read_bytes()
+    url = (f"{cfg.supabase_url}/storage/v1/object/"
+           f"{cfg.posts_bucket_publico}/{nome}")
+    ultimo = None
+    for tentativa in (1, 2):
+        req = urllib.request.Request(
+            url, data=dados, method="POST",
+            headers={"apikey": cfg.supabase_key,
+                     "Authorization": f"Bearer {cfg.supabase_key}",
+                     "Content-Type": tipo, "x-upsert": "true"})
+        try:
+            with urllib.request.urlopen(req, timeout=120) as r:
+                if r.status < 300:
+                    return (f"{cfg.supabase_url}/storage/v1/object/public/"
+                            f"{cfg.posts_bucket_publico}/{nome}")
+                ultimo = f"HTTP {r.status}"
+        except Exception as exc:
+            ultimo = str(exc)
+        time.sleep(2)
+    raise RuntimeError(f"upload da imagem falhou {nome}: {ultimo}")
+
+
+def gerar(prompt: str, cfg, largura: int = 1080, altura: int = 1920,
+          seed: int | None = None, modelo: str = "flux") -> dict:
+    """Gera uma imagem única e devolve o caminho do arquivo.
+
+    seed aleatória por padrão: duas chamadas com o mesmo prompt
+    nunca devolvem a mesma imagem — é o "sempre novo, zerado" que
+    o dono pediu para capa e miolo de cada série.
+    """
+    prompt = " ".join(str(prompt or "").split())[:900]
+    if not prompt:
+        raise RuntimeError("imagem: prompt vazio")
+    if seed is None:
+        seed = random.randint(1, 2_000_000_000)
+    q = urllib.parse.urlencode({
+        "width": int(largura), "height": int(altura),
+        "seed": int(seed), "nologo": "true", "model": modelo,
+    })
+    url = f"{URL_BASE}{urllib.parse.quote(prompt)}?{q}"
+    inicio = time.time()
+    req = urllib.request.Request(url, headers={
+        "User-Agent": "PracinhaNovo/1.0", "Accept": "image/*"})
+    pasta = Path(cfg.data_dir) / "imagens"
+    pasta.mkdir(parents=True, exist_ok=True)
+    marca = hashlib.sha256(f"{prompt}:{seed}".encode()).hexdigest()[:16]
+    destino = pasta / f"{marca}.jpg"
+    if not destino.exists():
+        with urllib.request.urlopen(req, timeout=TETO_SEG) as r, \
+                destino.open("wb") as f:
+            while True:
+                bloco = r.read(1 << 20)
+                if not bloco:
+                    break
+                f.write(bloco)
+    dados = destino.read_bytes()
+    if not _parece_imagem(dados):
+        destino.unlink(missing_ok=True)
+        raise RuntimeError(
+            f"imagem: resposta não é imagem ({len(dados)} bytes) — "
+            "a API pode ter recusado o prompt ou estar fora")
+    tipo = _tipo(dados)
+    nome = f"imagem-{marca}.{tipo.rsplit('/', 1)[-1]}"
+    url = _subir(cfg, destino, nome, tipo)
+    return {
+        "arquivo": str(destino),
+        "url": url,
+        "prompt": prompt,
+        "seed": seed,
+        "bytes": len(dados),
+        "segundos": round(time.time() - inicio, 1),
+        "licenca": "imagem gerada (pollinations.ai, uso livre)",
+    }
