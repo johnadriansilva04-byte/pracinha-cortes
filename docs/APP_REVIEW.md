@@ -35,7 +35,7 @@ alter table mensagens add column if not exists contato text;
 ## 1.1 Senha do painel e resposta manual
 
 - O painel agora abre em `/entrar` e pede senha. A senha é a variável `PAINEL_SENHA`
-  (crie no Render). Se ela não existir, vale o `META_VERIFY_TOKEN`.
+  (no `.env` da máquina do dono). Se ela não existir, vale o `META_VERIFY_TOKEN`.
 - Depois de entrar, o endereço fica limpo: o acesso fica num cookie de 30 dias.
   O link antigo com `?chave=` continua funcionando e já cria o cookie.
 - Em **Conversas → clique na pessoa** existe a caixa de resposta. Ela envia pelo direct
@@ -61,10 +61,10 @@ Em inglês, para o formulário:
 ## 3. Pré-requisitos
 
 - [ ] Verificação do negócio aprovada (documento do titular ou CNPJ).
-- [ ] Política de privacidade publicada: `https://pracinha.onrender.com/privacidade`.
+- [ ] Política de privacidade publicada: `https://app.pracinha.online/privacidade`.
 - [ ] Ícone do app e categoria preenchidos no painel da Meta.
 - [ ] URL de exclusão de dados apontando para a mesma página.
-- [ ] Domínio `pracinha.onrender.com` e `pracinha.online` cadastrados.
+- [ ] Domínio `app.pracinha.online` cadastrado no túnel Cloudflare.
 
 ## 4. Roteiro do vídeo (2 a 3 minutos, tela do celular)
 
@@ -83,5 +83,5 @@ ou o perfil; narrar em voz alta o que está fazendo; nada de edição que escond
 ## 5. Depois de aprovado
 
 - Trocar o app para **Live** no painel da Meta.
-- Conferir no log do Render se aparece `[ig] falha ao enviar DM` — se aparecer, o token ou a permissão mudou.
+- Conferir no log do bot se aparece `[ig] falha ao enviar DM` — se aparecer, o token ou a permissão mudou.
 - Rodar um teste real com uma conta de outra pessoa.

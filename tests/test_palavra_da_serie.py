@@ -43,7 +43,7 @@ def test_fluxo_da_serie_manda_botao_do_manual_quando_ha_link(monkeypatch):
     texto, botoes, _ = app._primeira_da_serie("social")
 
     assert ("Ver o manual", "https://exemplo/pagar") in botoes
-    assert ("Guia grátis", "https://pracinha.onrender.com/guia/social.pdf") in botoes
+    assert ("Guia grátis", "https://app.pracinha.online/guia/social.pdf") in botoes
     assert "https://exemplo/pagar" in texto
 
 

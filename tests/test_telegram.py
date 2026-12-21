@@ -203,6 +203,6 @@ def test_maquina_de_trabalho_nao_rouba_o_webhook(monkeypatch):
     app_module._apontar_telegram()
     assert chamadas == []
 
-    monkeypatch.setenv("PUBLIC_URL", "https://pracinha.onrender.com")
+    monkeypatch.setenv("PUBLIC_URL", "https://app.pracinha.online")
     app_module._apontar_telegram()
-    assert chamadas == ["https://pracinha.onrender.com"]
+    assert chamadas == ["https://app.pracinha.online"]

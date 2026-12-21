@@ -32,7 +32,7 @@ import series
 
 app = FastAPI(title="Pracinha — cortes")
 
-# O log do Render free some rápido: guardar as últimas falhas aqui é o que permite
+# O log do container some rápido: guardar as últimas falhas aqui é o que permite
 # saber por que o reel não saiu, sem precisar de painel.
 _FALHAS: deque = deque(maxlen=20)
 
@@ -179,7 +179,7 @@ def saude() -> dict:
         "ok": True,
         "ocupado": ocupado,
         "filmes": len(cinema.FILMES),
-        "commit": (os.environ.get("RENDER_GIT_COMMIT") or "")[:7],
+        "commit": (os.environ.get("GIT_COMMIT") or "")[:7],
         "rotas": sorted(r.path for r in app.routes if getattr(r, "path", "").startswith("/")),
     }
 
@@ -206,7 +206,7 @@ def diagnostico(serie: str = "cinema") -> dict:
         _anotar("catalogo", exc)
     return {
         "ok": True,
-        "commit": (os.environ.get("RENDER_GIT_COMMIT") or "")[:7],
+        "commit": (os.environ.get("GIT_COMMIT") or "")[:7],
         "python": sys.version.split()[0],
         "memoria_livre_mb": livre_mb,
         "disco_tmp_livre_mb": round(livre / 1e6),

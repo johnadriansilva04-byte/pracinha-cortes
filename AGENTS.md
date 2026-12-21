@@ -1,22 +1,22 @@
-# Pracinha
+# Pracinha — motor de vídeo
 
-Bot de Instagram/Facebook que atende no direct, vende o Método Pracinha pelo
-Mercado Pago e publica vídeos sozinho. O painel do dono é a mesma aplicação
-FastAPI: uma página só, servida em `/painel`.
+Pesquisa, baixa, corta em clipes de 3–5s, narra, monta e confere o episódio. É o
+lado pesado do Pracinha, separado do bot: o bot (`pracinha`) enfileira e publica;
+este repo produz o vídeo. Precisa de ffmpeg.
 
 ## Como rodar
 
-```bash
-pip install -r requirements.txt
-uvicorn app:app --reload          # bot + painel
-python configurar.py https://seu-dominio   # valida o token e assina o webhook
-```
-
-O motor de cortes é um serviço separado (precisa de ffmpeg):
+Roda na máquina do dono, dentro do `docker-compose.local.yml` do repo `pracinha`
+(serviço `motor`, porta 8001). Sozinho:
 
 ```bash
-uvicorn worker_cortes:app --reload
+pip install -r requirements.txt   # precisa de ffmpeg no PATH
+python -m novo servidor-motor     # porta 8000
 ```
+
+O `uvicorn worker_cortes:app` é o worker antigo, sem `/pesquisar`, `/baixar`,
+`/cortar` nem `/editar`. Fonte da verdade do deploy:
+[`docs/OPERACAO-LOCAL.md`](https://github.com/johnadriansilva04-byte/pracinha/blob/main/docs/OPERACAO-LOCAL.md).
 
 ## Como testar
 
@@ -31,22 +31,26 @@ rede, ele está errado. Um teste novo entra no arquivo do módulo que ele cobre
 
 ## Mapa dos módulos
 
-- `app.py`: webhooks da Meta, rotas do painel, fila de publicação e o laço do dia.
-- `painel.py`: monta os números do painel; `painel_arte.py` guarda o HTML/CSS/JS.
-- `publicacao.py`: fala com o Graph (container, carrossel, reels, Página).
-- `cofre.py`: lê e grava os JSONs no Supabase Storage. Todo módulo delega para cá.
-- `posts.py`, `cortes.py`, `lotes.py`, `inventario.py`: fila, pedidos e esteira.
-- `cinema.py`, `roteirista.py`, `narracao.py`: o vídeo (dossiê, voz,
-  legenda queimada). Sem capa colorida nem arte gerada na abertura:
-  primeiro quadro é filme/foto e a capa é foto da caixa ou quadro bom.
-  `worker_cortes.py` amarra o pipeline.
-- `novo/clipes.py`: pedaços de 3–5s do filme para o Muse conferir antes
-  da edição. `novo/produzir.py` ganhou `pesquisar`, `baixar`, `cortar`
-  e `editar`; `novo/servidor.py` expõe as rotas da extensão. Contrato
-  em `EXTENSAO-MUSE.md`.
-- `brain.py`, `inspecao.py`, `palavras.py`: resposta do bot e defesa contra prompt.
-- `metodo.py`, `pagamento.py`, `vendas.py`: produto, checkout e entrega.
-- `emergencia.py`, `presenca.py`, `ausencia.py`, `autonomia.py`: freios e limites.
+- `novo/servidor.py`: servidor do motor (`http.server`), rotas `/produzir`,
+  `/pesquisar`, `/baixar`, `/cortar`, `/editar`, `/imagem`, `/ferramentas` e
+  `/saude`. Uma trava só: um render por vez.
+- `novo/produzir.py`: o `Motor` — recebe vaga + roteiro e amarra o pipeline.
+- `novo/fontes.py`, `novo/melhores.py`, `novo/clipes.py`, `novo/midia.py`:
+  busca material licenciado, escolhe o melhor trecho, corta em 3–5s e mexe em
+  áudio/vídeo com ffmpeg. `novo/fala.py` normaliza o texto da narração;
+  `novo/imagens.py` gera imagem quando o roteiro pede.
+- `coleta.py`, `busca.py`, `baixar.py`, `cinema.py`, `video.py`, `montagem.py`:
+  a geração antiga da coleta e da montagem, ainda usada pelo `worker_cortes.py`.
+- `narracao.py`, `voz_kokoro.py`, `voz_local.py`, `musica.py`, `tema.py`: voz
+  (Kokoro como padrão, edge/piper de reserva), trilha e tema visual.
+- `roteirista.py`, `series.py`, `vitrine.py`, `material_livre.py`: roteiro,
+  catálogo de séries e material de apoio.
+- `editor.py`, `entrega.py`, `worker_cortes.py`: o worker antigo (`/reel`,
+  `/cortar`, `/trabalhar`). Não é o que está no ar.
+- `cofre.py`, `inventario.py`, `posts.py`, `cortes.py`, `vendas.py`: estado no
+  Supabase e a fila. Todo módulo de estado delega para `cofre.py`.
+- `zap.py`, `top.py`, `padrao.py`, `votos.py`, `voz.py`: cópias mortas herdadas
+  do bot. Não são usadas pelo motor.
 
 ## Convenções
 
@@ -55,16 +59,25 @@ rede, ele está errado. Um teste novo entra no arquivo do módulo que ele cobre
 - Estado persistente: `def _ler()` e `def _gravar()` delegando para `cofre.ler` /
   `cofre.gravar`. Sem nuvem configurada, `_ler` devolve o vazio do tipo (ou o
   `padrao` que o módulo mantém em memória). Nunca levante exceção por falta de nuvem.
-- Rede só com `httpx`; todo cliente tem timeout. Em teste, o cliente do app é
-  trocado por `httpx.MockTransport`.
-- Nada de publicar duas vezes: a fila usa `posts.reservar` e os canais já feitos
-  ficam em `canais_ok`.
+- Rede só com `httpx`; todo cliente tem timeout. Em teste, o cliente é trocado
+  por `httpx.MockTransport`.
+- Um render por vez: a trava do `novo/servidor.py` responde 409 quando ocupado.
 - Segredo que falta fecha a porta (403), não abre.
 
 ## Deploy
 
-`render.yaml` sobe o motor com o `Dockerfile` da raiz
-(`python -m novo servidor-motor`). O bot é o outro repo, `pracinha`.
-O `Dockerfile.cortes` é o worker antigo e não tem as rotas novas.
-Variáveis em `.env.example`. O plano free dorme: o `/saude` do motor
-existe para o Render acordar o serviço.
+Local, sem serviço de nuvem. O motor é o serviço `motor` do
+`docker-compose.local.yml` do repo `pracinha` (build em `../pracinha-cortes`,
+porta 8001 para fora, 8000 dentro da rede do compose). Não existe `render.yaml`,
+não existe plano free, não existe hibernação.
+
+- `Dockerfile` da raiz — motor novo (`python -m novo servidor-motor`).
+- `Dockerfile.cortes` — worker antigo, sem as rotas novas. Não use.
+- `CORTES_CHAVE` precisa ser **o mesmo valor** no `.env` deste repo e no do bot;
+  chave diferente = 403 em tudo.
+- `CORTES_URL=http://motor:8000` no bot, dentro da rede do compose.
+- `/saude` existe para o healthcheck do compose e para o vigia — não para acordar
+  nuvem. O endereço público (`https://app.pracinha.online`) é do bot; o motor não
+  precisa de endereço público.
+
+Variáveis em `.env.example`.

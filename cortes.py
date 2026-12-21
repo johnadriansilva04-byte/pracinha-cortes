@@ -1,6 +1,6 @@
-"""Fila de cortes: o app pede, o serviço de corte (outro Render) faz.
+"""Fila de cortes: o app pede, o motor (pracinha-cortes, porta 8001) faz.
 
-O app nunca baixa nem renderiza vídeo — no plano free ele não tem memória para isso.
+O bot nunca baixa nem renderiza vídeo — não é trabalho dele.
 Aqui só ficam os pedidos e o resultado, em `docs/cortes.json`.
 """
 

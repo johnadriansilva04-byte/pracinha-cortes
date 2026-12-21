@@ -478,7 +478,7 @@ def _gravar_cenas(
 ) -> Path:
     # dedupe aqui: frase nenhuma falada duas vezes
     cenas = _sem_cenas_repetidas(cenas)
-    # O Render free tem 512 MB: sem folga o processo é morto no meio da gravação.
+    # O container tem memória limitada (3g no compose): sem folga o processo é morto no meio da gravação.
     if _memoria_livre_mb() < 320:
         raise RuntimeError("memória curta para gravar o reel agora")
     falas = " ".join(texto for _, texto in cenas)

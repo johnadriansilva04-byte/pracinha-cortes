@@ -1,7 +1,7 @@
 """Joga uma série de posts na fila do painel do Pracinha.
 
 Uso:
-    SITE_URL=https://seu-site.onrender.com PAINEL_SENHA=sua-senha \
+    SITE_URL=https://app.pracinha.online PAINEL_SENHA=sua-senha \
         python ferramentas/agendar_serie.py hackerlandia
 
 Cada post é uma pasta dentro de conteudo/<serie>/ com:

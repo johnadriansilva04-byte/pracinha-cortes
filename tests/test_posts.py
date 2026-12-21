@@ -23,7 +23,7 @@ def fila(tmp_path, monkeypatch):
 
 
 def test_fila_vive_no_supabase(fila, monkeypatch):
-    """O disco do Render é apagado a cada deploy: a fila tem que estar no cofre."""
+    """O disco do container é apagado a cada deploy: a fila tem que estar no cofre."""
     monkeypatch.setenv("SUPABASE_URL", "https://projeto.supabase.co")
     monkeypatch.setenv("SUPABASE_KEY", "chave")
     guardado = {}

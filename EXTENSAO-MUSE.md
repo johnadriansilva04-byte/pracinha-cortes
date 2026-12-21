@@ -88,7 +88,7 @@ pip install -r requirements.txt   # precisa de ffmpeg no PATH
 python -m novo servidor-motor     # porta 8000
 ```
 
-No Render, use o `Dockerfile` da raiz (motor novo). O
+O deploy usa o `Dockerfile` da raiz (motor novo). O
 `Dockerfile.cortes` é o worker antigo (`/reel`, `/cortar`,
 `/trabalhar`) e não tem `/pesquisar`, `/baixar`, `/cortar`,
 `/editar` nem `/produzir` do jeito novo.

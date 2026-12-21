@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fatiar vídeo longo em pedaços que cabem no Supabase (1 GB no plano free).
+# Fatiar vídeo longo em pedaços que cabem no Supabase (1 GB no plano gratuito do Supabase).
 #
 # Cada fatia sai em 720p, ~1 Mbps, pronta para o motor cortar. O motor apaga a
 # fatia depois de tirar os cortes, então o espaço não acumula.

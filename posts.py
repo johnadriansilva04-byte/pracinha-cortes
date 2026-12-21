@@ -3,7 +3,7 @@
 Cada post guarda a imagem (URL pública), a legenda, o horário marcado e o status.
 Quem não marca horário entra no próximo slot livre configurado em POST_HORARIOS.
 
-A fila vive no bucket privado do Supabase, porque o disco do Render é apagado a
+A fila vive no bucket privado do Supabase, porque o disco do container é apagado a
 cada publicação. O arquivo local fica só como reserva quando o Supabase falha.
 """
 
