@@ -9,12 +9,13 @@ import threading
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import imagens
+from . import erros, imagens
 from .config import Config
 from .produzir import Motor
 
 _TRAVA = threading.Lock()
 ESTADO = {"ocupado": False, "ultima_chave": "", "ultimo_erro": ""}
+TETO_CORPO = 2 * 1024 * 1024
 
 MANIFESTO = {
     "nome": "pracinha-motor",
@@ -104,7 +105,12 @@ def servir():
             tamanho = int(self.headers.get("Content-Length") or 0)
             if tamanho <= 0:
                 return {}
-            return json.loads(self.rfile.read(tamanho).decode("utf-8"))
+            if tamanho > TETO_CORPO:
+                raise ValueError(f"corpo maior que {TETO_CORPO} bytes")
+            dados = json.loads(self.rfile.read(tamanho).decode("utf-8"))
+            if not isinstance(dados, dict):
+                raise ValueError("corpo precisa ser um objeto JSON")
+            return dados
 
         def _executar(self, funcao, *args, chave: str = ""):
             if not _TRAVA.acquire(blocking=False):
@@ -115,6 +121,12 @@ def servir():
                 resultado = funcao(*args)
                 ESTADO.update(ultimo_erro="")
                 self._responder(200, resultado)
+            except erros.PedidoInvalido as exc:
+                # Pedido errado é 422: a IA que comanda corrige o payload.
+                # 500 faria ela achar que o motor quebrou e repetir igual.
+                ESTADO.update(ultimo_erro=str(exc)[:300])
+                print(f"[novo-motor] PEDIDO_INVALIDO {chave}: {exc}", flush=True)
+                self._responder(422, exc.corpo())
             except Exception as exc:
                 ESTADO.update(ultimo_erro=str(exc)[:300])
                 print(f"[novo-motor] ERRO_ALTO {chave}: {exc}", flush=True)

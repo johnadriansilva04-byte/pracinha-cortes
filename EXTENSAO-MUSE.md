@@ -81,6 +81,28 @@ O motor tem uma trava única. Se já houver render, as rotas respondem
 **409** com `{"erro": "motor ocupado, um render por vez"}`. O bot
 devolve o mesmo ao Muse; espere e repita.
 
+## Pedido errado x motor quebrado
+
+**422** é pedido seu que não fecha — corrija e mande de novo:
+
+```json
+{
+  "ok": false,
+  "codigo": "CLIPES_CURTOS",
+  "erro": "editar: clipes somam 22.0s e a voz pede 40.0s; escolha mais 18.5s de clipe",
+  "campo": "clipes",
+  "acao": "escolha mais 18.5s de clipe e mande de novo",
+  "detalhes": ["faltam 18.5s"]
+}
+```
+
+Códigos: `IDENTIFICADOR_VAZIO`, `CANDIDATO_SEM_ID`,
+`CANDIDATO_SEM_LICENCA`, `SEM_FILME`, `SEM_CLIPES`, `CLIPES_INEXISTENTES`,
+`CLIPES_CURTOS`, `ROTEIRO_VAZIO`, `ROTEIRO_INVALIDO`.
+
+**500** é o motor que quebrou (ffmpeg, disco, rede). Repetir igual não
+resolve; leia o `erro` e avise o dono.
+
 ## Subir
 
 ```bash

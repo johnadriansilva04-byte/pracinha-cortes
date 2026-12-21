@@ -63,6 +63,14 @@ rede, ele está errado. Um teste novo entra no arquivo do módulo que ele cobre
   por `httpx.MockTransport`.
 - Um render por vez: a trava do `novo/servidor.py` responde 409 quando ocupado.
 - Segredo que falta fecha a porta (403), não abre.
+- **O motor não chama LLM.** Decisão criativa é do Muse; medição é ffmpeg +
+  heurística. Se der vontade de importar `modelo.py` dentro de `novo/`, a
+  resposta é não: cada vídeo tem que sair sem gastar token.
+- Erro de pedido é **422** com `codigo`, `campo`, `acao` e `detalhes`
+  (`novo/erros.py`); erro do motor é 500. Quem comanda é uma IA: com 500 ela
+  acha que quebrou e repete o mesmo payload; com 422 ela corrige de primeira.
+- A legenda se ancora em `voz["frases_tempo"]` (duração real de cada frase),
+  nunca na contagem de palavras — é isso que impede a deriva ao longo do vídeo.
 
 ## Deploy
 

@@ -1,0 +1,127 @@
+"""Legenda ancorada no áudio, trilha por série e erro de pedido (422)."""
+import json
+
+import pytest
+
+from novo import erros, midia
+
+
+def _segundos(texto):
+    h, m, s = texto.split(":")
+    return int(h) * 3600 + int(m) * 60 + float(s)
+
+
+def _dialogos(arquivo):
+    linhas = []
+    for linha in arquivo.read_text(encoding="utf-8").splitlines():
+        if not linha.startswith("Dialogue: 0,"):
+            continue
+        campos = linha.split(",", 9)
+        if campos[3] != "Legenda":
+            continue
+        linhas.append((_segundos(campos[1]), _segundos(campos[2]), campos[9]))
+    return linhas
+
+
+def test_blocos_ancorados_ficam_dentro_da_janela_da_frase():
+    frases = ["Curta.", "Uma segunda frase bem maior com muitas palavras aqui."]
+    tempos = [{"inicio": 0.0, "fim": 2.0}, {"inicio": 2.4, "fim": 8.0}]
+
+    blocos = midia._blocos_ancorados(frases, tempos)
+
+    primeiros = [b for b in blocos if b[0] < 2.4]
+    segundos = [b for b in blocos if b[0] >= 2.4]
+    assert primeiros and all(0.0 <= t0 and t1 <= 2.0 for t0, t1, _ in primeiros)
+    assert segundos and all(2.4 <= t0 and t1 <= 8.0 for t0, t1, _ in segundos)
+
+
+def test_bloco_da_segunda_frase_comeca_na_janela_real_e_nao_pela_contagem():
+    # Pelo método antigo (proporcional ao total de palavras), a segunda
+    # frase começaria em 8 * 2/11 = 1,45s: antes até de a frase ser falada.
+    frases = ["Curta.", "Uma segunda frase bem maior com muitas palavras aqui."]
+    tempos = [{"inicio": 0.0, "fim": 2.0}, {"inicio": 2.4, "fim": 8.0}]
+
+    blocos = midia._blocos_ancorados(frases, tempos)
+
+    assert round(blocos[1][0], 2) == 2.4
+
+
+def test_legenda_usa_a_janela_da_frase_quando_a_voz_traz_os_tempos(tmp_path):
+    roteiro = {"roteiro": "Um. Dois tres quatro cinco seis. Sete oito nove dez onze doze."}
+    tempos = [{"inicio": 0.0, "fim": 1.2},
+              {"inicio": 1.5, "fim": 4.0},
+              {"inicio": 4.4, "fim": 8.0}]
+    voz = {"aprovado": True, "duracao_s": 8.0, "frases_tempo": tempos}
+
+    saida = midia.legenda(roteiro, voz, "PRACINHA", tmp_path / "legenda.ass")
+
+    assert saida["ancorada"] is True
+    falas = _dialogos(tmp_path / "legenda.ass")
+    assert falas
+    assert falas[0][0] <= 1.25
+    assert falas[-1][1] <= 8.06
+    assert all(b[0] >= a[0] for a, b in zip(falas, falas[1:]))
+
+
+def test_legenda_sem_tempos_cai_na_proporcional(tmp_path):
+    roteiro = {"roteiro": " ".join(f"p{i}" for i in range(10)) + "."}
+    voz = {"aprovado": True, "duracao_s": 6.0}
+
+    saida = midia.legenda(roteiro, voz, "PRACINHA", tmp_path / "legenda.ass")
+
+    assert saida["ancorada"] is False
+    assert saida["trechos"] == 2
+
+
+def test_legenda_com_frases_desalinhadas_nao_ancora(tmp_path):
+    roteiro = {"roteiro": "Um. Dois. Tres."}
+    voz = {"aprovado": True, "duracao_s": 4.0,
+           "frases_tempo": [{"inicio": 0.0, "fim": 1.0}]}
+
+    saida = midia.legenda(roteiro, voz, "PRACINHA", tmp_path / "legenda.ass")
+
+    assert saida["ancorada"] is False
+
+
+def test_trilha_respeita_o_mapa_por_serie(monkeypatch):
+    mapa = {"cinema": {"titulo": "A", "licenca": "cc0", "url": "https://x/a.mp3"}}
+    monkeypatch.setenv("MUSICAS_SERIE", json.dumps(mapa))
+
+    assert midia._trilha("cinema")["url"] == "https://x/a.mp3"
+    assert midia._trilha("outra") == midia.MUSICA
+
+
+def test_trilha_e_estavel_por_serie_sem_mapa(monkeypatch):
+    monkeypatch.delenv("MUSICAS_SERIE", raising=False)
+
+    assert midia._trilha("cinema") == midia._trilha("cinema")
+    assert midia._trilha("") in midia.MUSICAS
+
+
+def test_pedido_invalido_responde_codigo_campo_e_acao():
+    erro = erros.PedidoInvalido("ROTEIRO_INVALIDO", "curto demais",
+                                campo="roteiro", acao="acrescente 3 palavras",
+                                detalhes=["90 palavras fora de 85-125"])
+
+    corpo = erro.corpo()
+
+    assert corpo["ok"] is False
+    assert corpo["codigo"] == "ROTEIRO_INVALIDO"
+    assert corpo["campo"] == "roteiro"
+    assert corpo["acao"] == "acrescente 3 palavras"
+    assert corpo["detalhes"] == ["90 palavras fora de 85-125"]
+
+
+def test_roteiro_curto_vira_pedido_invalido_e_nao_erro_500():
+    with pytest.raises(erros.PedidoInvalido) as capturado:
+        midia.aprovar_roteiro({"roteiro": "Curto demais?"})
+
+    assert capturado.value.codigo == "ROTEIRO_INVALIDO"
+    assert capturado.value.campo == "roteiro"
+
+
+def test_roteiro_vazio_vira_pedido_invalido():
+    with pytest.raises(erros.PedidoInvalido) as capturado:
+        midia.aprovar_roteiro({})
+
+    assert capturado.value.codigo == "ROTEIRO_VAZIO"

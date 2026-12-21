@@ -12,7 +12,7 @@ import urllib.request
 from pathlib import Path
 
 from . import clipes as clipes_mod
-from . import fontes, midia
+from . import erros, fontes, midia
 from .config import Config
 from .registro import Registro
 
@@ -52,7 +52,10 @@ class Motor:
     def _pasta_extensao(self, identificador: str) -> Path:
         seguro = re.sub(r"[^A-Za-z0-9._-]+", "-", str(identificador or ""))[:120].strip("-")
         if not seguro:
-            raise RuntimeError("identificador vazio")
+            raise erros.PedidoInvalido(
+                "IDENTIFICADOR_VAZIO", "identificador vazio",
+                campo="identificador",
+                acao="mande o identificador devolvido por /pesquisar")
         pasta = self.cfg.data_dir / "extensao" / seguro
         pasta.mkdir(parents=True, exist_ok=True)
         return pasta
@@ -110,9 +113,15 @@ class Motor:
         candidato.setdefault("title", candidato.get("titulo"))
         identificador = str(candidato.get("identifier") or "")
         if not identificador:
-            raise RuntimeError("baixar: candidato sem identificador")
+            raise erros.PedidoInvalido(
+                "CANDIDATO_SEM_ID", "baixar: candidato sem identificador",
+                campo="candidato.identificador",
+                acao="use um item inteiro devolvido por /pesquisar")
         if not candidato.get("licenca"):
-            raise RuntimeError("baixar: candidato sem licença declarada")
+            raise erros.PedidoInvalido(
+                "CANDIDATO_SEM_LICENCA", "baixar: candidato sem licença declarada",
+                campo="candidato.licenca",
+                acao="só baixe item de /pesquisar: ele traz a licença")
         filme = fontes.baixar(
             candidato,
             self.cfg.data_dir / "fontes" / re.sub(r"[^A-Za-z0-9._-]+", "-", identificador)[:120],
@@ -141,7 +150,10 @@ class Motor:
         """Corta o filme em clipes curtos para o Muse conferir e escolher."""
         filme = self._ler(identificador, "filme.json")
         if not filme:
-            raise RuntimeError("cortar: baixe o filme primeiro")
+            raise erros.PedidoInvalido(
+                "SEM_FILME", "cortar: baixe o filme primeiro",
+                campo="identificador",
+                acao="chame /baixar com o candidato antes de /cortar")
         roteiro = midia.aprovar_roteiro(roteiro)
         pasta = self._pasta_extensao(identificador)
         corte = midia.selecionar(
@@ -194,7 +206,10 @@ class Motor:
                 continue
         filtrados = [c for c in todos if int(c.get("indice") or 0) in indices]
         if not filtrados:
-            raise RuntimeError("editar: nenhum clipe escolhido existe")
+            raise erros.PedidoInvalido(
+                "CLIPES_INEXISTENTES", "editar: nenhum clipe escolhido existe",
+                campo="clipes",
+                acao="use os índices devolvidos por /cortar")
         return filtrados
 
     def editar(
@@ -210,7 +225,10 @@ class Motor:
         """Monta o episódio com os clipes escolhidos pelo Muse e confere item a item."""
         dados = self._ler(identificador, "clipes.json")
         if not dados:
-            raise RuntimeError("editar: corte os clipes primeiro")
+            raise erros.PedidoInvalido(
+                "SEM_CLIPES", "editar: corte os clipes primeiro",
+                campo="identificador",
+                acao="chame /cortar com esse identificador antes de /editar")
         filme = dados.get("filme") or {}
         roteiro = midia.aprovar_roteiro(roteiro)
         pasta = self._pasta_extensao(identificador)
@@ -219,10 +237,14 @@ class Motor:
         total_clipes = sum(float(c.get("duracao_s") or 0) for c in pedacos)
         if total_clipes < float(voz.get("duracao_s") or 0) + 0.5:
             faltam = float(voz.get("duracao_s") or 0) + 0.5 - total_clipes
-            raise RuntimeError(
+            raise erros.PedidoInvalido(
+                "CLIPES_CURTOS",
                 f"editar: clipes somam {total_clipes:.1f}s e a voz pede "
-                f"{voz.get('duracao_s'):.1f}s; escolha mais {faltam:.1f}s de clipe"
-            )
+                f"{voz.get('duracao_s'):.1f}s; escolha mais {faltam:.1f}s de clipe",
+                campo="clipes",
+                acao=f"escolha mais {faltam:.1f}s de clipe e mande de novo",
+                detalhes=[f"faltam {faltam:.1f}s"])
+
         junto = clipes_mod.juntar(pedacos, pasta / "corte-escolhido.mp4")
         corte = {
             "arquivo": str(junto),
@@ -235,7 +257,7 @@ class Motor:
         )
         montagem = midia.montar(
             corte, voz, legenda, pasta / "video.mp4", pasta,
-            teto=self.cfg.teto_render,
+            teto=self.cfg.teto_render, serie=serie or nome,
         )
         capa = midia.capa(corte, montagem, pasta / "capa.jpg")
         conferencia = midia.conferir(
@@ -310,7 +332,7 @@ class Motor:
         voz = midia.narrar(roteiro, pasta / "voz.wav", self.cfg.piper_model)
         leg = midia.legenda(roteiro, voz, vaga["nome"], pasta / "legenda.ass")
         montagem = midia.montar(corte, voz, leg, pasta / "video.mp4", pasta,
-                                teto=self.cfg.teto_render)
+                                teto=self.cfg.teto_render, serie=serie)
         cap = midia.capa(corte, montagem, pasta / "capa.jpg")
         conferencia = midia.conferir(roteiro, filme, montagem, cap,
                                      pasta / "quadros.jpg")

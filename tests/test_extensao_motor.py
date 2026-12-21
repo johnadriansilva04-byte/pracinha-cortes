@@ -106,7 +106,7 @@ def _preparar_editar(monkeypatch, motor, voz_s=3.0):
     )
     monkeypatch.setattr(
         midia, "montar",
-        lambda corte, voz, leg, destino, pasta, teto=300: {
+        lambda corte, voz, leg, destino, pasta, teto=300, serie="": {
             "arquivo": str(destino), "duracao_s": 3.8,
             "aprovado": True, "trechos_aprovados": True,
         },
@@ -134,7 +134,7 @@ def test_manifesto_tem_os_tres_motores():
         "pesquisa", "download_corte", "audiovisual"
     }
     nomes = {f["nome"] for f in MANIFESTO["ferramentas"]}
-    assert nomes == {"pesquisar", "baixar", "cortar", "editar"}
+    assert nomes == {"pesquisar", "baixar", "cortar", "editar", "imagem"}
 
 
 def test_pesquisar_devolve_candidato_sem_baixar(monkeypatch, tmp_path):

@@ -4,6 +4,7 @@ Cada função confere a entrada aprovada e reprova alto. Padrão do dono:
 35-50s, filme do tema desde o 1º quadro, sem caixa/capa colorida,
 série e legenda pequenas, música audível sob a voz, um CTA só.
 """
+import hashlib
 import json
 import os
 import re
@@ -12,13 +13,35 @@ import sys
 import urllib.request
 from pathlib import Path
 
-from . import fala, melhores
+from . import erros, fala, melhores
 
 MUSICA = {
     "titulo": "Banda do Batalhão Naval — Capitão Caçula (1918)",
     "licenca": "dominio_publico",
     "url": "https://archive.org/download/sem-titulo_202208/sem-t%C3%ADtulo.mp3",
 }
+
+# Uma faixa para todo mundo soa igual em todo vídeo. O dono cadastra mais
+# em MUSICAS_SERIE (JSON {"serie": {"titulo","licenca","url"}}) e cada
+# série ganha a sua; sem mapa, a escolha é estável por série.
+MUSICAS = [MUSICA]
+
+
+def _trilha(serie: str = "") -> dict:
+    """Trilha da série: mesma série, mesma faixa; séries diferentes variam."""
+    bruto = (os.environ.get("MUSICAS_SERIE") or "").strip()
+    if bruto:
+        try:
+            mapa = json.loads(bruto)
+        except ValueError:
+            mapa = {}
+        item = mapa.get(serie or "") if isinstance(mapa, dict) else None
+        if isinstance(item, dict) and item.get("url"):
+            return item
+    if len(MUSICAS) == 1:
+        return MUSICAS[0]
+    indice = int(hashlib.sha256((serie or "pracinha").encode()).hexdigest(), 16)
+    return MUSICAS[indice % len(MUSICAS)]
 
 
 def rodar(cmd, teto, etapa):
@@ -36,7 +59,9 @@ def duracao(arquivo):
 
 def aprovar_roteiro(roteiro):
     if not isinstance(roteiro, dict) or not str(roteiro.get("roteiro") or "").strip():
-        raise RuntimeError("roteiro vazio: falta o texto falado")
+        raise erros.PedidoInvalido(
+            "ROTEIRO_VAZIO", "roteiro vazio: falta o texto falado",
+            campo="roteiro", acao="mande o texto falado em roteiro.roteiro")
     texto = str(roteiro["roteiro"])
     palavras = len(texto.split())
     problemas = []
@@ -51,7 +76,13 @@ def aprovar_roteiro(roteiro):
     falado = fala.normalizar(texto, cta=roteiro.get("cta") or "")
     problemas += fala.problemas(falado)
     if problemas:
-        raise RuntimeError("roteiro reprovado: " + "; ".join(problemas))
+        raise erros.PedidoInvalido(
+            "ROTEIRO_INVALIDO",
+            "roteiro reprovado: " + "; ".join(problemas),
+            campo="roteiro",
+            acao=("85-125 palavras, uma pergunta e um CTA só "
+                  "(\"Comenta a palavra X\")"),
+            detalhes=problemas)
     return {**roteiro, "palavras": palavras, "texto_falado": falado,
             "aprovado": True}
 
@@ -181,6 +212,58 @@ def _maior_pausa(arquivo):
     return max(pausas, default=0.0)
 
 
+def _aparar():
+    """Tira o silêncio das bordas de cada frase, sem cortar o ataque."""
+    return ("silenceremove=start_periods=1:start_silence=0.03:"
+            "start_threshold=-45dB,areverse,"
+            "silenceremove=start_periods=1:start_silence=0.03:"
+            "start_threshold=-45dB,areverse")
+
+
+def _duracao_filtrada(arquivo, filtro, teto=90):
+    """Duração real de um wav depois do filtro, sem gravar arquivo."""
+    r = subprocess.run(
+        ["ffmpeg", "-v", "info", "-i", str(arquivo), "-af", filtro,
+         "-f", "null", "-"],
+        capture_output=True, text=True, timeout=teto)
+    marcas = re.findall(r"time=(\d+):(\d+):([\d.]+)", r.stderr or "")
+    if not marcas:
+        raise RuntimeError("voz: nao consegui medir a frase")
+    h, m, s = marcas[-1]
+    return int(h) * 3600 + int(m) * 60 + float(s)
+
+
+def _montar_voz(partes, frases, destino: Path, teto=180):
+    """Cola as frases aparadas com a pausa da pontuação.
+
+    Devolve a linha do tempo de cada frase, reescalada para a duração
+    final da voz: é isso que permite a legenda acompanhar o áudio em vez
+    de adivinhar pelo número de palavras.
+    """
+    aparo = _aparar()
+    entradas, filtros, tempos, t = [], [], [], 0.0
+    for i, (parte, frase) in enumerate(zip(partes, frases)):
+        dur = _duracao_filtrada(parte, aparo, teto)
+        pausa = (0.0 if i == len(frases) - 1
+                 else VOZ["pausas_s"].get(frase[-1], 0.32))
+        tempos.append({"inicio": t, "fim": t + dur})
+        t += dur + pausa
+        entradas += ["-i", str(parte)]
+        filtros.append(f"[{i}:a]{aparo},apad=pad_dur={pausa}[f{i}]")
+    coladas = "".join(f"[f{i}]" for i in range(len(frases)))
+    filtros.append(f"{coladas}concat=n={len(frases)}:v=0:a=1,{VOZ['pos']}[voz]")
+    rodar(["ffmpeg", "-y", "-v", "error"] + entradas +
+          ["-filter_complex", ";".join(filtros), "-map", "[voz]",
+           "-ar", "44100", "-ac", "1", "-c:a", "pcm_s16le", str(destino)],
+          teto, "voz-pos")
+    final = duracao(destino)
+    fator = final / t if t > 0 else 1.0
+    for janela in tempos:
+        janela["inicio"] = round(janela["inicio"] * fator, 3)
+        janela["fim"] = round(janela["fim"] * fator, 3)
+    return tempos
+
+
 def _narrar_uma_vez(py, modelo, frases, destino, escala, teto):
     pasta = destino.parent
     partes = []
@@ -206,49 +289,49 @@ def _narrar_uma_vez(py, modelo, frases, destino, escala, teto):
                 input=frase, capture_output=True, text=True, timeout=teto)
             if r.returncode != 0:
                 raise RuntimeError(f"voz: {r.stderr.strip()[-300:]}")
-        # Aparar o silêncio das bordas de cada frase e colar com a pausa
-        # exata da pontuação: respiro de gente, sem silêncio morto.
-        entradas, filtros = [], []
-        for i, (parte, frase) in enumerate(zip(partes, frases)):
-            entradas += ["-i", str(parte)]
-            pausa = 0.0 if i == len(frases) - 1 else VOZ["pausas_s"].get(frase[-1], 0.32)
-            aparo = ("silenceremove=start_periods=1:start_silence=0.03:"
-                     "start_threshold=-45dB,areverse,"
-                     "silenceremove=start_periods=1:start_silence=0.03:"
-                     "start_threshold=-45dB,areverse")
-            filtros.append(f"[{i}:a]{aparo},apad=pad_dur={pausa}[f{i}]")
-        coladas = "".join(f"[f{i}]" for i in range(len(frases)))
-        filtros.append(f"{coladas}concat=n={len(frases)}:v=0:a=1,{VOZ['pos']}[voz]")
-        rodar(["ffmpeg", "-y", "-v", "error"] + entradas +
-              ["-filter_complex", ";".join(filtros), "-map", "[voz]",
-               "-ar", "44100", "-ac", "1", "-c:a", "pcm_s16le", str(destino)],
-              teto, "voz-pos")
+        return _montar_voz(partes, frases, destino, teto)
     finally:
         for parte in partes:
             parte.unlink(missing_ok=True)
 
 
 def _narrar_edge(roteiro, destino: Path, teto=180):
-    """Voz de veterano pelo edge-tts (já vinha nas dependências do motor).
+    """Voz de reserva pelo edge-tts, frase por frase.
 
     Sem PIPER_MODEL na máquina, é este o caminho: nada pro dono
     configurar. AntonioNeural um pouco mais grave (-6Hz) e sem pressa
     (começa a -4%), ajustando a velocidade rumo a ~40s, igual ao Piper.
+    Sintetiza uma frase por vez para saber onde cada uma começa e
+    termina — é o que ancora a legenda no áudio.
     """
-    destino_mp3 = destino.with_suffix(".mp3")
+    frases = _frases(_texto_falado(roteiro))
+    if not frases:
+        raise RuntimeError("voz: roteiro sem frases")
+    pasta = destino.parent
     taxa = -4
+    d = 0.0
     for _ in range(3):
         sinal = f"+{taxa}%" if taxa >= 0 else f"{taxa}%"
-        r = subprocess.run(
-            [sys.executable, "-m", "edge_tts", "--voice",
-             "pt-BR-AntonioNeural", f"--rate={sinal}", "--pitch=-6Hz",
-             "--text", _texto_falado(roteiro),
-             "--write-media", str(destino_mp3)],
-            capture_output=True, text=True, timeout=teto)
-        if r.returncode != 0:
-            raise RuntimeError(f"voz edge: {r.stderr.strip()[-300:]}")
-        rodar(["ffmpeg", "-y", "-v", "error", "-i", str(destino_mp3),
-               "-ar", "22050", "-ac", "1", str(destino)], 120, "voz-wav")
+        partes = []
+        try:
+            for i, frase in enumerate(frases):
+                mp3 = pasta / f".{destino.stem}-edge{i}.mp3"
+                wav = pasta / f".{destino.stem}-edge{i}.wav"
+                partes.append((mp3, wav))
+                r = subprocess.run(
+                    [sys.executable, "-m", "edge_tts", "--voice",
+                     "pt-BR-AntonioNeural", f"--rate={sinal}", "--pitch=-6Hz",
+                     "--text", frase, "--write-media", str(mp3)],
+                    capture_output=True, text=True, timeout=teto)
+                if r.returncode != 0:
+                    raise RuntimeError(f"voz edge: {r.stderr.strip()[-300:]}")
+                rodar(["ffmpeg", "-y", "-v", "error", "-i", str(mp3),
+                       "-ar", "22050", "-ac", "1", str(wav)], 120, "voz-wav")
+            tempos = _montar_voz([wav for _, wav in partes], frases, destino, teto)
+        finally:
+            for mp3, wav in partes:
+                mp3.unlink(missing_ok=True)
+                wav.unlink(missing_ok=True)
         d = duracao(destino)
         if 35 <= d + 0.8 <= 50:
             pausa = _maior_pausa(destino)
@@ -256,7 +339,7 @@ def _narrar_edge(roteiro, destino: Path, teto=180):
                 raise RuntimeError(
                     f"voz reprovada: pausa de {pausa:.2f}s (silencio morto)")
             return {"arquivo": str(destino), "duracao_s": d, "escala": taxa,
-                    "maior_pausa_s": round(pausa, 2),
+                    "maior_pausa_s": round(pausa, 2), "frases_tempo": tempos,
                     "aprovado": True, "fonte": "edge-tts"}
         taxa = int(min(max(taxa + (d - VOZ["alvo_s"]) / max(d, 1) * 100,
                            -25), 40))
@@ -276,8 +359,9 @@ def narrar(roteiro, destino: Path, modelo, teto=180):
     escala = min(max(VOZ["alvo_s"] * VOZ["palavras_por_s"] / max(palavras, 1),
                      VOZ["escala_min"]), VOZ["escala_max"])
     d = 0.0
+    tempos = []
     for tentativa in range(3):
-        _narrar_uma_vez(py, modelo, frases, destino, escala, teto)
+        tempos = _narrar_uma_vez(py, modelo, frases, destino, escala, teto)
         d = duracao(destino)
         total = d + 0.8
         # Aceita de primeira na faixa confortável; na última tentativa,
@@ -289,6 +373,7 @@ def narrar(roteiro, destino: Path, modelo, teto=180):
                     f"voz reprovada: pausa de {pausa:.2f}s (silencio morto)")
             return {"arquivo": str(destino), "duracao_s": d, "escala": escala,
                     "frases": len(frases), "maior_pausa_s": round(pausa, 2),
+                    "frases_tempo": tempos,
                     "receita": {k: VOZ[k] for k in
                                 ("noise_scale", "noise_w_scale", "pausas_s")},
                     "aprovado": True}
@@ -298,12 +383,55 @@ def narrar(roteiro, destino: Path, modelo, teto=180):
     raise RuntimeError(f"voz reprovada: {d:.1f}s fora da faixa 35-50s")
 
 
+def _blocos_ancorados(frases, tempos):
+    """Blocos de 5 palavras dentro da janela real de cada frase no áudio.
+
+    A legenda antiga distribuía o texto pelo total de palavras e ia
+    atrasando ao longo do vídeo. Ancorar na frase zera a deriva: cada
+    bloco nasce e morre dentro do trecho em que a frase é falada.
+    """
+    blocos = []
+    for frase, janela in zip(frases, tempos):
+        palavras = frase.split()
+        n = len(palavras)
+        if not n:
+            continue
+        inicio = float(janela.get("inicio") or 0.0)
+        fim = max(float(janela.get("fim") or inicio), inicio + 0.01)
+        dur = fim - inicio
+        for i in range(0, n, 5):
+            t0 = inicio + dur * (i / n)
+            t1 = inicio + dur * (min(i + 5, n) / n)
+            blocos.append((t0, t1, " ".join(palavras[i:i + 5])))
+    return blocos
+
+
+def _blocos_proporcionais(palavras, total):
+    """Reserva: distribui pelo número de palavras quando não há tempo."""
+    blocos = []
+    feita = 0.0
+    for i in range(0, len(palavras), 5):
+        bloco = " ".join(palavras[i:i + 5])
+        fim = feita + total * len(bloco.split()) / max(len(palavras), 1)
+        blocos.append((feita, fim, bloco))
+        feita = fim
+    return blocos
+
+
 def legenda(roteiro, voz, nome_serie, destino: Path):
     if not voz.get("aprovado"):
         raise RuntimeError("legenda: voz nao aprovada")
-    palavras = roteiro["roteiro"].split()
-    trechos = [" ".join(palavras[i:i + 5]) for i in range(0, len(palavras), 5)]
     total = voz["duracao_s"]
+    original = str(roteiro["roteiro"])
+    frases = _frases(original)
+    tempos = voz.get("frases_tempo") or []
+    # A voz normaliza números e siglas (mais palavras faladas que escritas),
+    # então a âncora é a frase, que é 1:1 entre legenda e áudio.
+    ancorada = bool(tempos) and len(tempos) == len(frases)
+    if ancorada:
+        blocos = _blocos_ancorados(frases, tempos)
+    else:
+        blocos = _blocos_proporcionais(original.split(), total)
     linhas = [
         "[Script Info]", "ScriptType: v4.00+", "PlayResX: 720", "PlayResY: 1280", "",
         "[V4+ Styles]",
@@ -314,13 +442,13 @@ def legenda(roteiro, voz, nome_serie, destino: Path):
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
         f"Dialogue: 0,0:00:00.00,{_tempo(total + 0.8)},Serie,,0,0,0,,{nome_serie}",
     ]
-    feita = 0
-    for trecho in trechos:
-        fim = feita + total * len(trecho.split()) / len(palavras)
-        linhas.append(f"Dialogue: 0,{_tempo(feita + 0.05)},{_tempo(fim + 0.05)},Legenda,,0,0,0,,{trecho}")
-        feita = fim
+    for t0, t1, texto in blocos:
+        linhas.append(
+            f"Dialogue: 0,{_tempo(t0 + 0.05)},{_tempo(max(t1, t0 + 0.2) + 0.05)}"
+            f",Legenda,,0,0,0,,{texto}")
     destino.write_text("\n".join(linhas), encoding="utf-8")
-    return {"arquivo": str(destino), "trechos": len(trechos), "aprovado": True}
+    return {"arquivo": str(destino), "trechos": len(blocos),
+            "ancorada": ancorada, "aprovado": True}
 
 
 def _tempo(s):
@@ -328,23 +456,26 @@ def _tempo(s):
     return f"0:{int(m):02d}:{seg:05.2f}"
 
 
-def _musica(destino: Path, teto=120):
+def _musica(pasta: Path, trilha: dict, teto=120):
+    marca = hashlib.sha256(str(trilha.get("url") or "").encode()).hexdigest()[:8]
+    destino = pasta / f"musica-{marca}.mp3"
     if destino.exists() and destino.stat().st_size > 100_000:
         return destino
-    req = urllib.request.Request(MUSICA["url"], headers={"User-Agent": "PracinhaNovo/1.0"})
+    req = urllib.request.Request(trilha["url"], headers={"User-Agent": "PracinhaNovo/1.0"})
     with urllib.request.urlopen(req, timeout=teto) as r:
         destino.write_bytes(r.read())
     return destino
 
 
-def montar(corte, voz, leg, destino: Path, pasta: Path, teto=300):
+def montar(corte, voz, leg, destino: Path, pasta: Path, teto=300, serie=""):
     for nome, parte in (("corte", corte), ("voz", voz), ("legenda", leg)):
         if not parte.get("aprovado"):
             raise RuntimeError(f"montagem: {nome} nao aprovado")
     total = voz["duracao_s"] + 0.8
     if not 35 <= total <= 50:
         raise RuntimeError(f"montagem: total {total:.1f}s fora de 35-50s")
-    musica = _musica(pasta / "musica-fonte.mp3")
+    trilha = _trilha(serie)
+    musica = _musica(pasta, trilha)
     stem = pasta / "musica-stem.wav"
     filtro = (
         "[1:a]adelay=50|50,apad=whole_dur={t},asplit=2[voz][vozsc];"
@@ -369,18 +500,36 @@ def montar(corte, voz, leg, destino: Path, pasta: Path, teto=300):
            "-c:a", "aac", "-b:a", "160k", "-shortest", str(destino),
            "-map", "[stem]", "-c:a", "pcm_s16le", str(stem)], teto, "montagem")
     return {"arquivo": str(destino), "duracao_s": duracao(destino),
-            "musica": MUSICA, "stem": str(stem),
+            "musica": trilha, "stem": str(stem),
             "trechos_aprovados": bool(corte.get("trechos")),
             "aprovado": True}
 
 
 def capa(corte, montagem, destino: Path, teto=120):
-    """Quadro bom do próprio vídeo, sem arte/texto."""
-    meio = min(montagem["duracao_s"] / 3, 10)
-    rodar(["ffmpeg", "-y", "-v", "error", "-ss", str(meio),
-           "-i", corte["arquivo"], "-frames:v", "1", "-q:v", "3", str(destino)],
+    """Quadro mais nítido do próprio vídeo, sem arte/texto.
+
+    Antes era um segundo fixo (duração/3), que pegava olho fechado e
+    motion blur. Agora amostra o miolo do vídeo e escolhe o quadro com
+    mais nitidez e contraste, descartando cartão e quadro sólido.
+    """
+    dur = float(montagem["duracao_s"])
+    inicio, fim = dur * 0.15, dur * 0.75
+    melhor, nota = inicio, -1.0
+    try:
+        for segundo, quadro in melhores._quadros(corte["arquivo"], inicio, fim):
+            m = melhores.medir(quadro)
+            if m["cartao"] or m["solido"]:
+                continue
+            nota_quadro = m["nitidez"] + min(m["desvio"], 55) * 0.15
+            if nota_quadro > nota:
+                melhor, nota = segundo, nota_quadro
+    except Exception as exc:
+        print(f"[capa] medida falhou, usando o miolo: {exc}", flush=True)
+    rodar(["ffmpeg", "-y", "-v", "error", "-ss", str(melhor),
+           "-i", corte["arquivo"], "-frames:v", "1", "-q:v", "2", str(destino)],
           teto, "capa")
-    return {"arquivo": str(destino), "segundo": meio, "aprovado": True}
+    return {"arquivo": str(destino), "segundo": melhor,
+            "nitidez": round(nota, 2) if nota >= 0 else None, "aprovado": True}
 
 
 def _silencio_inicial(arquivo):
