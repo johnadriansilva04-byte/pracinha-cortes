@@ -15,12 +15,15 @@ from pathlib import Path
 import imageio_ffmpeg
 
 import cinema
+import voz_kokoro
 import voz_local
 
+# Voz padrao desde 21/12/2026 (escolha do dono, voz E): Kokoro pm_santa
+# local, sem pitch forcado. Edge/Piper sao so reserva, tambem limpos:
+# nada de pitch nem acelerar pra caber.
 VOZ_PADRAO = "pt-BR-AntonioNeural"
-# locutor veterano: grave, mas vivo — +4% ficou lento pro dono, +12% era robótico
-VOZ_RITMO = os.environ.get("VOZ_RATE") or "+8%"
-VOZ_TOM = os.environ.get("VOZ_PITCH") or "-4Hz"
+VOZ_RITMO = os.environ.get("VOZ_RATE") or "+0%"
+VOZ_TOM = os.environ.get("VOZ_PITCH") or "+0Hz"
 VOLUME_ORIGINAL = 0.22
 
 
@@ -467,6 +470,12 @@ TETO_VOZ_SEG = 120.0
 
 
 async def falar(texto: str, destino: Path) -> bool:
+    # Padrao: Kokoro pm_santa na propria maquina (sem rede, sem pitch).
+    saiu = await asyncio.to_thread(voz_kokoro.falar, texto, destino)
+    if saiu:
+        destino.with_suffix(".marcas.json").unlink(missing_ok=True)
+        return True
+    print("[narracao] kokoro nao saiu: tentando reserva edge", flush=True)
     try:
         with tempfile.TemporaryDirectory() as pasta:
             # teto no edge também aqui: estourou, pula pra voz local
@@ -476,9 +485,9 @@ async def falar(texto: str, destino: Path) -> bool:
             if _emendar(pedacos, destino):
                 _gravar_marcas(pedacos, destino)
                 return True
-            print("[narracao] edge devolveu vazio: tentando voz local (piper)", flush=True)
+            print("[narracao] edge devolveu vazio: tentando reserva piper", flush=True)
     except Exception as exc:
-        print(f"[narracao] edge não saiu (teto {TETO_VOZ_SEG:.0f}s): {exc}; tentando voz local (piper)", flush=True)
+        print(f"[narracao] edge não saiu (teto {TETO_VOZ_SEG:.0f}s): {exc}; tentando reserva piper", flush=True)
     # rede falhou ou estourou o teto: piper na própria máquina, teto próprio.
     # Sem marcas de palavra: a legenda cai na distribuição pela duração.
     saiu = await asyncio.to_thread(voz_local.falar, texto, destino)
