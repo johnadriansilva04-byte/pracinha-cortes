@@ -29,6 +29,9 @@ apaga as chaves e isola os arquivos de estado em `tmp_path`. Se um teste precisa
 rede, ele está errado. Um teste novo entra no arquivo do módulo que ele cobre
 (`tests/test_<modulo>.py`).
 
+Aqui só mora teste do motor. Teste de bot (webhook, painel, vendas, `questao`) fica
+no repo do bot: copiado para cá ele não coleta e a suíte fica vermelha de graça.
+
 ## Mapa dos módulos
 
 - `novo/servidor.py`: servidor do motor (`http.server`), rotas `/produzir`,

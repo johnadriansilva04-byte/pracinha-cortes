@@ -103,14 +103,8 @@ def test_worker_passa_o_dossie_para_a_narracao(monkeypatch):
     import editor
 
     monkeypatch.setattr(editor.narracao, "narrar", narrar)
-
-    def aplicar(conteudo, serie, destino, titulo="", capa=None):
-        Path(destino).write_bytes(b"final")
-        return Path(destino)
-
-    monkeypatch.setattr(editor.vinheta, "aplicar", aplicar)
     monkeypatch.setattr(worker_cortes.entrega, "subir", lambda dados, *a: "https://x.test/video.mp4")
-    monkeypatch.setattr(worker_cortes.cortes, "concluir", lambda *a: visto.update(concluido=a))
+    monkeypatch.setattr(worker_cortes.cortes, "concluir", lambda *a, **k: visto.update(concluido=a))
     monkeypatch.setattr(worker_cortes.cinema, "marcar_episodio", lambda *a: None)
 
     resultado = worker_cortes._processar(pedido)
