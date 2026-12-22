@@ -125,3 +125,49 @@ def test_roteiro_vazio_vira_pedido_invalido():
         midia.aprovar_roteiro({})
 
     assert capturado.value.codigo == "ROTEIRO_VAZIO"
+
+
+def test_legenda_tem_sombra_e_fade_para_nao_sumir_no_ceu_claro(tmp_path):
+    roteiro = {"roteiro": "Um dois tres quatro cinco. Seis sete oito nove dez."}
+    voz = {"aprovado": True, "duracao_s": 6.0}
+
+    midia.legenda(roteiro, voz, "PRACINHA", tmp_path / "legenda.ass")
+
+    texto = (tmp_path / "legenda.ass").read_text(encoding="utf-8")
+    assert "ScaledBorderAndShadow: yes" in texto
+    assert "&H96000000" in texto          # sombra preta 60%
+    assert "MarginV" in texto and ",190" in texto
+    assert "{\\fad(90,60)}" in texto
+
+
+def _filtro_de_montagem(monkeypatch, tmp_path, serie=""):
+    capturado = {}
+    monkeypatch.setattr(midia, "rodar", lambda cmd, teto, etapa: capturado.update(cmd=cmd))
+    monkeypatch.setattr(midia, "duracao", lambda arquivo: 40.8)
+    monkeypatch.setattr(midia, "_musica", lambda pasta, trilha, teto=120: tmp_path / "m.mp3")
+    corte = {"arquivo": "c.mp4", "trechos": [{}], "aprovado": True}
+    voz = {"arquivo": "v.wav", "duracao_s": 40.0, "aprovado": True}
+    leg = {"arquivo": "l.ass", "aprovado": True}
+
+    midia.montar(corte, voz, leg, tmp_path / "o.mp4", tmp_path, serie=serie)
+
+    return capturado["cmd"][capturado["cmd"].index("-filter_complex") + 1]
+
+
+def test_gancho_faz_push_in_no_scale_e_nao_no_crop(monkeypatch, tmp_path):
+    # crop trava w/h no init: animar ali não muda nada (medido no ffmpeg).
+    filtro = _filtro_de_montagem(monkeypatch, tmp_path)
+
+    assert "eval=frame" in filtro
+    assert f"scale=w='2*trunc(iw*(1+{midia.ZOOM_GANCHO}" in filtro
+    assert "crop=720:1280" in filtro
+
+
+def test_subida_da_trilha_vem_depois_do_compressor(monkeypatch, tmp_path):
+    # Antes do sidechain o compressor come a diferença e o CTA não sobe.
+    filtro = _filtro_de_montagem(monkeypatch, tmp_path)
+
+    compressor = filtro.index("sidechaincompress")
+    subida = filtro.index("min(max((t-")
+    assert compressor < subida
+    assert "eval=frame" in filtro[subida:subida + 120]

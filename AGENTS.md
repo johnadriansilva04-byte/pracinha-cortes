@@ -71,6 +71,12 @@ rede, ele está errado. Um teste novo entra no arquivo do módulo que ele cobre
   acha que quebrou e repete o mesmo payload; com 422 ela corrige de primeira.
 - A legenda se ancora em `voz["frases_tempo"]` (duração real de cada frase),
   nunca na contagem de palavras — é isso que impede a deriva ao longo do vídeo.
+- A abertura tem gancho: os 2 primeiros segundos levam push-in de 8% e cor mais
+  viva (`GANCHO_S`, `ZOOM_GANCHO` em `novo/midia.py`). O zoom é feito no `scale`
+  com `eval=frame`; `crop` trava `w`/`h` no init e não anima.
+- A trilha sobe +5dB nos últimos 3s (`SALTO_CTA`), **depois** do
+  `sidechaincompress`: subir antes do compressor não muda nada, ele come a
+  diferença. A conferência exige o stem acima de -40dB (`musica_audivel_stem`).
 
 ## Deploy
 

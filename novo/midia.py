@@ -26,6 +26,10 @@ MUSICA = {
 # série ganha a sua; sem mapa, a escolha é estável por série.
 MUSICAS = [MUSICA]
 
+GANCHO_S = 2.0        # push-in de abertura: prende antes da 1ª frase
+ZOOM_GANCHO = 0.08    # 8% de aproximação no gancho
+SALTO_CTA = 0.8       # +5dB na trilha nos últimos 3s (fecho do CTA)
+
 
 def _trilha(serie: str = "") -> dict:
     """Trilha da série: mesma série, mesma faixa; séries diferentes variam."""
@@ -433,11 +437,14 @@ def legenda(roteiro, voz, nome_serie, destino: Path):
     else:
         blocos = _blocos_proporcionais(original.split(), total)
     linhas = [
-        "[Script Info]", "ScriptType: v4.00+", "PlayResX: 720", "PlayResY: 1280", "",
+        "[Script Info]", "ScriptType: v4.00+", "PlayResX: 720", "PlayResY: 1280",
+        "ScaledBorderAndShadow: yes", "",
         "[V4+ Styles]",
         "Format: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, BackColour, Bold, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV",
-        "Style: Legenda,DejaVu Sans,32,&H00FFFFFF,&H00000000,&H00000000,1,1,2,0,2,30,30,60",
-        "Style: Serie,DejaVu Sans,26,&H00FFFFFF,&H00000000,&H00000000,1,1,2,0,8,30,30,40",
+        # Sombra (BackColour 60% preto) e contorno garantem leitura sobre céu
+        # claro; MarginV 190 tira a legenda de baixo da barra do Reels.
+        "Style: Legenda,DejaVu Sans,34,&H00FFFFFF,&H00101010,&H96000000,1,1,2,1,2,28,28,190",
+        "Style: Serie,DejaVu Sans,24,&H00FFFFFF,&H00101010,&H96000000,1,1,2,1,8,28,28,40",
         "", "[Events]",
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
         f"Dialogue: 0,0:00:00.00,{_tempo(total + 0.8)},Serie,,0,0,0,,{nome_serie}",
@@ -445,7 +452,7 @@ def legenda(roteiro, voz, nome_serie, destino: Path):
     for t0, t1, texto in blocos:
         linhas.append(
             f"Dialogue: 0,{_tempo(t0 + 0.05)},{_tempo(max(t1, t0 + 0.2) + 0.05)}"
-            f",Legenda,,0,0,0,,{texto}")
+            f",Legenda,,0,0,0,,{{\\fad(90,60)}}{texto}")
     destino.write_text("\n".join(linhas), encoding="utf-8")
     return {"arquivo": str(destino), "trechos": len(blocos),
             "ancorada": ancorada, "aprovado": True}
@@ -477,22 +484,36 @@ def montar(corte, voz, leg, destino: Path, pasta: Path, teto=300, serie=""):
     trilha = _trilha(serie)
     musica = _musica(pasta, trilha)
     stem = pasta / "musica-stem.wav"
+    gancho = min(GANCHO_S, total / 3)
+    # Gancho: os 2 primeiros segundos entram com push-in (8%) e cor mais
+    # viva. Sem isso o vídeo abre no plano mais lento do corte e o
+    # espectador rola antes da primeira frase. O zoom é feito no scale
+    # (eval=frame): o crop só aceita x/y variáveis, w/h ele trava no init.
     filtro = (
+        f"[0:v]trim=0:{total:.3f},split=2[g][c];"
+        f"[g]trim=0:{gancho:.3f},setpts=PTS-STARTPTS,"
+        f"scale=w='2*trunc(iw*(1+{ZOOM_GANCHO}*min(t/{gancho:.3f},1))/2)'"
+        f":h='2*trunc(ih*(1+{ZOOM_GANCHO}*min(t/{gancho:.3f},1))/2)'"
+        f":eval=frame,crop=720:1280,setsar=1,"
+        f"eq=saturation=1.12:contrast=1.05[gv];"
+        f"[c]trim={gancho:.3f},setpts=PTS-STARTPTS[cv];"
+        f"[gv][cv]concat=n=2:v=1:a=0,subtitles={leg['arquivo']}[vout];"
         "[1:a]adelay=50|50,apad=whole_dur={t},asplit=2[voz][vozsc];"
-        # Ducking mais leve (ratio 5, música a -5dB): com a voz nova,
-        # mais presente, o ratio 8 enterrava a música (stem a -40,6dB
-        # de média); assim ela segue audível sob a voz, sem competir.
-        "[2:a]aloop=loop=-1:size=2e9,atrim=0:{t},volume=-5dB,"
-        "afade=t=in:d=1,afade=t=out:st={fade}:d=2[mus];"
-        "[mus][vozsc]sidechaincompress=threshold=0.03:ratio=5:attack=20:release=300[musd];"
-        "[musd]asplit=2[stem][musmix];"
+        "[2:a]aloop=loop=-1:size=2e9,atrim=0:{t},volume=0.62,afade=t=in:d=0.8[mus];"
+        # Ducking suave (ratio 3): ratio 5 com threshold baixo enterrava a
+        # música a -40dB e reprovava a conferência.
+        "[mus][vozsc]sidechaincompress=threshold=0.06:ratio=3:attack=15:release=350[musd];"
+        # A subida do CTA vem DEPOIS do compressor: subir o volume antes
+        # dele não muda nada, o compressor come a diferença.
+        "[musd]volume='1+{salto}*min(max((t-{cta})/0.6\\,0)\\,1)':eval=frame,"
+        "afade=t=out:st={fade}:d=1,asplit=2[stem][musmix];"
         "[voz][musmix]amix=inputs=2:duration=first:normalize=0,"
         "loudnorm=I=-14:TP=-1.5:LRA=11[aout]"
-    ).format(t=total, fade=max(total - 2, 0))
+    ).format(t=total, salto=SALTO_CTA, cta=max(total - 3.0, 0),
+             fade=max(total - 1.0, 0))
     rodar(["ffmpeg", "-y", "-v", "error",
            "-i", corte["arquivo"], "-i", voz["arquivo"], "-i", str(musica),
-           "-filter_complex",
-           f"[0:v]trim=0:{total},subtitles={leg['arquivo']}[vout];" + filtro,
+           "-filter_complex", filtro,
            # Stem da música é saída separada: sem o -map depois do destino,
            # ele vazava como 2ª faixa de áudio dentro do mp4.
            "-map", "[vout]", "-map", "[aout]",
