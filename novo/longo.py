@@ -1,0 +1,373 @@
+"""Formato longo: história de 4-7 min, cenas de fontes mistas,
+narração corrida e upload direto pro YouTube — o mp4 nunca passa
+pelo Supabase (vídeo de 5 min não cabe no cofre de JSONs).
+
+O Muse escreve o roteiro em lote (titulo + cenas com fala e busca);
+a máquina escolhe a fonte de cada cena, narra, monta em 16:9 e
+sobe. Uma fonte que não cobre a cena cede lugar pra próxima —
+filme fora do tema ou curto demais não derruba a história.
+"""
+import hashlib
+import json
+import re
+from pathlib import Path
+
+from . import clipes, erros, fontes, midia, youtube
+
+DUR_MIN_S, DUR_MAX_S = 235.0, 460.0   # folga em volta dos 4-7 min
+MIN_CENAS, MAX_CENAS = 3, 14
+MAX_PALAVRAS = 1700                    # ~9 min de fala; acima disso não é história
+MIN_PALAVRAS = 550                     # ~3 min de fala; abaixo não enche 4 min
+FONTES_POR_CENA = 4                    # candidatos tentados antes de desistir
+PAUSA_CENA_S = 0.8                     # respiro entre cenas na voz total
+
+
+def _pedido_invalido(codigo, erro, campo, acao, detalhes=None):
+    return erros.PedidoInvalido(codigo, erro, campo=campo, acao=acao,
+                                detalhes=detalhes or [])
+
+
+def aprovar(roteiro) -> dict:
+    """Valida o roteiro longo do Muse antes de gastar render."""
+    if not isinstance(roteiro, dict):
+        raise _pedido_invalido(
+            "ROTEIRO_INVALIDO", "longo: roteiro precisa ser objeto",
+            "roteiro", "mande {titulo, cenas:[{fala,busca,...}]}")
+    titulo = str(roteiro.get("titulo") or roteiro.get("tema") or "").strip()
+    cenas = roteiro.get("cenas")
+    if not titulo:
+        raise _pedido_invalido(
+            "SEM_TITULO", "longo: falta o título da história",
+            "titulo", "mande roteiro.titulo")
+    if not isinstance(cenas, list) or not (MIN_CENAS <= len(cenas) <= MAX_CENAS):
+        raise _pedido_invalido(
+            "CENAS_INVALIDAS",
+            f"longo: precisa de {MIN_CENAS}-{MAX_CENAS} cenas, "
+            f"vieram {len(cenas) if isinstance(cenas, list) else 0}",
+            "cenas", f"reescreva com {MIN_CENAS}-{MAX_CENAS} cenas")
+    palavras = 0
+    for i, cena in enumerate(cenas):
+        cena = cena if isinstance(cena, dict) else {}
+        fala_txt = str(cena.get("fala") or "").strip()
+        busca = [str(t).strip() for t in (cena.get("busca") or [])
+                 if str(t).strip()]
+        if not fala_txt:
+            raise _pedido_invalido(
+                "CENA_SEM_FALA", f"longo: cena {i + 1} sem fala",
+                f"cenas[{i}].fala", "toda cena precisa do texto narrado")
+        if not busca:
+            raise _pedido_invalido(
+                "CENA_SEM_BUSCA", f"longo: cena {i + 1} sem busca",
+                f"cenas[{i}].busca",
+                "toda cena precisa de termos pra achar a fonte")
+        palavras += len(fala_txt.split())
+    if not MIN_PALAVRAS <= palavras <= MAX_PALAVRAS:
+        raise _pedido_invalido(
+            "TAMANHO_INVALIDO",
+            f"longo: {palavras} palavras de fala (~{palavras / 3.1:.0f}s) "
+            f"fora da faixa {MIN_PALAVRAS}-{MAX_PALAVRAS} "
+            "(história de 4-7 min)",
+            "cenas",
+            f"reescreva com {MIN_PALAVRAS}-{MAX_PALAVRAS} palavras no total")
+    return {**roteiro, "titulo": titulo, "palavras": palavras,
+            "aprovado": True}
+
+
+def _mini_roteiro(cena: dict, cenas: int) -> dict:
+    """Roteiro de fonte por cena: busca/termos casam com o acervo."""
+    busca = [str(t).strip() for t in (cena.get("busca") or [])
+             if str(t).strip()]
+    termos = [str(t).lower().strip() for t in
+              (cena.get("termos") or busca) if str(t).strip()]
+    if not termos:
+        termos = [b.lower() for b in busca]
+    return {
+        "tema": str(cena.get("tema") or ""),
+        "busca": busca,
+        "termos": termos,
+        "termos_obrigatorios": [str(t) for t in
+                                (cena.get("termos_obrigatorios") or [])],
+        "termos_proibidos": [str(t) for t in
+                             (cena.get("termos_proibidos") or [])],
+        "cenas": [{"visual": str(cena.get("visual") or "acao")}
+                  for _ in range(max(1, cenas))],
+    }
+
+
+def _cobrir_cena(cfg, registro, cena, indice, preciso: float,
+                 pasta: Path, banidos, total_cenas: int) -> dict:
+    """Acha fonte e trecho que cubram a narração da cena.
+
+    Cada cena pede ~preciso segundos de vídeo; o roteiro de fonte
+    divide em tomadas de ~15s (visual variado dentro da cena). Até
+    FONTES_POR_CENA candidatos tentados; todos falhando, erro alto
+    com o motivo de cada um — nunca cena vazia em silêncio.
+    """
+    nome = f"cena-{indice + 1:02d}"
+    tomadas = max(2, min(5, round(preciso / 15)))
+    mini = _mini_roteiro(cena, tomadas)
+    tentativas = []
+    for candidato in fontes.buscar(mini, registro, banidos)[:FONTES_POR_CENA]:
+        ident = str(candidato.get("identifier") or "?")
+        try:
+            filme = fontes.baixar(
+                candidato,
+                pasta / "fontes" / re.sub(r"[^A-Za-z0-9._-]+", "-", ident)[:80],
+                registro, roteiro=mini)
+            selecao = midia.selecionar(
+                filme, segundos=preciso + 8, roteiro=mini,
+                teto=cfg.teto_render)
+            partes = []
+            for j, trecho in enumerate(selecao.get("trechos") or []):
+                partes.append(clipes.cortar_janela(
+                    filme, trecho["inicio_s"], trecho["duracao_s"],
+                    pasta / f"{nome}-shot{j}.mp4", teto=cfg.teto_render))
+            junto = clipes.juntar(
+                [{"arquivo": p} for p in partes],
+                pasta / f"{nome}-junto.mp4", teto=cfg.teto_render)
+            final = pasta / f"{nome}.mp4"
+            midia.rodar(
+                ["ffmpeg", "-y", "-v", "error", "-i", str(junto),
+                 "-t", f"{preciso:.2f}", "-c", "copy", str(final)],
+                cfg.teto_render, f"{nome}-trim")
+            return {
+                "video": str(final),
+                "duracao_s": midia.duracao(final),
+                "fonte": filme.get("identificador") or ident,
+                "titulo_fonte": filme.get("titulo") or "",
+                "licenca": filme.get("licenca") or "",
+                "url_fonte": filme.get("url_item") or "",
+            }
+        except Exception as exc:
+            tentativas.append(f"{ident}: {exc}")
+            registro.gravar("longo", "PULOU_FONTE",
+                            f"cena {indice + 1}: {exc}", ident)
+    raise RuntimeError(
+        f"cena {indice + 1}/{total_cenas}: nenhuma fonte cobriu "
+        f"{preciso:.0f}s — " + "; ".join(tentativas[:3]))
+
+
+def _voz_total(tomadas, pasta: Path, teto: int = 900) -> Path:
+    """Narrações das cenas coladas com o respiro entre elas."""
+    partes = []
+    for i, tomada in enumerate(tomadas):
+        origem = Path(tomada["voz"]["arquivo"])
+        destino = pasta / f"voz-cena-{i + 1:02d}.wav"
+        midia.rodar(
+            ["ffmpeg", "-y", "-v", "error", "-i", str(origem),
+             "-af", f"apad=pad_dur={PAUSA_CENA_S}",
+             "-ar", "44100", "-ac", "1", str(destino)],
+            300, f"voz-cena-{i + 1}")
+        partes.append(destino)
+    lista = pasta / "voz-lista.txt"
+    lista.write_text("".join(f"file '{p}'\n" for p in partes),
+                     encoding="utf-8")
+    total = pasta / "voz-total.wav"
+    midia.rodar(
+        ["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0",
+         "-i", str(lista), "-c", "copy", str(total)],
+        teto, "voz-total")
+    return total
+
+
+def _montar(tomadas, voz_total: Path, destino: Path, pasta: Path,
+            serie: str, teto: int) -> dict:
+    """Concatena as cenas e mistura voz + trilha com ducking.
+
+    Mesma receita do reel (trilha sob a voz, CTA sobe no fim), mas a
+    duração é a da história inteira — sem a trava de 35-50s.
+    """
+    trilha = midia._trilha(serie or "documentario")
+    musica = midia._musica(pasta, trilha, teto=180)
+    stem = pasta / "musica-stem.wav"
+    n = len(tomadas)
+    total = midia.duracao(voz_total)
+    entradas = []
+    for tomada in tomadas:
+        entradas += ["-i", tomada["video"]]
+    entradas += ["-i", str(voz_total), "-i", str(musica)]
+    concat = "".join(f"[{i}:v]" for i in range(n)) + \
+        f"concat=n={n}:v=1:a=0,format=yuv420p[vout]"
+    fade_ini = max(total - 4.0, 0)
+    filtro = (
+        f"{concat};"
+        f"[{n}:a]aformat=sample_rates=44100:channel_layouts=stereo[voz];"
+        f"[{n + 1}:a]aformat=sample_rates=44100:channel_layouts=stereo,"
+        f"aloop=loop=-1:size=2e9,atrim=0:{total:.3f},volume=0.45[mus];"
+        "[mus][voz]sidechaincompress=threshold=0.06:ratio=3:"
+        "attack=15:release=350[musd];"
+        f"[musd]volume='1+0.8*min(max((t-{fade_ini:.3f})/0.8\\,0)\\,1)':eval=frame,"
+        f"afade=t=out:st={max(total - 2.0, 0):.3f}:d=1.5,asplit=2[stem][musmix];"
+        "[voz][musmix]amix=inputs=2:duration=first:normalize=0,"
+        "loudnorm=I=-14:TP=-1.5:LRA=11[aout]")
+    midia.rodar(
+        ["ffmpeg", "-y", "-v", "error"] + entradas +
+        ["-filter_complex", filtro,
+         "-map", "[vout]", "-map", "[aout]",
+         "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+         "-threads", "2", "-c:a", "aac", "-b:a", "160k",
+         "-shortest", str(destino),
+         "-map", "[stem]", "-c:a", "pcm_s16le", str(stem)],
+        teto, "montagem-longa")
+    return {"arquivo": str(destino), "duracao_s": midia.duracao(destino),
+            "musica": trilha, "stem": str(stem), "aprovado": True}
+
+
+def _capa(video: str, destino: Path) -> dict:
+    """Quadro do miolo da história pro thumbnail do YouTube."""
+    d = midia.duracao(video)
+    midia.rodar(
+        ["ffmpeg", "-y", "-v", "error", "-ss", f"{d * 0.12:.2f}",
+         "-i", video, "-frames:v", "1", "-q:v", "2", str(destino)],
+        120, "capa-longa")
+    return {"arquivo": str(destino), "aprovado": True}
+
+
+def _conferir(roteiro, montagem, capa_path: Path,
+              destino_quadros: Path) -> dict:
+    """Conferência do formato longo: itens próprios, não os do reel."""
+    arquivo = montagem["arquivo"]
+    r = midia.rodar(
+        ["ffprobe", "-v", "error", "-show_entries",
+         "stream=codec_type,width,height", "-show_entries",
+         "format=duration", "-of", "json", arquivo], 60, "conferencia")
+    dados = json.loads(r.stdout)
+    video = next((s for s in dados["streams"]
+                  if s["codec_type"] == "video"), {})
+    trilhas = sum(1 for s in dados["streams"]
+                  if s["codec_type"] == "audio")
+    d = float(dados["format"]["duration"])
+    stem_db = midia._media_db(montagem["stem"])
+    loud = midia._loudness(arquivo)
+    maior_pausa = midia._maior_pausa(arquivo)
+    silencio = midia._silencio_inicial(arquivo)
+    itens = {
+        "duracao_4a7min": DUR_MIN_S <= d <= DUR_MAX_S,
+        "resolucao_1280x720": (video.get("width"),
+                              video.get("height")) == (1280, 720),
+        "audio_presente": trilhas >= 1,
+        "uma_trilha_audio_mixada": trilhas == 1,
+        "sem_silencio_inicial": silencio < 0.4,
+        "musica_audivel_stem": stem_db > -40,
+        "audio_lufs_-14_aprox": -16.5 <= loud["lufs"] <= -11.5,
+        "pico_sem_clipping": loud["pico_tp"] <= -0.3,
+        "sem_silencio_morto": maior_pausa < 4.0,
+        "cenas_suficientes": len(roteiro.get("cenas") or []) >= MIN_CENAS,
+        "capa_existe": capa_path.exists(),
+    }
+    midia.rodar(
+        ["ffmpeg", "-y", "-v", "error", "-i", arquivo,
+         "-vf", "fps=1/10,scale=180:320,tile=5x1", "-frames:v", "1",
+         str(destino_quadros)], 300, "quadros-longo")
+    aprovado = all(itens.values())
+    resultado = {
+        "itens": itens, "duracao_s": d, "stem_musica_db": stem_db,
+        "lufs": loud["lufs"], "pico_tp": loud["pico_tp"],
+        "maior_pausa_s": round(maior_pausa, 2),
+        "silencio_inicial_s": round(silencio, 2),
+        "trilhas_audio": trilhas, "quadros": str(destino_quadros),
+        "aprovado": aprovado}
+    if not aprovado:
+        raise RuntimeError(
+            "conferencia longa reprovou: " +
+            ", ".join(k for k, v in itens.items() if not v))
+    return resultado
+
+
+def _descricao(roteiro) -> str:
+    """Descrição do YouTube: texto do Muse ou montagem das fontes."""
+    propria = str(roteiro.get("descricao") or "").strip()
+    if propria:
+        return propria[:5000]
+    fontes_usadas = []
+    for cena in roteiro.get("cenas") or []:
+        for termo in cena.get("busca") or []:
+            if termo not in fontes_usadas:
+                fontes_usadas.append(str(termo))
+    linhas = [str(roteiro.get("titulo") or "Pracinha"), ""]
+    if roteiro.get("tema"):
+        linhas += [str(roteiro["tema"]), ""]
+    linhas.append("Uma história contada pelo Pracinha, com material "
+                  "de fonte livre licenciada.")
+    linhas.append("")
+    linhas.append("Buscas: " + ", ".join(fontes_usadas[:12]))
+    linhas.append("#youtube #historia #documentario")
+    return "\n".join(linhas)[:5000]
+
+
+def gerar(cfg, registro, pedido: dict) -> dict:
+    """Produz a história inteira e sobe direto pro YouTube.
+
+    pedido: {roteiro: {titulo, tema?, descricao?, cenas:[{fala,
+    busca, termos?, visual?, termos_obrigatorios?,
+    termos_proibidos?}]}, chave?, serie?}
+    """
+    roteiro = aprovar((pedido or {}).get("roteiro") or pedido or {})
+    chave = str(pedido.get("chave") or "").strip() or \
+        hashlib.sha256(
+            f"{roteiro['titulo']}|{len(roteiro['cenas'])}".encode()
+        ).hexdigest()[:16]
+    chave = re.sub(r"[^A-Za-z0-9._-]+", "-", chave)[:100].strip("-")
+    pasta = cfg.data_dir / "longos" / chave
+    pasta.mkdir(parents=True, exist_ok=True)
+    registro.gravar("longo", "INICIO",
+                    f"{roteiro['titulo']} ({len(roteiro['cenas'])} cenas)",
+                    chave)
+
+    banidos = fontes.carregar_banidos(cfg, registro)
+    tomadas = []
+    for i, cena in enumerate(roteiro["cenas"]):
+        nome = f"cena-{i + 1:02d}"
+        voz = midia.narrar_longo(
+            cena["fala"], pasta / f"{nome}-voz.wav",
+            cfg.piper_model, teto=900)
+        preciso = float(voz["duracao_s"]) + PAUSA_CENA_S
+        video = _cobrir_cena(cfg, registro, cena, i, preciso, pasta,
+                             banidos, len(roteiro["cenas"]))
+        video["voz"] = voz
+        video["fala"] = cena["fala"]
+        tomadas.append(video)
+        registro.gravar(
+            "longo", "CENA_OK",
+            f"{i + 1}/{len(tomadas)} {voz['duracao_s']:.0f}s de voz, "
+            f"fonte {video['fonte']}", chave)
+
+    voz_total = _voz_total(tomadas, pasta)
+    destino = pasta / "video.mp4"
+    montagem = _montar(tomadas, voz_total, destino, pasta,
+                       str(pedido.get("serie") or "documentario"),
+                       teto=cfg.teto_render * 4)
+    capa = _capa(montagem["arquivo"], pasta / "capa.jpg")
+    conferencia = _conferir(
+        roteiro, montagem, Path(capa["arquivo"]),
+        pasta / "quadros.jpg")
+    (pasta / "conferencia.json").write_text(
+        json.dumps(conferencia, ensure_ascii=False, indent=1),
+        encoding="utf-8")
+
+    descricao = _descricao(roteiro)
+    publicacao = youtube.publicar(
+        montagem["arquivo"], roteiro["titulo"], descricao,
+        capa=capa["arquivo"])
+    registro.gravar("longo", "PRONTO",
+                    f"{montagem['duracao_s']:.0f}s -> {publicacao['url']}",
+                    chave)
+    return {
+        "ok": True,
+        "formato": "longo",
+        "chave": chave,
+        "titulo": roteiro["titulo"],
+        "tema": roteiro.get("tema") or "",
+        "youtube": publicacao["url"],
+        "video_id": publicacao["id"],
+        "duracao_s": montagem["duracao_s"],
+        "legenda": descricao,
+        "cenas": [
+            {"fonte": t.get("fonte"), "licenca": t.get("licenca"),
+             "titulo_fonte": t.get("titulo_fonte"),
+             "duracao_s": t.get("duracao_s")}
+            for t in tomadas
+        ],
+        "conferencia": conferencia,
+        "palavras": roteiro.get("palavras"),
+    }

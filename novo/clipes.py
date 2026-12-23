@@ -95,6 +95,41 @@ def cortar(
     return clipes
 
 
+LARGURA16, ALTURA16 = 1280, 720
+
+
+def cortar_janela(filme: dict, inicio_s: float, duracao_s: float,
+                  destino: Path, teto: float = 300) -> str:
+    """Um trecho contínuo em 16:9, para o formato longo do YouTube.
+
+    O clipe de 3-5s é 9:16 (Reels); a história é paisagem, porque a
+    tela do YouTube é deitada e as fontes também são.
+    """
+    arquivo = Path(str(filme.get("arquivo") or ""))
+    if not arquivo.exists():
+        raise RuntimeError("clipes: filme não está no disco")
+    destino = Path(destino)
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    _rodar(
+        [
+            "-ss", f"{float(inicio_s):.2f}", "-t", f"{float(duracao_s):.2f}",
+            "-i", str(arquivo),
+            "-vf",
+            (
+                f"scale={LARGURA16}:{ALTURA16}:force_original_aspect_ratio=increase,"
+                f"crop={LARGURA16}:{ALTURA16},fps=30,"
+                "eq=brightness=0.06:contrast=1.06,setsar=1"
+            ),
+            "-an", "-c:v", "libx264", "-preset", "veryfast",
+            "-crf", "20", "-threads", "2", str(destino),
+        ],
+        teto=teto,
+    )
+    if not destino.exists() or destino.stat().st_size == 0:
+        raise RuntimeError("clipes: janela não gerou arquivo")
+    return str(destino)
+
+
 def juntar(clipes: list[dict], destino: Path, teto: float = 180) -> Path:
     """Junta os clipes escolhidos na ordem dada, sem recodificar."""
     if not clipes:

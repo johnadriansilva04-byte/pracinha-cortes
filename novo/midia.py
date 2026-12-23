@@ -387,6 +387,79 @@ def narrar(roteiro, destino: Path, modelo, teto=180):
     raise RuntimeError(f"voz reprovada: {d:.1f}s fora da faixa 35-50s")
 
 
+def _narrar_edge_livre(texto, destino: Path, teto=900):
+    """Voz de reserva para cena longa: uma passada, sem ajustar duração.
+
+    O edge-tts do reel itera até cair em 35-50s; aqui o tamanho é o
+    que o texto manda (cenas de história não têm meta fixa).
+    """
+    frases = _frases(fala.normalizar(str(texto)))
+    if not frases:
+        raise RuntimeError("voz: texto sem frases")
+    pasta = destino.parent
+    partes = []
+    try:
+        for i, frase in enumerate(frases):
+            mp3 = pasta / f".{destino.stem}-longo{i}.mp3"
+            wav = pasta / f".{destino.stem}-longo{i}.wav"
+            partes.append((mp3, wav))
+            r = subprocess.run(
+                [sys.executable, "-m", "edge_tts", "--voice",
+                 "pt-BR-AntonioNeural", "--rate=-4%", "--pitch=-6Hz",
+                 "--text", frase, "--write-media", str(mp3)],
+                capture_output=True, text=True, timeout=teto)
+            if r.returncode != 0:
+                raise RuntimeError(f"voz edge: {r.stderr.strip()[-300:]}")
+            rodar(["ffmpeg", "-y", "-v", "error", "-i", str(mp3),
+                   "-ar", "22050", "-ac", "1", str(wav)], 120, "voz-wav")
+        tempos = _montar_voz([wav for _, wav in partes], frases,
+                             destino, teto)
+    finally:
+        for mp3, wav in partes:
+            mp3.unlink(missing_ok=True)
+            wav.unlink(missing_ok=True)
+    d = duracao(destino)
+    pausa = _maior_pausa(destino)
+    return {"arquivo": str(destino), "duracao_s": d, "escala": -4,
+            "frases": len(frases), "maior_pausa_s": round(pausa, 2),
+            "frases_tempo": tempos, "aprovado": True, "fonte": "edge-tts"}
+
+
+def narrar_longo(texto, destino: Path, modelo, teto=900):
+    """Narração de cena do formato longo (histórias de 4-7 min).
+
+    Mesma voz do reel, sem a trava de 35-50s: o alvo é o tamanho
+    natural do texto (~3,1 palavras/s). Duas ou três tentativas de
+    escala bastam; fora disso entrega o que saiu — cena não é reel.
+    """
+    if not str(texto or "").strip():
+        raise RuntimeError("voz: cena sem texto")
+    if not modelo or not Path(modelo).exists():
+        return _narrar_edge_livre(texto, destino, teto)
+    py = _python_piper()
+    falado = fala.normalizar(str(texto))
+    frases = _frases(falado)
+    if not frases:
+        raise RuntimeError("voz: texto sem frases")
+    palavras = len(falado.split())
+    alvo = max(10.0, palavras / VOZ["palavras_por_s"])
+    escala = min(max(alvo * VOZ["palavras_por_s"] / max(palavras, 1),
+                     0.80), 1.45)
+    tempos = []
+    for tentativa in range(3):
+        tempos = _narrar_uma_vez(py, modelo, frases, destino, escala, teto)
+        d = duracao(destino)
+        if alvo * 0.75 <= d <= alvo * 1.35 or tentativa == 2:
+            pausa = _maior_pausa(destino)
+            return {"arquivo": str(destino), "duracao_s": d,
+                    "escala": escala, "frases": len(frases),
+                    "alvo_s": round(alvo, 1),
+                    "maior_pausa_s": round(pausa, 2),
+                    "frases_tempo": tempos, "aprovado": True}
+        escala = min(max(escala * alvo / max(d, 1), 0.80), 1.45)
+    raise RuntimeError("voz: não consegui narrar a cena")
+
+
 def _blocos_ancorados(frases, tempos):
     """Blocos de 5 palavras dentro da janela real de cada frase no áudio.
 

@@ -63,6 +63,16 @@ MANIFESTO = {
                       "licenca": "texto"},
         },
         {
+            "nome": "longo",
+            "metodo": "POST",
+            "rota": "/longo",
+            "entrada": {"roteiro": "{titulo, tema?, descricao?, "
+                        "cenas:[{fala, busca, termos?, visual?}]}",
+                        "chave": "id do episódio", "serie": "texto"},
+            "saida": {"youtube": "URL do vídeo", "video_id": "id",
+                      "duracao_s": "número", "conferencia": "objeto"},
+        },
+        {
             "nome": "editar",
             "metodo": "POST",
             "rota": "/editar",
@@ -150,7 +160,7 @@ def servir():
         def do_POST(self):
             caminho = _resumo(self.path)
             rotas = {"/produzir", "/pesquisar", "/baixar", "/cortar",
-                     "/editar", "/imagem"}
+                     "/editar", "/imagem", "/longo"}
             if caminho not in rotas:
                 self._responder(404, {"erro": "rota desconhecida"})
                 return
@@ -205,6 +215,10 @@ def servir():
                     pedido.get("seed"),
                     chave=f"imagem:{prompt[:40]}",
                 )
+            elif caminho == "/longo":
+                self._executar(
+                    motor.longo, pedido,
+                    chave=str(pedido.get("chave") or "longo"))
             else:  # /editar
                 self._executar(
                     motor.editar,

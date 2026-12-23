@@ -300,6 +300,12 @@ class Motor:
             corpo["aviso"] = "; ".join(avisos)
         return corpo
 
+    def longo(self, pedido: dict) -> dict:
+        """Formato longo (história 4-7 min): cenas de fontes mistas,
+        narração corrida e upload direto pro YouTube, sem cofre."""
+        from . import longo as longo_mod
+        return longo_mod.gerar(self.cfg, self.registro, pedido or {})
+
     def produzir(self, vaga, chave, roteiro):
         serie = vaga["serie"]
         pasta = self.cfg.data_dir / "episodios" / chave
