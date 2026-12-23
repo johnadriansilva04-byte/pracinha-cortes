@@ -20,6 +20,7 @@ MAX_PALAVRAS = 1700                    # ~9 min de fala; acima disso não é his
 MIN_PALAVRAS = 550                     # ~3 min de fala; abaixo não enche 4 min
 FONTES_POR_CENA = 4                    # candidatos tentados antes de desistir
 PAUSA_CENA_S = 0.8                     # respiro entre cenas na voz total
+JANELA_ANALISE_S = 420.0               # filme longo: analisa uma janela, não o todo
 
 
 def _pedido_invalido(codigo, erro, campo, acao, detalhes=None):
@@ -114,8 +115,20 @@ def _cobrir_cena(cfg, registro, cena, indice, preciso: float,
                 candidato,
                 pasta / "fontes" / re.sub(r"[^A-Za-z0-9._-]+", "-", ident)[:80],
                 registro, roteiro=mini)
+            # filme de 15-60 min não cabe na análise inteira (o ffmpeg
+            # decodifica tudo e estoura o teto): escolhe uma janela de
+            # ~7 min, variando por fonte/cena pra não repetir o mesmo
+            # trecho do documentário em toda história.
+            dur = float(filme.get("duracao_s") or 0)
+            mini_c = dict(mini)
+            if dur > JANELA_ANALISE_S:
+                span = int(dur - JANELA_ANALISE_S)
+                ini = int(hashlib.sha256(
+                    f"{ident}|{indice}".encode()).hexdigest(), 16) % span
+                mini_c["trecho"] = {"inicio_s": float(ini),
+                                    "fim_s": min(dur, ini + JANELA_ANALISE_S)}
             selecao = midia.selecionar(
-                filme, segundos=preciso + 8, roteiro=mini,
+                filme, segundos=preciso + 8, roteiro=mini_c,
                 teto=cfg.teto_render)
             partes = []
             for j, trecho in enumerate(selecao.get("trechos") or []):

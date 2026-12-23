@@ -355,9 +355,9 @@ def _baixar_youtube(candidato, destino_dir: Path, registro, teto=240,
             # mp4 combinado primeiro (não precisa de ffmpeg); se o
             # vídeo só tiver DASH, merge de melhor vídeo+m4a — o
             # container do motor tem ffmpeg.
-            "format": ("best[ext=mp4][height<=1080]/best[height<=1080]"
-                       "/bestvideo[ext=mp4][height<=1080]+bestaudio[ext=m4a]"
-                       "/bestvideo+bestaudio/best"),
+            "format": ("best[ext=mp4][height<=720]/best[height<=720]"
+                       "/bestvideo[ext=mp4][height<=720]+bestaudio[ext=m4a]"
+                       "/bestvideo[height<=720]+bestaudio/best"),
             "merge_output_format": "mp4",
             "outtmpl": str(destino.with_suffix("")) + ".%(ext)s",
             "quiet": True, "no_warnings": True, "noplaylist": True,
