@@ -209,19 +209,29 @@ def _montar(tomadas, voz_total: Path, destino: Path, pasta: Path,
     stem = pasta / "musica-stem.wav"
     n = len(tomadas)
     total = midia.duracao(voz_total)
+    # O corte de cada cena é em quadro-chave (`-c copy`): a soma dos
+    # vídeos pode ficar abaixo da voz e o `-shortest` cortaria a última
+    # frase da história. Congela o último quadro até cobrir a narração.
+    soma_video = sum(midia.duracao(Path(t["video"])) for t in tomadas)
+    sobra = max(0.0, total - soma_video)
+    pad = (f",tpad=stop_mode=clone:stop_duration={sobra:.3f}"
+           if sobra > 0.05 else "")
     entradas = []
     for tomada in tomadas:
         entradas += ["-i", tomada["video"]]
     entradas += ["-i", str(voz_total), "-i", str(musica)]
     concat = "".join(f"[{i}:v]" for i in range(n)) + \
-        f"concat=n={n}:v=1:a=0,format=yuv420p[vout]"
+        f"concat=n={n}:v=1:a=0,format=yuv420p{pad}[vout]"
     fade_ini = max(total - 4.0, 0)
+    # A voz entra duas vezes (ducking da trilha e mixagem final): cada
+    # saída de filtro só pode ser consumida uma vez, então ela é dividida.
     filtro = (
         f"{concat};"
-        f"[{n}:a]aformat=sample_rates=44100:channel_layouts=stereo[voz];"
+        f"[{n}:a]aformat=sample_rates=44100:channel_layouts=stereo,"
+        "asplit=2[vozduck][voz];"
         f"[{n + 1}:a]aformat=sample_rates=44100:channel_layouts=stereo,"
         f"aloop=loop=-1:size=2e9,atrim=0:{total:.3f},volume=0.45[mus];"
-        "[mus][voz]sidechaincompress=threshold=0.06:ratio=3:"
+        "[mus][vozduck]sidechaincompress=threshold=0.06:ratio=3:"
         "attack=15:release=350[musd];"
         f"[musd]volume='1+0.8*min(max((t-{fade_ini:.3f})/0.8\\,0)\\,1)':eval=frame,"
         f"afade=t=out:st={max(total - 2.0, 0):.3f}:d=1.5,asplit=2[stem][musmix];"
@@ -337,6 +347,19 @@ def gerar(cfg, registro, pedido: dict) -> dict:
     chave = re.sub(r"[^A-Za-z0-9._-]+", "-", chave)[:100].strip("-")
     pasta = cfg.data_dir / "longos" / chave
     pasta.mkdir(parents=True, exist_ok=True)
+    # Deploy no meio da produção derruba a thread do bot; ele reenfileira
+    # e o motor receberia o mesmo pedido de novo. O resultado gravado
+    # devolve o vídeo que já subiu, sem segunda cópia no canal.
+    pronto = pasta / "resultado.json"
+    if pronto.exists():
+        try:
+            salvo = json.loads(pronto.read_text(encoding="utf-8"))
+        except Exception:
+            salvo = {}
+        if salvo.get("youtube"):
+            registro.gravar("longo", "REAPROVEITOU",
+                            f"{chave} já subiu: {salvo['youtube']}", chave)
+            return salvo
     registro.gravar("longo", "INICIO",
                     f"{roteiro['titulo']} ({len(roteiro['cenas'])} cenas)",
                     chave)
@@ -376,10 +399,7 @@ def gerar(cfg, registro, pedido: dict) -> dict:
     publicacao = youtube.publicar(
         montagem["arquivo"], roteiro["titulo"], descricao,
         capa=capa["arquivo"])
-    registro.gravar("longo", "PRONTO",
-                    f"{montagem['duracao_s']:.0f}s -> {publicacao['url']}",
-                    chave)
-    return {
+    resultado = {
         "ok": True,
         "formato": "longo",
         "chave": chave,
@@ -398,3 +418,15 @@ def gerar(cfg, registro, pedido: dict) -> dict:
         "conferencia": conferencia,
         "palavras": roteiro.get("palavras"),
     }
+    try:
+        (pasta / "resultado.json").write_text(
+            json.dumps(resultado, ensure_ascii=False, indent=1),
+            encoding="utf-8")
+    except Exception as exc:
+        # Sem o carimbo o pedido repetido subiria de novo: avisa alto.
+        registro.gravar("longo", "ERRO_ALTO",
+                        f"não gravou resultado.json: {exc}", chave)
+    registro.gravar("longo", "PRONTO",
+                    f"{montagem['duracao_s']:.0f}s -> {publicacao['url']}",
+                    chave)
+    return resultado

@@ -93,11 +93,43 @@ def _sessao_resumivel(token: str, caminho: Path, metadados: dict) -> str:
         raise RuntimeError(f"youtube sessão HTTP {exc.code}: {detalhe}")
 
 
-def _enviar_blocos(uri: str, caminho: Path, token: str) -> dict:
-    """PUT em blocos de 8 MB com Content-Range; o último devolve o vídeo."""
+def _retomar_em(uri: str, token: str, tamanho: int):
+    """Pergunta ao YouTube até onde ele recebeu: (próximo byte, final).
+
+    `final` vem preenchido quando o servidor já tem o arquivo inteiro —
+    o PUT anterior chegou e só a resposta se perdeu.
+    """
+    req = urllib.request.Request(
+        uri, data=b"", method="PUT",
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Length": "0",
+            "Content-Range": f"bytes */{tamanho}",
+        })
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return tamanho, json.loads(r.read().decode() or "{}")
+    except urllib.error.HTTPError as exc:
+        if exc.code == 308:
+            faixa = (exc.headers.get("Range") or "").strip()
+            if faixa.startswith("bytes=0-"):
+                return int(faixa.split("-")[-1]) + 1, None
+            return 0, None
+        raise
+
+
+def _enviar_blocos(uri: str, caminho: Path, token: str,
+                   quedas: int = 5) -> dict:
+    """PUT em blocos de 8 MB com Content-Range; o último devolve o vídeo.
+
+    Conexão que cai no meio do bloco não perde o upload: pergunta ao
+    servidor quanto ele já tem e continua dali (broken pipe era o que
+    derrubava o envio do reel inteiro).
+    """
     tamanho = caminho.stat().st_size
     with caminho.open("rb") as f:
         inicio = 0
+        falhas = 0
         while inicio < tamanho:
             bloco = f.read(BLOCO)
             fim = inicio + len(bloco) - 1
@@ -114,6 +146,7 @@ def _enviar_blocos(uri: str, caminho: Path, token: str) -> dict:
                     if fim == tamanho - 1:
                         return json.loads(r.read().decode() or "{}")
                     inicio = fim + 1
+                    falhas = 0
             except urllib.error.HTTPError as exc:
                 if exc.code in (308,):
                     # Processando: o Range da resposta diz onde retomar.
@@ -122,8 +155,21 @@ def _enviar_blocos(uri: str, caminho: Path, token: str) -> dict:
                         inicio = int(faixa.split("-")[-1]) + 1
                         f.seek(inicio)
                         continue
+                    f.seek(0)
+                    inicio = 0
+                    continue
                 detalhe = exc.read().decode("utf-8", "replace")[:400]
                 raise RuntimeError(f"youtube upload HTTP {exc.code}: {detalhe}")
+            except Exception as exc:
+                falhas += 1
+                if falhas > quedas:
+                    raise RuntimeError(
+                        f"youtube upload caiu {falhas}x no mesmo envio: {exc}")
+                time.sleep(min(2 ** falhas, 20))
+                inicio, pronto = _retomar_em(uri, token, tamanho)
+                if pronto is not None:
+                    return pronto
+                f.seek(inicio)
     raise RuntimeError("youtube upload: arquivo vazio")
 
 

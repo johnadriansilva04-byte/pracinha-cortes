@@ -134,7 +134,8 @@ def test_manifesto_tem_os_tres_motores():
         "pesquisa", "download_corte", "audiovisual"
     }
     nomes = {f["nome"] for f in MANIFESTO["ferramentas"]}
-    assert nomes == {"pesquisar", "baixar", "cortar", "editar", "imagem"}
+    assert nomes == {"pesquisar", "baixar", "cortar", "editar", "imagem",
+                     "longo"}
 
 
 def test_pesquisar_devolve_candidato_sem_baixar(monkeypatch, tmp_path):

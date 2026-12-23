@@ -51,3 +51,98 @@ def test_sem_titulo_recusa():
     r["titulo"] = ""
     with pytest.raises(Exception):
         longo.aprovar(r)
+
+
+def test_pedido_repetido_devolve_o_video_que_ja_subiu(tmp_path, monkeypatch):
+    """Deploy no meio da produção reenfileira: não sobe segunda cópia."""
+    chave = "historia-x"
+    pasta = tmp_path / "longos" / chave
+    pasta.mkdir(parents=True)
+    (pasta / "resultado.json").write_text(
+        '{"ok": true, "youtube": "https://youtu.be/abc", "video_id": "abc"}',
+        encoding="utf-8")
+
+    class Cfg:
+        data_dir = tmp_path
+
+    class Registro:
+        def __init__(self):
+            self.linhas = []
+
+        def gravar(self, *a):
+            self.linhas.append(a)
+
+    def nao_chama(*a, **k):
+        raise AssertionError("não devia produzir de novo")
+
+    monkeypatch.setattr(longo.midia, "narrar_longo", nao_chama)
+    registro = Registro()
+    pedido = {"chave": chave, "roteiro": _roteiro()}
+    resultado = longo.gerar(Cfg(), registro, pedido)
+    assert resultado["youtube"] == "https://youtu.be/abc"
+    assert any(l[1] == "REAPROVEITOU" for l in registro.linhas)
+
+
+def test_montagem_estica_o_video_quando_a_voz_e_maior(tmp_path, monkeypatch):
+    """Corte em quadro-chave deixa o vídeo menor: a voz não pode ser cortada."""
+    destino = tmp_path / "video.mp4"
+    stem = tmp_path / "musica-stem.wav"
+    voz = tmp_path / "voz-total.wav"
+    voz.write_bytes(b"")
+    tomadas = [{"video": str(tmp_path / "a.mp4")},
+               {"video": str(tmp_path / "b.mp4")}]
+    comandos = []
+
+    monkeypatch.setattr(longo.midia, "_trilha", lambda serie: "epica")
+    monkeypatch.setattr(longo.midia, "_musica",
+                        lambda pasta, trilha, teto=180: tmp_path / "m.mp3")
+    monkeypatch.setattr(longo.midia, "duracao",
+                        lambda p: 60.0 if str(p) == str(voz) else 25.0)
+    monkeypatch.setattr(longo.midia, "rodar",
+                        lambda cmd, *a, **k: comandos.append(cmd))
+    longo._montar(tomadas, voz, destino, tmp_path, "documentario", teto=60)
+
+    filtro = comandos[0][comandos[0].index("-filter_complex") + 1]
+    # 60s de voz - 50s de vídeo = 10s de último quadro congelado.
+    assert "tpad=stop_mode=clone:stop_duration=10.000" in filtro
+
+
+def test_montagem_de_verdade_gera_um_video_com_uma_trilha(tmp_path):
+    """A montagem longa roda ffmpeg de verdade: a voz entra em dois
+    filtros (ducking e mixagem) e cada saída só pode ser usada uma vez.
+    Foi assim que o formato longo nunca saiu do lugar."""
+    import json
+    import shutil
+    import subprocess
+
+    if not shutil.which("ffmpeg"):
+        pytest.skip("sem ffmpeg no ambiente")
+
+    def clipe(nome):
+        destino = tmp_path / nome
+        subprocess.run(
+            ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i",
+             "testsrc=size=1280x720:rate=30:duration=1.5",
+             "-c:v", "libx264", "-preset", "ultrafast",
+             "-pix_fmt", "yuv420p", str(destino)], check=True)
+        return str(destino)
+
+    tomadas = [{"video": clipe("a.mp4")}, {"video": clipe("b.mp4")}]
+    voz = tmp_path / "voz.wav"
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i",
+         "sine=frequency=220:duration=2.5", "-ar", "44100", "-ac", "1",
+         str(voz)], check=True)
+
+    montagem = longo._montar(tomadas, voz, tmp_path / "video.mp4", tmp_path,
+                             "documentario", teto=300)
+
+    assert 2.4 <= montagem["duracao_s"] <= 2.7
+    info = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries",
+         "stream=codec_type,width,height", "-of", "json",
+         montagem["arquivo"]], capture_output=True, text=True).stdout
+    streams = json.loads(info)["streams"]
+    video = [s for s in streams if s["codec_type"] == "video"][0]
+    assert (video["width"], video["height"]) == (1280, 720)
+    assert sum(1 for s in streams if s["codec_type"] == "audio") == 1
