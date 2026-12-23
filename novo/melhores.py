@@ -115,48 +115,64 @@ def _pontos(m, visual="acao"):
 
 
 def analisar(arquivo, duracao_s, roteiro=None, teto=240, janela_s=JANELA_S):
-    """Janelas candidatas pontuadas; janela ruim nem entra na lista."""
+    """Janelas candidatas pontuadas; janela ruim nem entra na lista.
+
+    `trecho` único ou `trechos` (lista de {inicio_s, fim_s}) limitam a
+    análise — o formato longo usa a lista pra avaliar o começo, o meio
+    e o fim de um filme comprido sem decodificar tudo."""
     roteiro = roteiro or {}
     trecho = roteiro.get("trecho") or {}
-    inicio = float(trecho.get("inicio_s") or 0)
-    fim = float(trecho.get("fim_s") or duracao_s)
-    fim = min(fim, duracao_s)
-    if fim - inicio < janela_s:
+    trechos = roteiro.get("trechos") or ([trecho] if trecho else [])
+    if not trechos:
+        trechos = [{"inicio_s": 0, "fim_s": duracao_s}]
+    medidas_blocos = []
+    for t in trechos:
+        inicio = float(t.get("inicio_s") or 0)
+        fim = min(float(t.get("fim_s") or duracao_s), duracao_s)
+        if fim - inicio < janela_s:
+            continue
+        medidas, anterior = [], None
+        for segundo, quadro in _quadros(arquivo, inicio, fim, teto=teto):
+            m = medir(quadro, anterior)
+            anterior = m.pop("_cinza")
+            m["segundo"] = segundo
+            medidas.append(m)
+        medidas_blocos.append(medidas)
+    if not medidas_blocos:
         raise RuntimeError(
-            f"melhores: trecho do tema curto demais ({fim - inicio:.0f}s)")
-    quadros = _quadros(arquivo, inicio, fim, teto=teto)
-    medidas, anterior = [], None
-    for segundo, quadro in quadros:
-        m = medir(quadro, anterior)
-        anterior = m.pop("_cinza")
-        m["segundo"] = segundo
-        medidas.append(m)
+            "melhores: trecho do tema curto demais "
+            f"(menos de {janela_s:.0f}s aproveitáveis)")
     por_janela = max(2, round(janela_s / PASSO_S))
     janelas = []
-    for i in range(0, max(len(medidas) - por_janela + 1, 0)):
-        grupo = medidas[i:i + por_janela]
-        ruins = sum(1 for m in grupo if m["solido"] or m["cartao"])
-        movs = [m["movimento"] for m in grupo if m["movimento"] is not None]
-        mov = sum(movs) / len(movs) if movs else 0.0
-        if ruins > 0 or not MIN_MOVIMENTO <= mov <= MAX_MOVIMENTO:
-            continue
-        media = {k: sum(m[k] for m in grupo) / len(grupo)
-                 for k in ("desvio", "nitidez", "pele", "media")}
-        # Escuro demais ou estourado: selva preta nao e cena boa.
-        if not 38 <= media["media"] <= 218:
-            continue
-        media["movimento"] = mov
-        janelas.append({
-            "inicio_s": grupo[0]["segundo"], "fim_s": grupo[0]["segundo"] + por_janela * PASSO_S,
-            "desvio": round(media["desvio"], 1), "media": round(media["media"], 1),
-            "nitidez": round(media["nitidez"], 1),
-            "movimento": round(mov, 1), "pele": round(media["pele"], 3),
-            "_media": media,
-        })
+    for medidas in medidas_blocos:
+        for i in range(0, max(len(medidas) - por_janela + 1, 0)):
+            grupo = medidas[i:i + por_janela]
+            ruins = sum(1 for m in grupo if m["solido"] or m["cartao"])
+            movs = [m["movimento"] for m in grupo
+                    if m["movimento"] is not None]
+            mov = sum(movs) / len(movs) if movs else 0.0
+            if ruins > 0 or not MIN_MOVIMENTO <= mov <= MAX_MOVIMENTO:
+                continue
+            media = {k: sum(m[k] for m in grupo) / len(grupo)
+                     for k in ("desvio", "nitidez", "pele", "media")}
+            # Escuro demais ou estourado: selva preta nao e cena boa.
+            if not 38 <= media["media"] <= 218:
+                continue
+            media["movimento"] = mov
+            janelas.append({
+                "inicio_s": grupo[0]["segundo"],
+                "fim_s": grupo[0]["segundo"] + por_janela * PASSO_S,
+                "desvio": round(media["desvio"], 1),
+                "media": round(media["media"], 1),
+                "nitidez": round(media["nitidez"], 1),
+                "movimento": round(mov, 1),
+                "pele": round(media["pele"], 3),
+                "_media": media,
+            })
     if not janelas:
         raise RuntimeError(
             "melhores: nenhuma janela aprovada (solido/cartao/congelado) "
-            f"entre {inicio:.0f}s e {fim:.0f}s - filme fora do tema ou ruim")
+            "nos trechos pedidos - filme fora do tema ou ruim")
     return janelas
 
 
