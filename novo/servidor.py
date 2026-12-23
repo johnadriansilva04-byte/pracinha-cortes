@@ -5,6 +5,7 @@ vez de enfileirar trabalho invisível. Chave CORTES_CHAVE igual nos
 dois lados, como já era.
 """
 import json
+import os
 import threading
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -90,7 +91,17 @@ def _resumo(caminho: str) -> str:
     return (caminho or "/").partition("?")[0].rstrip("/") or "/"
 
 
+def _sem_teclado() -> None:
+    """Filho herda o stdin do pai: com TTY, ffmpeg entra em modo
+    interativo e fica parado esperando tecla no meio do render."""
+    try:
+        os.dup2(os.open(os.devnull, os.O_RDONLY), 0)
+    except OSError:
+        pass
+
+
 def servir():
+    _sem_teclado()
     cfg = Config()
     motor = Motor(cfg)
 
