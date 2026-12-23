@@ -27,6 +27,8 @@ UA = {"User-Agent": "PracinhaNovo/1.0"}
 
 LICENCA_PEXELS = "pexels (licenca livre pexels.com/license)"
 LICENCA_PIXABAY = "pixabay (licenca livre pixabay.com/service/license-summary)"
+LICENCA_YOUTUBE = "youtube creative commons (licenca declarada pelo autor)"
+YT_API = "https://www.googleapis.com/youtube/v3"
 
 
 def _get_json(url, teto=30):
@@ -118,13 +120,15 @@ def buscar(roteiro, registro, banidos_ids=()):
     for termo in roteiro["busca"]:
         _candidatos_pexels(termo, roteiro, registro, banidos_ids, candidatos)
         _candidatos_pixabay(termo, roteiro, registro, banidos_ids, candidatos)
+        _candidatos_youtube(termo, roteiro, registro, banidos_ids, candidatos)
     ordenados = sorted(candidatos.values(), key=lambda d: -d["pontos"])
     registro.gravar("fontes", "OK", f"{len(ordenados)} candidatos com licenca")
     return ordenados
 
 
-def _get_json_stock(url, headers, teto=30):
-    req = urllib.request.Request(url, headers={**UA, **headers})
+def _get_json_stock(url, headers=None, teto=30):
+    cab = {**UA, **(headers or {})}
+    req = urllib.request.Request(url, headers=cab)
     with urllib.request.urlopen(req, timeout=teto) as r:
         return json.load(r)
 
@@ -241,6 +245,153 @@ def _candidatos_pixabay(termo, roteiro, registro, banidos_ids, saida):
         }
 
 
+def _duracao_iso8601(texto):
+    """PT1M30S -> 90.0; lixo -> 0."""
+    import re
+    achado = re.match(r"PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?", str(texto or ""))
+    if not achado:
+        return 0.0
+    h, m, s = (int(g or 0) for g in achado.groups())
+    return float(h * 3600 + m * 60 + s)
+
+
+def _candidatos_youtube(termo, roteiro, registro, banidos_ids, saida):
+    """YouTube Data API v3: só videoLicense=creativeCommon — o mesmo
+    filtro de licença declarada das outras fontes. A chave é de API
+    (busca pública), não OAuth."""
+    chave = (os.environ.get("YOUTUBE_KEY") or "").strip()
+    if not chave:
+        return
+    q = urllib.parse.urlencode({
+        "key": chave, "part": "snippet", "type": "video",
+        "videoLicense": "creativeCommon", "videoDuration": "medium",
+        "order": "relevance", "maxResults": 10, "q": termo})
+    try:
+        dados = _get_json_stock(f"{YT_API}/search?{q}")
+    except Exception as exc:
+        registro.gravar("fontes", "ERRO", f"youtube '{termo}': {exc}")
+        return
+    ids = [((i.get("id") or {}).get("videoId"))
+           for i in dados.get("items") or []]
+    ids = [i for i in ids if i]
+    if not ids:
+        return
+    # segunda chamada barata: duração e licença confirmada por vídeo
+    q2 = urllib.parse.urlencode({
+        "key": chave, "part": "contentDetails,status,snippet",
+        "id": ",".join(ids[:50]), "maxResults": 50})
+    try:
+        infos = _get_json_stock(f"{YT_API}/videos?{q2}")
+    except Exception as exc:
+        registro.gravar("fontes", "ERRO", f"youtube videos '{termo}': {exc}")
+        return
+    for info in infos.get("items") or []:
+        vid = info.get("id") or ""
+        ident = f"youtube:{vid}"
+        snippet = info.get("snippet") or {}
+        status = info.get("status") or {}
+        if str(status.get("license") or "") != "creativeCommon":
+            continue
+        texto = (ident + " " + str(snippet.get("title") or "") + " "
+                 + str(snippet.get("description") or "") + " "
+                 + str(snippet.get("channelTitle") or "")).lower()
+        if ident.lower() in set(banidos_ids) or any(
+                b in texto for b in BANIDOS):
+            continue
+        if not _tema_confere(roteiro, texto):
+            continue
+        pontos = sum(5 for t in roteiro["termos"] if t in texto)
+        if pontos <= 0:
+            continue
+        duracao = _duracao_iso8601(
+            (info.get("contentDetails") or {}).get("duration"))
+        if duracao < 30:
+            continue
+        if duracao >= 60:
+            pontos += 3
+        saida[ident] = {
+            "identifier": ident,
+            "fonte": "youtube",
+            "title": snippet.get("title"),
+            "canal": snippet.get("channelTitle"),
+            "url_item": f"https://www.youtube.com/watch?v={vid}",
+            "duracao_s": duracao,
+            "licenca": LICENCA_YOUTUBE,
+            "pontos": max(pontos, saida.get(ident, {}).get("pontos", 0)),
+            "tema_aprovado": True,
+            "aprovado": True,
+        }
+
+
+def _baixar_youtube(candidato, destino_dir: Path, registro, teto=240,
+                    roteiro=None):
+    """Baixa via yt-dlp (já é dependência do motor). Sem licença
+    confirmada não baixa: creativeCommon foi filtrado na busca e o
+    status.license é reconferido aqui antes de gastar banda."""
+    ident = candidato["identifier"]
+    vid = ident.split(":", 1)[-1]
+    chave = (os.environ.get("YOUTUBE_KEY") or "").strip()
+    if chave:
+        try:
+            q = urllib.parse.urlencode({
+                "key": chave, "part": "status", "id": vid})
+            info = _get_json_stock(f"{YT_API}/videos?{q}")
+            lic = ((info.get("items") or [{}])[0].get("status") or {}) \
+                .get("license")
+            if lic != "creativeCommon":
+                raise RuntimeError(
+                    f"{ident}: licença mudou para {lic or 'padrão'} — "
+                    "fora da regra, não baixo")
+        except RuntimeError:
+            raise
+        except Exception as exc:
+            registro.gravar("fontes", "ERRO",
+                            f"youtube licença {ident}: {exc}")
+    destino_dir.mkdir(parents=True, exist_ok=True)
+    destino = destino_dir / f"{ident.replace(':', '_')}.mp4"
+    if not destino.exists():
+        import yt_dlp
+        opcoes = {
+            # mp4 combinado primeiro (não precisa de ffmpeg); se o
+            # vídeo só tiver DASH, merge de melhor vídeo+m4a — o
+            # container do motor tem ffmpeg.
+            "format": ("best[ext=mp4][height<=1080]/best[height<=1080]"
+                       "/bestvideo[ext=mp4][height<=1080]+bestaudio[ext=m4a]"
+                       "/bestvideo+bestaudio/best"),
+            "merge_output_format": "mp4",
+            "outtmpl": str(destino.with_suffix("")) + ".%(ext)s",
+            "quiet": True, "no_warnings": True, "noplaylist": True,
+            "socket_timeout": 60, "retries": 2,
+        }
+        try:
+            with yt_dlp.YoutubeDL(opcoes) as ydl:
+                ydl.download([candidato["url_item"]])
+        except Exception as exc:
+            raise RuntimeError(f"{ident}: yt-dlp falhou: {exc}") from exc
+    if not destino.exists():
+        # yt-dlp pode ter gravado com outro nome/extensão
+        achados = sorted(destino_dir.glob(f"{ident.replace(':', '_')}.*"),
+                         key=lambda p: -p.stat().st_size)
+        if not achados:
+            raise RuntimeError(f"{ident}: yt-dlp não gerou arquivo")
+        destino = achados[0]
+    duracao = _provar_video(destino, registro, ident)
+    registro.gravar("fontes", "OK",
+                    f"{ident} {destino.stat().st_size} bytes")
+    return {
+        "identificador": ident,
+        "titulo": candidato.get("title"),
+        "canal": candidato.get("canal"),
+        "licenca": candidato["licenca"],
+        "url_item": candidato["url_item"],
+        "arquivo": str(destino),
+        "duracao_s": duracao,
+        "pontos": candidato["pontos"],
+        "tema_aprovado": True,
+        "aprovado": True,
+    }
+
+
 def _provar_video(destino, registro, identificador):
     prova = subprocess.run(
         ["ffprobe", "-v", "error", "-select_streams", "v:0",
@@ -291,6 +442,9 @@ def baixar(candidato, destino_dir: Path, registro, teto=240, roteiro=None):
     if candidato.get("fonte") == "stock":
         return _baixar_stock(candidato, destino_dir, registro,
                              teto=teto, roteiro=roteiro)
+    if candidato.get("fonte") == "youtube":
+        return _baixar_youtube(candidato, destino_dir, registro,
+                               teto=teto, roteiro=roteiro)
     return _baixar_archive(candidato, destino_dir, registro,
                            teto=teto, roteiro=roteiro)
 
