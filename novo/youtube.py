@@ -17,7 +17,7 @@ from pathlib import Path
 import cofre
 
 TOKEN_URL = "https://oauth2.googleapis.com/token"
-UPLOAD_URL = "https://upload.googleapis.com/upload/youtube/v3/videos"
+UPLOAD_URL = "https://www.googleapis.com/upload/youtube/v3/videos"
 THUMB_URL = "https://www.googleapis.com/upload/youtube/v3/thumbnails/set"
 COFRE, OBJETO = "docs", "youtube-token.json"
 BLOCO = 8 * 1024 * 1024
