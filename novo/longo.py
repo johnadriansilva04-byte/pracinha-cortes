@@ -19,6 +19,7 @@ MIN_CENAS, MAX_CENAS = 3, 14
 MAX_PALAVRAS = 1700                    # ~9 min de fala; acima disso não é história
 MIN_PALAVRAS = 550                     # ~3 min de fala; abaixo não enche 4 min
 FONTES_POR_CENA = 4                    # candidatos tentados antes de desistir
+FONTE_MAX_S = 360.0                    # fonte ideal: clipe de até ~6 min
 PAUSA_CENA_S = 0.8                     # respiro entre cenas na voz total
 JANELA_ANALISE_S = 420.0               # filme acima disso: analisa por pontos
 JANELA_SPOT_S = 90.0                    # ~1min30 avaliado em cada ponta
@@ -109,7 +110,20 @@ def _cobrir_cena(cfg, registro, cena, indice, preciso: float,
     tomadas = max(2, min(5, round(preciso / 15)))
     mini = _mini_roteiro(cena, tomadas)
     tentativas = []
-    for candidato in fontes.buscar(mini, registro, banidos)[:FONTES_POR_CENA]:
+    candidatos = fontes.buscar(mini, registro, banidos)
+    # Fonte ideal é vídeo curto (clipe de ~2 min): baixar o filme
+    # inteiro de 20-90 min pra usar 40s é o que trava a produção.
+    # Sem duração conhecida (archive.org) ou fora da faixa, vai pro
+    # fim da fila — só entra se nenhum curto servir.
+    precisa = preciso + 8
+    curtos, demais = [], []
+    for c in candidatos:
+        d = c.get("duracao_s")
+        if d and precisa <= float(d) <= FONTE_MAX_S:
+            curtos.append(c)
+        else:
+            demais.append(c)
+    for candidato in (curtos + demais)[:FONTES_POR_CENA]:
         ident = str(candidato.get("identifier") or "?")
         try:
             filme = fontes.baixar(
