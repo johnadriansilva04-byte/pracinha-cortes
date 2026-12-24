@@ -52,7 +52,8 @@ no repo do bot: copiado para cá ele não coleta e a suíte fica vermelha de gra
   `/cortar`, `/trabalhar`). Não é o que está no ar.
 - `cofre.py`, `inventario.py`, `posts.py`, `cortes.py`, `vendas.py`: estado no
   Supabase e a fila. Todo módulo de estado delega para `cofre.py`.
-- `zap.py`, `top.py`, `padrao.py`, `votos.py`, `voz.py`: cópias mortas herdadas
+- `top.py`, `padrao.py`: cópias mortas herdadas do bot (zap, votos e voz
+  já foram removidos).
   do bot. Não são usadas pelo motor.
 
 ## Convenções
