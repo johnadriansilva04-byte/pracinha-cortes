@@ -5,6 +5,7 @@ de mp4 vai por HTTP. O que chega é sempre um arquivo local, porque o ffmpeg cor
 melhor em disco do que em fluxo de rede.
 """
 
+import os
 from pathlib import Path
 
 import httpx
@@ -72,15 +73,22 @@ def _ytdlp(url: str, destino: Path) -> Path:
 
 
 def _direto(url: str, destino: Path) -> Path:
-    with httpx.stream("GET", url, follow_redirects=True, timeout=120) as resposta:
-        resposta.raise_for_status()
-        baixado = 0
-        with destino.open("wb") as arquivo:
-            for pedaco in resposta.iter_bytes(1024 * 256):
-                baixado += len(pedaco)
-                if baixado > 500 * 1024 * 1024:
-                    raise RuntimeError("vídeo grande demais para o motor free")
-                arquivo.write(pedaco)
+    """Escreve em .part: download que morre no meio não deixa vídeo quebrado."""
+    parcial = destino.with_name(destino.name + ".part")
+    try:
+        with httpx.stream("GET", url, follow_redirects=True, timeout=120) as resposta:
+            resposta.raise_for_status()
+            baixado = 0
+            with parcial.open("wb") as arquivo:
+                for pedaco in resposta.iter_bytes(1024 * 256):
+                    baixado += len(pedaco)
+                    if baixado > 500 * 1024 * 1024:
+                        raise RuntimeError("vídeo grande demais para o motor free")
+                    arquivo.write(pedaco)
+        os.replace(parcial, destino)
+    except BaseException:
+        parcial.unlink(missing_ok=True)
+        raise
     return destino
 
 

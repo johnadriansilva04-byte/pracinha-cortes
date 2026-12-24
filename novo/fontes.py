@@ -16,6 +16,8 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from . import disco
+
 # Material gasto nomeado. "ince" generico saiu: banir o catalogo
 # inteiro foi largo demais (correcao do dono 19/12); banido de
 # verdade e o id no registro material-banido.json do cofre, que
@@ -412,15 +414,8 @@ def _baixar_stock(candidato, destino_dir: Path, registro, teto=240,
     destino_dir.mkdir(parents=True, exist_ok=True)
     destino = destino_dir / f"{ident.replace(':', '_')}.mp4"
     if not destino.exists():
-        req = urllib.request.Request(
-            candidato["arquivo_url"], headers=UA)
-        with urllib.request.urlopen(req, timeout=teto) as r, \
-                destino.open("wb") as f:
-            while True:
-                bloco = r.read(1 << 20)
-                if not bloco:
-                    break
-                f.write(bloco)
+        disco.baixar(candidato["arquivo_url"], destino, cabecalhos=UA,
+                     timeout=teto, cache=True)
     duracao = _provar_video(destino, registro, ident)
     registro.gravar("fontes", "OK",
                     f"{ident} {destino.stat().st_size} bytes")
@@ -471,13 +466,7 @@ def _baixar_archive(candidato, destino_dir: Path, registro, teto=240,
     destino = destino_dir / f"{ident}.mp4"
     if not destino.exists() or destino.stat().st_size != int(arquivo.get("size") or -1):
         url = f"https://archive.org/download/{ident}/{urllib.parse.quote(arquivo['name'])}"
-        req = urllib.request.Request(url, headers=UA)
-        with urllib.request.urlopen(req, timeout=teto) as r, destino.open("wb") as f:
-            while True:
-                bloco = r.read(1 << 20)
-                if not bloco:
-                    break
-                f.write(bloco)
+        disco.baixar(url, destino, cabecalhos=UA, timeout=teto, cache=True)
     prova = subprocess.run(
         ["ffprobe", "-v", "error", "-select_streams", "v:0",
          "-show_entries", "stream=width,height,codec_name",

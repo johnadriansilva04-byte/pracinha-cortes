@@ -17,6 +17,8 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from . import disco
+
 from . import erros, fala, melhores, sfx
 
 # Acervo de trilha: som gravado até 1926 é domínio público nos Estados
@@ -787,9 +789,8 @@ def _musica(pasta: Path, trilha: dict, teto=120):
     if local.is_file():
         shutil.copyfile(local, destino)
         return destino
-    req = urllib.request.Request(origem, headers={"User-Agent": "PracinhaNovo/1.0"})
-    with urllib.request.urlopen(req, timeout=teto) as r:
-        destino.write_bytes(r.read())
+    disco.baixar(origem, destino, timeout=teto, teto=32 * 1024**2,
+                 cabecalhos={"User-Agent": "PracinhaNovo/1.0"}, cache=True)
     return destino
 
 

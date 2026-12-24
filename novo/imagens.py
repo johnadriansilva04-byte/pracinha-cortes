@@ -17,6 +17,8 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from . import disco
+
 URL_BASE = "https://image.pollinations.ai/prompt/"
 TETO_SEG = 180
 MIN_BYTES = 10_000
@@ -110,20 +112,14 @@ def gerar(prompt: str, cfg, largura: int = 1080, altura: int = 1920,
     })
     url = f"{URL_BASE}{urllib.parse.quote(prompt)}?{q}"
     inicio = time.time()
-    req = urllib.request.Request(url, headers={
-        "User-Agent": "PracinhaNovo/1.0", "Accept": "image/*"})
     pasta = Path(cfg.data_dir) / "imagens"
     pasta.mkdir(parents=True, exist_ok=True)
     marca = hashlib.sha256(f"{prompt}:{seed}".encode()).hexdigest()[:16]
     destino = pasta / f"{marca}.jpg"
     if not destino.exists():
-        with urllib.request.urlopen(req, timeout=TETO_SEG) as r, \
-                destino.open("wb") as f:
-            while True:
-                bloco = r.read(1 << 20)
-                if not bloco:
-                    break
-                f.write(bloco)
+        disco.baixar(url, destino, timeout=TETO_SEG, teto=8 * 1024**2,
+                     cabecalhos={"User-Agent": "PracinhaNovo/1.0",
+                                 "Accept": "image/*"}, cache=True)
     dados = destino.read_bytes()
     if not _parece_imagem(dados):
         destino.unlink(missing_ok=True)
