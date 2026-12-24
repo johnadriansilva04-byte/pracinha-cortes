@@ -818,6 +818,7 @@ def montar(corte, voz, leg, destino: Path, pasta: Path, teto=300, serie=""):
         raise RuntimeError(f"montagem: total {total:.1f}s fora de 35-50s")
     trilha = _trilha(serie)
     musica = _musica(pasta, trilha)
+    ganho_musica = _gain_musica(musica)
     stem = pasta / "musica-stem.wav"
     gancho = min(GANCHO_S, total / 3)
     efeitos = sfx.faixa(_eventos_reel(voz, gancho, total), total,
@@ -836,7 +837,7 @@ def montar(corte, voz, leg, destino: Path, pasta: Path, teto=300, serie=""):
         f"[c]trim={gancho:.3f},setpts=PTS-STARTPTS[cv];"
         f"[gv][cv]concat=n=2:v=1:a=0,subtitles={leg['arquivo']}[vout];"
         "[1:a]adelay=50|50,apad=whole_dur={t},asplit=2[voz][vozsc];"
-        "[2:a]aloop=loop=-1:size=2e9,atrim=0:{t},volume=0.62,afade=t=in:d=0.8[mus];"
+        "[2:a]aloop=loop=-1:size=2e9,atrim=0:{t},volume={musica_gain:.3f},afade=t=in:d=0.8[mus];"
         # Ducking suave (ratio 3): ratio 5 com threshold baixo enterrava a
         # música a -40dB e reprovava a conferência.
         "[mus][vozsc]sidechaincompress=threshold=0.06:ratio=3:attack=15:release=350[musd];"
@@ -848,7 +849,7 @@ def montar(corte, voz, leg, destino: Path, pasta: Path, teto=300, serie=""):
         "[voz][musmix][fx]amix=inputs=3:duration=first:normalize=0,"
         "loudnorm=I=-14:TP=-1.5:LRA=11[aout]"
     ).format(t=total, salto=SALTO_CTA, cta=max(total - 3.0, 0),
-             fade=max(total - 1.0, 0))
+             fade=max(total - 1.0, 0), musica_gain=ganho_musica)
     rodar(["ffmpeg", "-y", "-v", "error",
            "-i", corte["arquivo"], "-i", voz["arquivo"], "-i", str(musica),
            "-i", efeitos["arquivo"],
@@ -915,6 +916,20 @@ def _loudness(arquivo):
     if not m:
         raise RuntimeError("conferencia: loudness nao medido")
     return {"lufs": float(m.group(1)), "pico_tp": float(m.group(2))}
+
+
+def _gain_musica(arquivo) -> float:
+    """Ganho por faixa: o acervo varia muito de volume e o volume fixo
+    reprovava a conferencia nas faixas quietas (musica_audivel_stem).
+    Normaliza a media pra ~-26dB antes do ducking; sem medicao, 0.62."""
+    try:
+        media = _media_db(arquivo)
+    except Exception:
+        return 0.62
+    if media <= -60:
+        return 0.62
+    ganho = 10 ** ((-26.0 - media) / 20.0)
+    return min(max(ganho, 0.15), 1.0)
 
 
 def _media_db(arquivo):
