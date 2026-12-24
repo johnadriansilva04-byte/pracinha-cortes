@@ -29,3 +29,6 @@ def fila_em_temporario(tmp_path, monkeypatch):
 
     monkeypatch.setattr(posts, "ARQUIVO", tmp_path / "posts.jsonl")
     monkeypatch.setattr(posts, "PUBLICADOS", tmp_path / "publicados.jsonl")
+
+    # estado do motor (rodízio de trilha, filmes) fora do repositório
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))

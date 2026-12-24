@@ -88,14 +88,40 @@ def test_trilha_respeita_o_mapa_por_serie(monkeypatch):
     monkeypatch.setenv("MUSICAS_SERIE", json.dumps(mapa))
 
     assert midia._trilha("cinema")["url"] == "https://x/a.mp3"
-    assert midia._trilha("outra") == midia.MUSICA
+    assert midia._trilha("outra") in midia.CATALOGO
 
 
-def test_trilha_e_estavel_por_serie_sem_mapa(monkeypatch):
+def test_acervo_nao_repete_ate_esgotar(monkeypatch):
+    """Todo vídeo saía com a mesma música: o acervo tinha uma faixa só."""
     monkeypatch.delenv("MUSICAS_SERIE", raising=False)
 
-    assert midia._trilha("cinema") == midia._trilha("cinema")
-    assert midia._trilha("") in midia.MUSICAS
+    tocadas = []
+    for _ in range(len(midia._acervo())):
+        faixa = midia._trilha("")
+        tocadas.append(faixa["url"])
+        midia._registrar_uso(faixa)
+
+    assert len(set(tocadas)) == len(midia._acervo())
+    assert len(midia._ultimas()) == len(tocadas)
+
+
+def test_rodizio_pula_as_ultimas_e_nao_morre(monkeypatch):
+    monkeypatch.delenv("MUSICAS_SERIE", raising=False)
+    for faixa in midia._acervo():
+        midia._registrar_uso(faixa)   # tudo já tocou
+
+    escolhida = midia._trilha("")
+    assert escolhida["url"] in {f["url"] for f in midia._acervo()}
+
+
+def test_acervo_aceita_faixa_do_dono(monkeypatch):
+    monkeypatch.delenv("MUSICAS_SERIE", raising=False)
+    monkeypatch.setenv("MUSICAS_EXTRA", json.dumps(
+        [{"titulo": "Minha", "licenca": "propria", "url": "https://x/minha.mp3"}]))
+
+    urls = [f["url"] for f in midia._acervo()]
+    assert "https://x/minha.mp3" in urls
+    assert len(urls) == len(set(urls))
 
 
 def test_pedido_invalido_responde_codigo_campo_e_acao():
@@ -171,3 +197,22 @@ def test_subida_da_trilha_vem_depois_do_compressor(monkeypatch, tmp_path):
     subida = filtro.index("min(max((t-")
     assert compressor < subida
     assert "eval=frame" in filtro[subida:subida + 120]
+
+
+def test_montagem_mistura_os_efeitos(monkeypatch, tmp_path):
+    filtro = _filtro_de_montagem(monkeypatch, tmp_path)
+
+    assert "[3:a]" in filtro
+    assert "amix=inputs=3" in filtro
+
+
+def test_eventos_do_reel_abrem_no_gancho_e_fecham_no_cta():
+    voz = {"frases_tempo": [{"inicio": 0.0}, {"inicio": 5.0},
+                            {"inicio": 9.0}]}
+
+    eventos = midia._eventos_reel(voz, gancho=2.0, total=40.0)
+
+    assert eventos[0] == {"tipo": "hit", "em": 0.05}
+    assert {"tipo": "whoosh", "em": 2.0} in eventos
+    assert {"tipo": "pop", "em": 5.0} in eventos
+    assert {"tipo": "whoosh", "em": 37.0} in eventos

@@ -57,7 +57,10 @@ MANIFESTO = {
             "nome": "imagem",
             "metodo": "POST",
             "rota": "/imagem",
-            "entrada": {"prompt": "texto do que desenhar", "largura": "1080",
+            "entrada": {"prompt": "texto do que desenhar",
+                        "assunto": "o assunto do vídeo (vem primeiro no quadro)",
+                        "cena": "a frase da cena, para o quadro ter a ver",
+                        "largura": "1080",
                         "altura": "1920", "seed": "opcional"},
             "saida": {"url": "URL pública da imagem (confere e usa direto)",
                       "arquivo": "caminho", "seed": "número",
@@ -224,6 +227,9 @@ def servir():
                     int(pedido.get("largura") or 1080),
                     int(pedido.get("altura") or 1920),
                     pedido.get("seed"),
+                    "flux",
+                    str(pedido.get("assunto") or ""),
+                    str(pedido.get("cena") or ""),
                     chave=f"imagem:{prompt[:40]}",
                 )
             elif caminho == "/longo":

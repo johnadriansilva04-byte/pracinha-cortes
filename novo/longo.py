@@ -12,7 +12,7 @@ import json
 import re
 from pathlib import Path
 
-from . import clipes, erros, fontes, midia, youtube
+from . import clipes, erros, fontes, midia, sfx, youtube
 
 DUR_MIN_S, DUR_MAX_S = 235.0, 460.0   # folga em volta dos 4-7 min
 MIN_CENAS, MAX_CENAS = 3, 14
@@ -212,14 +212,25 @@ def _montar(tomadas, voz_total: Path, destino: Path, pasta: Path,
     # O corte de cada cena é em quadro-chave (`-c copy`): a soma dos
     # vídeos pode ficar abaixo da voz e o `-shortest` cortaria a última
     # frase da história. Congela o último quadro até cobrir a narração.
-    soma_video = sum(midia.duracao(Path(t["video"])) for t in tomadas)
+    duracoes = [midia.duracao(Path(t["video"])) for t in tomadas]
+    soma_video = sum(duracoes)
     sobra = max(0.0, total - soma_video)
     pad = (f",tpad=stop_mode=clone:stop_duration={sobra:.3f}"
            if sobra > 0.05 else "")
     entradas = []
     for tomada in tomadas:
         entradas += ["-i", tomada["video"]]
-    entradas += ["-i", str(voz_total), "-i", str(musica)]
+    # Efeito em cada virada de cena: 60s de filme mudo num quadro só
+    # parece slideshow, e o whoosh avisa o ouvido que a cena mudou.
+    eventos = [{"tipo": "hit", "em": 0.05}]
+    marcador = 0.0
+    for duracao_cena in duracoes[:-1]:
+        marcador += duracao_cena
+        if 0.5 < marcador < total - 0.5:
+            eventos.append({"tipo": "whoosh", "em": marcador})
+    efeitos = sfx.faixa(eventos, total, pasta / "efeitos.wav")
+    entradas += ["-i", str(voz_total), "-i", str(musica),
+                 "-i", efeitos["arquivo"]]
     concat = "".join(f"[{i}:v]" for i in range(n)) + \
         f"concat=n={n}:v=1:a=0,format=yuv420p{pad}[vout]"
     fade_ini = max(total - 4.0, 0)
@@ -235,7 +246,8 @@ def _montar(tomadas, voz_total: Path, destino: Path, pasta: Path,
         "attack=15:release=350[musd];"
         f"[musd]volume='1+0.8*min(max((t-{fade_ini:.3f})/0.8\\,0)\\,1)':eval=frame,"
         f"afade=t=out:st={max(total - 2.0, 0):.3f}:d=1.5,asplit=2[stem][musmix];"
-        "[voz][musmix]amix=inputs=2:duration=first:normalize=0,"
+        f"[{n + 2}:a]aformat=sample_rates=44100:channel_layouts=stereo[fx];"
+        "[voz][musmix][fx]amix=inputs=3:duration=first:normalize=0,"
         "loudnorm=I=-14:TP=-1.5:LRA=11[aout]")
     midia.rodar(
         ["ffmpeg", "-y", "-v", "error"] + entradas +
@@ -246,8 +258,10 @@ def _montar(tomadas, voz_total: Path, destino: Path, pasta: Path,
          "-shortest", str(destino),
          "-map", "[stem]", "-c:a", "pcm_s16le", str(stem)],
         teto, "montagem-longa")
+    midia._registrar_uso(trilha)
     return {"arquivo": str(destino), "duracao_s": midia.duracao(destino),
-            "musica": trilha, "stem": str(stem), "aprovado": True}
+            "musica": trilha, "stem": str(stem), "efeitos": eventos,
+            "aprovado": True}
 
 
 def _capa(video: str, destino: Path) -> dict:

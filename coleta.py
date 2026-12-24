@@ -6,6 +6,7 @@ nem trilha: quem edita é o `editor`, e só depois que o corte bruto existe
 e confere (arquivo no disco, duração maior que zero).
 """
 
+import os
 import random
 import shutil
 import subprocess
@@ -111,7 +112,12 @@ def fonte_de_url(url: str, pasta: Path) -> Path:
     return fonte
 
 
-# memória de material já usado: episódio seguido não repete o mesmo filme
+# memória de material já usado: episódio seguido não repete o mesmo filme.
+# Na pasta de dados (volume /data): antes era caminho relativo ao diretório
+# de trabalho, então rebuild apagava e teste escrevia no repositório.
+DADOS = Path(os.environ.get("DATA_DIR") or Path(__file__).resolve().parent)
+USADOS = DADOS / "filmes-usados.json"
+BANIDOS = DADOS / "material-banido.json"
 _USADOS: set[str] = set()
 _CACHE_BUSCA: dict[str, list[dict]] = {}
 
@@ -120,7 +126,7 @@ def _usados_persistidos() -> set[str]:
     try:
         import posts
 
-        itens = posts._ler_de("filmes-usados.json", Path("filmes-usados.json"))
+        itens = posts._ler_de("filmes-usados.json", USADOS)
         return {str(i.get("id")) for i in itens if i.get("id")}
     except Exception:
         return set()
@@ -133,7 +139,7 @@ def _banidos() -> set[str]:
     try:
         import posts
 
-        dados = posts._ler_de("material-banido.json", Path("material-banido.json"))
+        dados = posts._ler_de("material-banido.json", BANIDOS)
         if isinstance(dados, dict):
             return {str(i) for i in dados.get("ids") or []}
         return {str(i.get("id")) for i in dados if isinstance(i, dict) and i.get("id")}
@@ -148,10 +154,10 @@ def _registrar_usado(chave: str) -> None:
     try:
         import posts
 
-        itens = posts._ler_de("filmes-usados.json", Path("filmes-usados.json"))
+        itens = posts._ler_de("filmes-usados.json", USADOS)
         itens = [i for i in itens if str(i.get("id")) != chave][-59:]
         itens.append({"id": chave})
-        posts._gravar_em("filmes-usados.json", Path("filmes-usados.json"), itens)
+        posts._gravar_em("filmes-usados.json", USADOS, itens)
     except Exception:
         pass
 

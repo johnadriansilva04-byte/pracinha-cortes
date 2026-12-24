@@ -13,26 +13,127 @@ import sys
 import urllib.request
 from pathlib import Path
 
-from . import erros, fala, melhores
+from . import erros, fala, melhores, sfx
 
-MUSICA = {
-    "titulo": "Banda do Batalhão Naval — Capitão Caçula (1918)",
-    "licenca": "dominio_publico",
-    "url": "https://archive.org/download/sem-titulo_202208/sem-t%C3%ADtulo.mp3",
-}
-
-# Uma faixa para todo mundo soa igual em todo vídeo. O dono cadastra mais
-# em MUSICAS_SERIE (JSON {"serie": {"titulo","licenca","url"}}) e cada
-# série ganha a sua; sem mapa, a escolha é estável por série.
-MUSICAS = [MUSICA]
+# Acervo de trilha: gravações de 78 rpm de 1908-1918, som em domínio
+# público. Com uma faixa só no acervo, TODO vídeo saía com a mesma
+# música — o rodízio existia e não tinha o que rodar.
+CATALOGO = (
+    {"titulo": "Banda do Batalhão Naval — Capitão Caçula (1918)",
+     "licenca": "dominio_publico",
+     "url": "https://archive.org/download/sem-titulo_202208/sem-t%C3%ADtulo.mp3"},
+    {"titulo": "Ernesto Nazareth — Bregeiro (1914)",
+     "licenca": "dominio_publico",
+     "url": "https://archive.org/download/ErnestoNazareth-Bregeiro/"
+            "Ernesto_Nazareth-Bregeiro-Victor_17607-June_15_1914.mp3"},
+    {"titulo": "Zezé (polca, 1910)",
+     "licenca": "dominio_publico",
+     "url": "https://archive.org/download/PolcaZeze/JooAntnioRomo-Zezpolca.mp3"},
+    {"titulo": "Saudades de Moacyr (1912)",
+     "licenca": "dominio_publico",
+     "url": "https://archive.org/download/saudades-moacyr/saudades-moacyr.mp3"},
+    {"titulo": "Estás Melhor? — Banda da Casa Edison (1908)",
+     "licenca": "dominio_publico",
+     "url": "https://archive.org/download/estasmelhor1908/estas-melhor.mp3"},
+    {"titulo": "Iracema (1912)",
+     "licenca": "dominio_publico",
+     "url": "https://archive.org/download/iracema_20220515/iracema.mp3"},
+    {"titulo": "Canção da Cavalaria — Banda do Corpo de Bombeiros (1918)",
+     "licenca": "dominio_publico",
+     "url": "https://archive.org/download/cancaocavalaria/FILE0001.mp3"},
+    {"titulo": "Daynéa (1912)",
+     "licenca": "dominio_publico",
+     "url": "https://archive.org/download/loc-jukebox-8551-dayn-a/"
+            "jukebox-8551_dayn-a.mp3"},
+)
+MUSICA = CATALOGO[0]        # compatibilidade: quem importava a faixa única
+MUSICAS = list(CATALOGO)
+USO = "musicas-uso.json"    # na pasta de dados: sobrevive a rebuild
+MEMORIA = 40                # histórico do rodízio: só repete depois de rodar o acervo
 
 GANCHO_S = 2.0        # push-in de abertura: prende antes da 1ª frase
 ZOOM_GANCHO = 0.08    # 8% de aproximação no gancho
 SALTO_CTA = 0.8       # +5dB na trilha nos últimos 3s (fecho do CTA)
 
 
+def _pasta_dados() -> Path:
+    bruto = (os.environ.get("DATA_DIR") or "").strip()
+    pasta = (Path(bruto) if bruto
+             else Path(__file__).resolve().parent.parent / "dados")
+    try:
+        pasta.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass
+    return pasta
+
+
+def _extras() -> list:
+    """Faixas do dono: MUSICAS_EXTRA (JSON) e musicas.json na pasta de dados."""
+    origens = []
+    bruto = (os.environ.get("MUSICAS_EXTRA") or "").strip()
+    if bruto:
+        try:
+            origens.append(json.loads(bruto))
+        except ValueError:
+            pass
+    try:
+        arquivo = _pasta_dados() / "musicas.json"
+        if arquivo.exists():
+            origens.append(json.loads(arquivo.read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        pass
+    itens = []
+    for dados in origens:
+        if isinstance(dados, dict):
+            dados = [dados]
+        for item in dados if isinstance(dados, list) else []:
+            if isinstance(item, dict) and str(item.get("url") or "").strip():
+                itens.append(item)
+    return itens
+
+
+def _acervo() -> list:
+    vistos, itens = set(), []
+    for item in list(CATALOGO) + _extras():
+        url = str(item.get("url") or "").strip()
+        if not url or url in vistos:
+            continue
+        vistos.add(url)
+        itens.append(dict(item, url=url))
+    return itens
+
+
+def _ultimas() -> list:
+    try:
+        dados = json.loads((_pasta_dados() / USO).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    ultimas = dados.get("ultimas") if isinstance(dados, dict) else None
+    return [str(u) for u in ultimas] if isinstance(ultimas, list) else []
+
+
+def _registrar_uso(trilha) -> None:
+    """Guarda a faixa que tocou, para o rodízio não repetir."""
+    url = (trilha.get("url") if isinstance(trilha, dict)
+           else str(trilha or "")).strip()
+    if not url.startswith("http"):
+        return
+    ultimas = [url] + [u for u in _ultimas() if u != url]
+    try:
+        (_pasta_dados() / USO).write_text(
+            json.dumps({"ultimas": ultimas[:MEMORIA]}), encoding="utf-8")
+    except OSError:
+        pass
+
+
 def _trilha(serie: str = "") -> dict:
-    """Trilha da série: mesma série, mesma faixa; séries diferentes variam."""
+    """Trilha do vídeo: mapa por série manda; sem mapa, o acervo roda.
+
+    O rodízio é global e persistido na pasta de dados: toca a que faz
+    mais tempo que não toca, então o acervo inteiro roda antes de
+    repetir. Antes o acervo tinha uma faixa só e a escolha "estável por
+    série" fazia todo vídeo sair com a mesma música.
+    """
     bruto = (os.environ.get("MUSICAS_SERIE") or "").strip()
     if bruto:
         try:
@@ -42,10 +143,17 @@ def _trilha(serie: str = "") -> dict:
         item = mapa.get(serie or "") if isinstance(mapa, dict) else None
         if isinstance(item, dict) and item.get("url"):
             return item
-    if len(MUSICAS) == 1:
-        return MUSICAS[0]
-    indice = int(hashlib.sha256((serie or "pracinha").encode()).hexdigest(), 16)
-    return MUSICAS[indice % len(MUSICAS)]
+    acervo = _acervo()
+    if not acervo:
+        return MUSICA
+    if len(acervo) == 1:
+        return acervo[0]
+    # A que faz mais tempo que tocou (nunca tocada conta como a mais
+    # antiga); empate segue a ordem do acervo, então o rodízio percorre
+    # o acervo inteiro antes de voltar.
+    ultimas = _ultimas()
+    peso = {url: len(ultimas) - i for i, url in enumerate(ultimas)}
+    return min(acervo, key=lambda f: peso.get(f["url"], 0))
 
 
 def rodar(cmd, teto, etapa):
@@ -547,6 +655,21 @@ def _musica(pasta: Path, trilha: dict, teto=120):
     return destino
 
 
+def _eventos_reel(voz, gancho: float, total: float) -> list:
+    """Onde entra cada efeito: abertura, corte do gancho, frase nova, CTA."""
+    eventos = [{"tipo": "hit", "em": 0.05}]
+    if gancho > 0.5:
+        eventos.append({"tipo": "whoosh", "em": gancho})
+    for tempo in (voz.get("frases_tempo") or [])[1:5]:
+        inicio = float(tempo.get("inicio") or 0)
+        if inicio > gancho + 0.4:
+            eventos.append({"tipo": "pop", "em": inicio})
+    cta = max(total - 3.0, 0)
+    if cta > gancho + 0.5:
+        eventos.append({"tipo": "whoosh", "em": cta})
+    return eventos
+
+
 def montar(corte, voz, leg, destino: Path, pasta: Path, teto=300, serie=""):
     for nome, parte in (("corte", corte), ("voz", voz), ("legenda", leg)):
         if not parte.get("aprovado"):
@@ -558,6 +681,8 @@ def montar(corte, voz, leg, destino: Path, pasta: Path, teto=300, serie=""):
     musica = _musica(pasta, trilha)
     stem = pasta / "musica-stem.wav"
     gancho = min(GANCHO_S, total / 3)
+    efeitos = sfx.faixa(_eventos_reel(voz, gancho, total), total,
+                        pasta / "efeitos.wav")
     # Gancho: os 2 primeiros segundos entram com push-in (8%) e cor mais
     # viva. Sem isso o vídeo abre no plano mais lento do corte e o
     # espectador rola antes da primeira frase. O zoom é feito no scale
@@ -580,12 +705,14 @@ def montar(corte, voz, leg, destino: Path, pasta: Path, teto=300, serie=""):
         # dele não muda nada, o compressor come a diferença.
         "[musd]volume='1+{salto}*min(max((t-{cta})/0.6\\,0)\\,1)':eval=frame,"
         "afade=t=out:st={fade}:d=1,asplit=2[stem][musmix];"
-        "[voz][musmix]amix=inputs=2:duration=first:normalize=0,"
+        "[3:a]aformat=sample_rates=44100:channel_layouts=stereo[fx];"
+        "[voz][musmix][fx]amix=inputs=3:duration=first:normalize=0,"
         "loudnorm=I=-14:TP=-1.5:LRA=11[aout]"
     ).format(t=total, salto=SALTO_CTA, cta=max(total - 3.0, 0),
              fade=max(total - 1.0, 0))
     rodar(["ffmpeg", "-y", "-v", "error",
            "-i", corte["arquivo"], "-i", voz["arquivo"], "-i", str(musica),
+           "-i", efeitos["arquivo"],
            "-filter_complex", filtro,
            # Stem da música é saída separada: sem o -map depois do destino,
            # ele vazava como 2ª faixa de áudio dentro do mp4.
@@ -593,8 +720,10 @@ def montar(corte, voz, leg, destino: Path, pasta: Path, teto=300, serie=""):
            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-threads", "2",
            "-c:a", "aac", "-b:a", "160k", "-shortest", str(destino),
            "-map", "[stem]", "-c:a", "pcm_s16le", str(stem)], teto, "montagem")
+    _registrar_uso(trilha)
     return {"arquivo": str(destino), "duracao_s": duracao(destino),
             "musica": trilha, "stem": str(stem),
+            "efeitos": efeitos["eventos"],
             "trechos_aprovados": bool(corte.get("trechos")),
             "aprovado": True}
 

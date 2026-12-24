@@ -21,6 +21,25 @@ URL_BASE = "https://image.pollinations.ai/prompt/"
 TETO_SEG = 180
 MIN_BYTES = 10_000
 
+# O modelo desenha letra, fórmula e gráfico quando o pedido é vago —
+# o dono viu tabela de números onde devia ter mata desmatada. O estilo
+# vai em TODO pedido e o assunto vem antes de qualquer enfeite.
+ESTILO = ("fotografia documental realista, luz natural, assunto único e "
+          "nítido no quadro, sem texto, sem letras, sem números, sem "
+          "fórmula, sem equação, sem gráfico, sem tabela, sem diagrama, "
+          "sem tela de computador, sem marca d'água, sem moldura")
+
+
+def montar_prompt(prompt: str, assunto: str = "", cena: str = "") -> str:
+    """O assunto do vídeo manda no quadro; o resto é estilo e proibição."""
+    partes = []
+    for parte in (assunto, cena, prompt):
+        texto = " ".join(str(parte or "").split())
+        if texto and texto not in partes:
+            partes.append(texto)
+    corpo = " ".join(partes)[:600]
+    return f"{corpo}. {ESTILO}" if corpo else ""
+
 
 def _parece_imagem(dados: bytes) -> bool:
     """Confere os magic bytes: erro da API vem JSON/texto, não imagem."""
@@ -72,14 +91,15 @@ def _subir(cfg, arquivo: Path, nome: str, tipo: str) -> str:
 
 
 def gerar(prompt: str, cfg, largura: int = 1080, altura: int = 1920,
-          seed: int | None = None, modelo: str = "flux") -> dict:
+          seed: int | None = None, modelo: str = "flux",
+          assunto: str = "", cena: str = "") -> dict:
     """Gera uma imagem única e devolve o caminho do arquivo.
 
     seed aleatória por padrão: duas chamadas com o mesmo prompt
     nunca devolvem a mesma imagem — é o "sempre novo, zerado" que
     o dono pediu para capa e miolo de cada série.
     """
-    prompt = " ".join(str(prompt or "").split())[:900]
+    prompt = montar_prompt(prompt, assunto, cena)
     if not prompt:
         raise RuntimeError("imagem: prompt vazio")
     if seed is None:
