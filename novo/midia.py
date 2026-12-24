@@ -858,6 +858,11 @@ def montar(corte, voz, leg, destino: Path, pasta: Path, teto=300, serie=""):
            # ele vazava como 2ª faixa de áudio dentro do mp4.
            "-map", "[vout]", "-map", "[aout]",
            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-threads", "2",
+           # yuv420p e faststart são o que o Instagram espera: sem o
+           # perfil 4:2:0 ele reencoda (perde qualidade) e sem o moov
+           # na frente o upload demora a começar a tocar.
+           "-pix_fmt", "yuv420p", "-profile:v", "high",
+           "-movflags", "+faststart",
            "-c:a", "aac", "-b:a", "160k", "-shortest", str(destino),
            "-map", "[stem]", "-c:a", "pcm_s16le", str(stem)], teto, "montagem")
     _registrar_uso(trilha)

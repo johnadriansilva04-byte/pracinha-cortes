@@ -325,3 +325,18 @@ def test_ganho_nao_explode_com_faixa_absurda(monkeypatch):
 
     monkeypatch.setattr(midia, "_media_db", lambda _a: -60.5)
     assert 0.15 <= midia._gain_musica("x.mp3") <= 4.0
+
+
+# ---------- encode que o Instagram aceita ----------
+
+def test_reels_saem_yuv420p_com_moov_na_frente():
+    """Sem yuv420p o Instagram reencoda; sem faststart o upload engasga.
+    Conferido de verdade num encode: h264 (High) yuv420p, moov antes
+    do mdat. Aqui só garanto que a flag não sai do comando."""
+    import pathlib
+
+    raiz = pathlib.Path(__file__).resolve().parents[1]
+    for nome in ("novo/midia.py", "novo/comercial.py", "novo/longo.py"):
+        fonte = (raiz / nome).read_text(encoding="utf-8")
+        assert '"-pix_fmt", "yuv420p"' in fonte, nome
+        assert '"-movflags", "+faststart"' in fonte, nome

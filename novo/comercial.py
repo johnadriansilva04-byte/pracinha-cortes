@@ -210,7 +210,9 @@ def gerar(cfg, registro, pedido: dict, subir) -> dict:
         ["-filter_complex", filtro,
          "-map", "[vout]", "-map", "[aout]",
          "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
-         "-threads", "2", "-c:a", "aac", "-b:a", "160k",
+         "-threads", "2", "-pix_fmt", "yuv420p", "-profile:v", "high",
+         "-movflags", "+faststart",
+         "-c:a", "aac", "-b:a", "160k",
          "-t", f"{soma + sobra + 0.5:.3f}", str(destino),
          "-map", "[stem]", "-c:a", "pcm_s16le", str(stem)],
         cfg.teto_render * 2, "montagem-comercial")
