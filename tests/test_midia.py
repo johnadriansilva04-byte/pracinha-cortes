@@ -285,3 +285,43 @@ def test_musica_local_entra_sem_baixar(tmp_path):
     destino = midia._musica(tmp_path, {"url": str(origem)})
 
     assert destino.exists() and destino.stat().st_size == 200_000
+
+
+# ---------- ganho da trilha por faixa ----------
+
+def test_ganho_normaliza_faixa_quieta(monkeypatch):
+    """Faixa quieta precisa de ganho ACIMA de 1: era o caso reprovado."""
+    from novo import midia
+
+    monkeypatch.setattr(midia, "_media_db", lambda _a: -35.0)
+    ganho = midia._gain_musica("x.mp3")
+
+    assert ganho > 1.0
+    assert abs(-35.0 + 20 * __import__("math").log10(ganho) - (-26.0)) < 0.01
+
+
+def test_ganho_abaixa_faixa_alta(monkeypatch):
+    from novo import midia
+
+    monkeypatch.setattr(midia, "_media_db", lambda _a: -20.0)
+    assert abs(midia._gain_musica("x.mp3") - 10 ** (-6 / 20)) < 0.001
+
+
+def test_ganho_sem_medicao_cai_no_padrao(monkeypatch):
+    from novo import midia
+
+    monkeypatch.setattr(midia, "_media_db", lambda _a: -99.0)
+    assert midia._gain_musica("x.mp3") == 0.62
+
+    def explode(_a):
+        raise OSError("ffmpeg sumiu")
+
+    monkeypatch.setattr(midia, "_media_db", explode)
+    assert midia._gain_musica("x.mp3") == 0.62
+
+
+def test_ganho_nao_explode_com_faixa_absurda(monkeypatch):
+    from novo import midia
+
+    monkeypatch.setattr(midia, "_media_db", lambda _a: -60.5)
+    assert 0.15 <= midia._gain_musica("x.mp3") <= 4.0

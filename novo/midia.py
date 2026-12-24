@@ -929,7 +929,10 @@ def _gain_musica(arquivo) -> float:
     if media <= -60:
         return 0.62
     ganho = 10 ** ((-26.0 - media) / 20.0)
-    return min(max(ganho, 0.15), 1.0)
+    # Teto 4.0 e não 1.0: o caso que reprovava era justamente a faixa
+    # QUIETA, que precisa de ganho acima de 1. Travar em 1 deixava a
+    # música enterrada e o stem abaixo de -40 dB de novo.
+    return min(max(ganho, 0.15), 4.0)
 
 
 def _media_db(arquivo):
