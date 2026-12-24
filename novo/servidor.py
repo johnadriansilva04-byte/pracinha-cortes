@@ -9,6 +9,7 @@ import os
 import threading
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 from . import erros, imagens
 from .config import Config
@@ -151,6 +152,12 @@ def servir():
                 ESTADO.update(ultimo_erro=str(exc)[:300])
                 print(f"[novo-motor] PEDIDO_INVALIDO {chave}: {exc}", flush=True)
                 self._responder(422, exc.corpo())
+            except erros.Pausado as exc:
+                # Standby pedido pelo dono: não é falha. O render longo
+                # gravou o checkpoint e soltou a trava; o mesmo pedido
+                # retoma de onde parou.
+                print(f"[novo-motor] PAUSADO {chave}: {exc}", flush=True)
+                self._responder(200, exc.corpo())
             except Exception as exc:
                 ESTADO.update(ultimo_erro=str(exc)[:300])
                 print(f"[novo-motor] ERRO_ALTO {chave}: {exc}", flush=True)
@@ -174,12 +181,27 @@ def servir():
         def do_POST(self):
             caminho = _resumo(self.path)
             rotas = {"/produzir", "/pesquisar", "/baixar", "/cortar",
-                     "/editar", "/imagem", "/longo", "/comercial"}
+                     "/editar", "/imagem", "/longo", "/comercial",
+                     "/pausar"}
             if caminho not in rotas:
                 self._responder(404, {"erro": "rota desconhecida"})
                 return
             if not self._autorizado():
                 self._responder(403, {"erro": "chave do motor não confere"})
+                return
+            if caminho == "/pausar":
+                # Não é render: arma a bandeira e responde na hora. O
+                # render em curso termina a cena atual, grava o estado
+                # e devolve a trava — a grade pode entrar.
+                bandeira = Path(cfg.data_dir) / ".pausar-render"
+                try:
+                    bandeira.write_text("1", encoding="utf-8")
+                except OSError as exc:
+                    self._responder(500, {"erro": str(exc)[:200]})
+                    return
+                self._responder(200, {"ok": True, "pausando": True,
+                                      "aviso": "o render termina a cena "
+                                               "atual e entra em standby"})
                 return
             try:
                 pedido = self._corpo()

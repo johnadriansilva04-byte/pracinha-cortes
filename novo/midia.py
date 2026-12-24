@@ -409,13 +409,14 @@ VOZ = {
     # noise_w acima de 0.333 quebra o ritmo metronômico dos fonemas.
     "noise_scale": 0.62,
     "noise_w_scale": 0.55,
-    # Começa sem pressa e nunca acelera abaixo de 0.90 (não atropela).
-    # Escala inicial estimada pelas palavras (~3,14 palavras/s a escala
-    # 1, medido no faber com bordas aparadas), rumo a ~40,5s de voz.
-    "palavras_por_s": 3.14,
-    "escala_min": 0.90,
+    # Começa sem pressa e nunca acelera abaixo de 0.85 (não atropela).
+    # Escala inicial estimada pelas palavras (~3,6 palavras/s a escala
+    # 1, ~15% mais vivo que os 3,14 de antes — pedido do dono 24/12:
+    # a voz saía arrastada,forçando lentidão).
+    "palavras_por_s": 3.6,
+    "escala_min": 0.85,
     "escala_max": 1.30,
-    "alvo_s": 40.5,
+    "alvo_s": 35.0,
     # Pausa exata depois de cada frase, conforme a pontuação final.
     "pausas_s": {".": 0.32, "?": 0.42, "!": 0.38},
     # Ritmo por tipo de frase: gancho entra direto, pergunta respira,
@@ -555,7 +556,7 @@ def _narrar_edge(roteiro, destino: Path, teto=180):
     if not frases:
         raise RuntimeError("voz: roteiro sem frases")
     pasta = destino.parent
-    taxa = -4
+    taxa = 0
     d = 0.0
     for _ in range(3):
         sinal = f"+{taxa}%" if taxa >= 0 else f"{taxa}%"
@@ -580,7 +581,7 @@ def _narrar_edge(roteiro, destino: Path, teto=180):
                 mp3.unlink(missing_ok=True)
                 wav.unlink(missing_ok=True)
         d = duracao(destino)
-        if 35 <= d + 0.8 <= 50:
+        if 30 <= d + 0.8 <= 46:
             pausa = _maior_pausa(destino)
             if pausa > VOZ["maior_pausa_max_s"]:
                 raise RuntimeError(
@@ -590,7 +591,7 @@ def _narrar_edge(roteiro, destino: Path, teto=180):
                     "aprovado": True, "fonte": "edge-tts"}
         taxa = int(min(max(taxa + (d - VOZ["alvo_s"]) / max(d, 1) * 100,
                            -25), 40))
-    raise RuntimeError(f"voz reprovada: {d:.1f}s fora da faixa 35-50s")
+    raise RuntimeError(f"voz reprovada: {d:.1f}s fora da faixa 30-46s")
 
 
 def narrar(roteiro, destino: Path, modelo, teto=180):
@@ -612,8 +613,8 @@ def narrar(roteiro, destino: Path, modelo, teto=180):
         d = duracao(destino)
         total = d + 0.8
         # Aceita de primeira na faixa confortável; na última tentativa,
-        # qualquer total dentro do padrão 35-50s.
-        if 39 <= total <= 47 or (tentativa == 2 and 35 <= total <= 50):
+        # qualquer total dentro do padrão 30-46s.
+        if 33 <= total <= 42 or (tentativa == 2 and 30 <= total <= 46):
             pausa = _maior_pausa(destino)
             if pausa > VOZ["maior_pausa_max_s"]:
                 raise RuntimeError(
@@ -627,7 +628,7 @@ def narrar(roteiro, destino: Path, modelo, teto=180):
         # Ajusta rumo ao alvo sem atropelar nem arrastar.
         escala = min(max(escala * VOZ["alvo_s"] / max(d, 1),
                          VOZ["escala_min"]), VOZ["escala_max"])
-    raise RuntimeError(f"voz reprovada: {d:.1f}s fora da faixa 35-50s")
+    raise RuntimeError(f"voz reprovada: {d:.1f}s fora da faixa 30-46s")
 
 
 def _narrar_edge_livre(texto, destino: Path, teto=900):
@@ -648,7 +649,7 @@ def _narrar_edge_livre(texto, destino: Path, teto=900):
             partes.append((mp3, wav))
             r = subprocess.run(
                 [sys.executable, "-m", "edge_tts", "--voice",
-                 "pt-BR-AntonioNeural", "--rate=-4%", "--pitch=-6Hz",
+                 "pt-BR-AntonioNeural", "--rate=0%", "--pitch=-6Hz",
                  "--text", frase, "--write-media", str(mp3)],
                 capture_output=True, text=True, timeout=teto)
             if r.returncode != 0:
@@ -814,8 +815,8 @@ def montar(corte, voz, leg, destino: Path, pasta: Path, teto=300, serie=""):
         if not parte.get("aprovado"):
             raise RuntimeError(f"montagem: {nome} nao aprovado")
     total = voz["duracao_s"] + 0.8
-    if not 35 <= total <= 50:
-        raise RuntimeError(f"montagem: total {total:.1f}s fora de 35-50s")
+    if not 30 <= total <= 46:
+        raise RuntimeError(f"montagem: total {total:.1f}s fora de 30-46s")
     trilha = _trilha(serie)
     musica = _musica(pasta, trilha)
     ganho_musica = _gain_musica(musica)

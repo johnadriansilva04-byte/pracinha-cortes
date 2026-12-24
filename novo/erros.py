@@ -26,3 +26,14 @@ class PedidoInvalido(RuntimeError):
             "acao": self.acao,
             "detalhes": self.detalhes,
         }
+
+
+class Pausado(RuntimeError):
+    """Render longo interrompido entre cenas a pedido do dono.
+
+    Não é erro: o estado foi gravado e o mesmo /longo retoma de onde
+    parou. O servidor responde 200 com {"pausado": true} pra IA não
+    tratar como falha e reenviar do zero."""
+
+    def corpo(self) -> dict:
+        return {"ok": True, "pausado": True, "erro": str(self)}

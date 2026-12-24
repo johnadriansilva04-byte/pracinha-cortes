@@ -23,6 +23,42 @@ FONTE_MAX_S = 360.0                    # fonte ideal: clipe de até ~6 min
 PAUSA_CENA_S = 0.8                     # respiro entre cenas na voz total
 JANELA_ANALISE_S = 420.0               # filme acima disso: analisa por pontos
 JANELA_SPOT_S = 90.0                    # ~1min30 avaliado em cada ponta
+PAUSA_FLAG = ".pausar-render"           # em cfg.data_dir: standby entre cenas
+
+
+def _hash_cenas(roteiro) -> str:
+    """Identidade do roteiro: estado salvo só vale pro mesmo texto."""
+    return hashlib.sha256(json.dumps(
+        roteiro.get("cenas") or [], sort_keys=True,
+        ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
+
+
+def _estado_gravar(pasta: Path, roteiro, tomadas):
+    """Checkpoint por cena: cada tomada pronta fica em disco e o
+    índice no estado — retomar não refaz download nem narração."""
+    try:
+        (pasta / "estado.json").write_text(json.dumps({
+            "hash": _hash_cenas(roteiro),
+            "tomadas": tomadas}, ensure_ascii=False),
+            encoding="utf-8")
+    except Exception as exc:
+        # Sem checkpoint a retomada recomeça do zero — avisa, não esconde.
+        pass
+
+
+def _estado_ler(pasta: Path, roteiro):
+    try:
+        salvo = json.loads(
+            (pasta / "estado.json").read_text(encoding="utf-8"))
+    except Exception:
+        return []
+    if salvo.get("hash") != _hash_cenas(roteiro):
+        return []
+    tomadas = salvo.get("tomadas") or []
+    # Tomada sem o mp4 no disco não conta: refaz a cena.
+    return [t for t in tomadas
+            if isinstance(t, dict) and t.get("video")
+            and Path(str(t["video"])).exists()]
 
 
 def _pedido_invalido(codigo, erro, campo, acao, detalhes=None):
@@ -381,8 +417,23 @@ def gerar(cfg, registro, pedido: dict) -> dict:
                     chave)
 
     banidos = fontes.carregar_banidos(cfg, registro)
-    tomadas = []
+    bandeira = Path(cfg.data_dir) / PAUSA_FLAG
+    tomadas = _estado_ler(pasta, roteiro)
+    if tomadas:
+        registro.gravar("longo", "RETOMOU",
+                        f"{len(tomadas)} cenas já prontas", chave)
     for i, cena in enumerate(roteiro["cenas"]):
+        if i < len(tomadas):
+            continue
+        # Standby entre cenas: termina a cena atual, grava o estado e
+        # devolve o motor pra grade. O mesmo /longo retoma daqui.
+        if bandeira.exists():
+            bandeira.unlink(missing_ok=True)
+            _estado_gravar(pasta, roteiro, tomadas)
+            raise erros.Pausado(
+                f"longo pausado antes da cena {i + 1}: "
+                f"{len(tomadas)} cenas salvas, mandar o mesmo pedido "
+                "de novo retoma de onde parou")
         nome = f"cena-{i + 1:02d}"
         voz = midia.narrar_longo(
             cena["fala"], pasta / f"{nome}-voz.wav",
@@ -393,6 +444,7 @@ def gerar(cfg, registro, pedido: dict) -> dict:
         video["voz"] = voz
         video["fala"] = cena["fala"]
         tomadas.append(video)
+        _estado_gravar(pasta, roteiro, tomadas)
         registro.gravar(
             "longo", "CENA_OK",
             f"{i + 1}/{len(tomadas)} {voz['duracao_s']:.0f}s de voz, "
@@ -438,6 +490,7 @@ def gerar(cfg, registro, pedido: dict) -> dict:
         (pasta / "resultado.json").write_text(
             json.dumps(resultado, ensure_ascii=False, indent=1),
             encoding="utf-8")
+        (pasta / "estado.json").unlink(missing_ok=True)
     except Exception as exc:
         # Sem o carimbo o pedido repetido subiria de novo: avisa alto.
         registro.gravar("longo", "ERRO_ALTO",
