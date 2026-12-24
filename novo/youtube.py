@@ -185,8 +185,8 @@ def _thumb(video_id: str, capa: Path, token: str) -> None:
     try:
         with urllib.request.urlopen(req, timeout=120) as r:
             r.read()
-    except Exception:
-        pass
+    except Exception as exc:
+        print(f"[youtube] capa não subiu em {video_id}: {exc}", flush=True)
 
 
 def publicar(caminho, titulo: str, descricao: str, capa=None) -> dict:
@@ -217,7 +217,7 @@ def publicar(caminho, titulo: str, descricao: str, capa=None) -> dict:
     if capa:
         try:
             _thumb(vid, Path(capa), token)
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"[youtube] capa falhou: {exc}", flush=True)
     return {"id": vid,
             "url": f"https://www.youtube.com/watch?v={vid}"}
