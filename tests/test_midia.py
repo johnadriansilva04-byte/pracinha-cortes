@@ -216,3 +216,72 @@ def test_eventos_do_reel_abrem_no_gancho_e_fecham_no_cta():
     assert {"tipo": "whoosh", "em": 2.0} in eventos
     assert {"tipo": "pop", "em": 5.0} in eventos
     assert {"tipo": "whoosh", "em": 37.0} in eventos
+
+
+def test_catalogo_fica_em_cache_e_nao_baixa_de_novo(monkeypatch):
+    chamadas = {"n": 0}
+
+    def buscar():
+        chamadas["n"] += 1
+        return [{"id": "78_x"}]
+
+    monkeypatch.delenv("BUSCA_DESLIGADA", raising=False)
+    monkeypatch.setattr(midia, "_buscar_catalogo", buscar)
+
+    midia._catalogo()
+    midia._catalogo()
+
+    assert chamadas["n"] == 1
+
+
+def test_catalogo_sobrevive_com_a_rede_fora(monkeypatch):
+    monkeypatch.delenv("BUSCA_DESLIGADA", raising=False)
+    (midia._pasta_dados() / midia.CATALOGO_ARQUIVO).write_text(
+        json.dumps({"baixado_em": 0, "itens": [{"id": "antigo"}]}),
+        encoding="utf-8")
+
+    def sem_rede():
+        raise OSError("sem rede")
+
+    monkeypatch.setattr(midia, "_buscar_catalogo", sem_rede)
+
+    assert midia._catalogo() == [{"id": "antigo"}]
+
+
+def test_resolver_guarda_a_url_e_nao_consulta_de_novo(monkeypatch):
+    consultas = {"n": 0}
+
+    def meta(url, teto=60):
+        consultas["n"] += 1
+        return {"files": [{"name": "a.mp3", "size": 500_000}]}
+
+    monkeypatch.setattr(midia, "_get_json", meta)
+    monkeypatch.setattr(midia, "_viva", lambda url: True)
+    item = {"id": "78_x", "titulo": "X"}
+
+    primeira = midia._resolver(item)
+    segunda = midia._resolver(item)
+
+    assert primeira["url"].endswith("/a.mp3")
+    assert segunda["url"] == primeira["url"]
+    assert consultas["n"] == 1
+
+
+def test_sorteio_usa_a_pasta_do_dono(monkeypatch, tmp_path):
+    pasta = tmp_path / "minhas"
+    pasta.mkdir()
+    (pasta / "uma.mp3").write_bytes(b"x" * 200_000)
+    monkeypatch.setenv("MUSICAS_PASTA", str(pasta))
+
+    faixa = midia._trilha("")
+
+    assert faixa["url"].endswith("uma.mp3")
+
+
+def test_musica_local_entra_sem_baixar(tmp_path):
+    origem = tmp_path / "faixa.mp3"
+    origem.write_bytes(b"a" * 200_000)
+
+    destino = midia._musica(tmp_path, {"url": str(origem)})
+
+    assert destino.exists() and destino.stat().st_size == 200_000

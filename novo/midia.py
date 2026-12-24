@@ -7,17 +7,22 @@ série e legenda pequenas, música audível sob a voz, um CTA só.
 import hashlib
 import json
 import os
+import random
 import re
+import shutil
 import subprocess
 import sys
+import time
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
 from . import erros, fala, melhores, sfx
 
-# Acervo de trilha: gravações de 78 rpm de 1908-1918, som em domínio
-# público. Com uma faixa só no acervo, TODO vídeo saía com a mesma
-# música — o rodízio existia e não tinha o que rodar.
+# Acervo de trilha: som gravado até 1926 é domínio público nos Estados
+# Unidos (Music Modernization Act), então o Great 78 Project do archive.org
+# serve para uso comercial. São ~29 mil gravações e o catálogo é baixado
+# sozinho; o CATALOGO aqui embaixo é só a reserva para quando a rede cai.
 CATALOGO = (
     {"titulo": "Banda do Batalhão Naval — Capitão Caçula (1918)",
      "licenca": "dominio_publico",
@@ -48,8 +53,19 @@ CATALOGO = (
 )
 MUSICA = CATALOGO[0]        # compatibilidade: quem importava a faixa única
 MUSICAS = list(CATALOGO)
-USO = "musicas-uso.json"    # na pasta de dados: sobrevive a rebuild
-MEMORIA = 40                # histórico do rodízio: só repete depois de rodar o acervo
+
+USO = "musicas-uso.json"            # últimas tocadas: o sorteio não repete
+CATALOGO_ARQUIVO = "musicas-catalogo.json"
+URLS_ARQUIVO = "musicas-urls.json"  # id do archive.org -> mp3 (não reconsulta)
+CATALOGO_MAX = 5000
+CATALOGO_DIAS = 7
+MEMORIA = 200
+BUSCA = "https://archive.org/advancedsearch.php"
+META = "https://archive.org/metadata/"
+BAIXAR = "https://archive.org/download/"
+CONSULTA = ("collection:(georgeblood) "
+            "AND date:[1900-01-01 TO 1926-12-31]")
+FALA = ("spoken", "speech", "comedy", "sermon", "lecture", "poetry reading")
 
 GANCHO_S = 2.0        # push-in de abertura: prende antes da 1ª frase
 ZOOM_GANCHO = 0.08    # 8% de aproximação no gancho
@@ -67,8 +83,40 @@ def _pasta_dados() -> Path:
     return pasta
 
 
+def _ler_json(arquivo: Path, padrao):
+    try:
+        return json.loads(arquivo.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return padrao
+
+
+def _gravar_json(arquivo: Path, dados) -> None:
+    try:
+        arquivo.write_text(json.dumps(dados, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _get_json(url: str, teto: int = 60):
+    req = urllib.request.Request(url, headers={"User-Agent": "PracinhaNovo/1.0"})
+    with urllib.request.urlopen(req, timeout=teto) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def _pasta_musicas() -> list:
+    """Faixas do dono: MUSICAS_PASTA ou <dados>/musicas. Milhares cabem aqui."""
+    bruto = (os.environ.get("MUSICAS_PASTA") or "").strip()
+    alvo = Path(bruto) if bruto else _pasta_dados() / "musicas"
+    try:
+        return [{"titulo": p.stem, "url": str(p), "licenca": "do_dono",
+                 "fonte": "pasta"}
+                for p in sorted(alvo.glob("*.mp3")) if p.is_file()]
+    except OSError:
+        return []
+
+
 def _extras() -> list:
-    """Faixas do dono: MUSICAS_EXTRA (JSON) e musicas.json na pasta de dados."""
+    """Faixas avulsas do dono: MUSICAS_EXTRA (JSON) e musicas.json nos dados."""
     origens = []
     bruto = (os.environ.get("MUSICAS_EXTRA") or "").strip()
     if bruto:
@@ -76,25 +124,23 @@ def _extras() -> list:
             origens.append(json.loads(bruto))
         except ValueError:
             pass
-    try:
-        arquivo = _pasta_dados() / "musicas.json"
-        if arquivo.exists():
-            origens.append(json.loads(arquivo.read_text(encoding="utf-8")))
-    except (OSError, ValueError):
-        pass
+    dados = _ler_json(_pasta_dados() / "musicas.json", None)
+    if dados is not None:
+        origens.append(dados)
     itens = []
-    for dados in origens:
-        if isinstance(dados, dict):
-            dados = [dados]
-        for item in dados if isinstance(dados, list) else []:
+    for origem in origens:
+        if isinstance(origem, dict):
+            origem = [origem]
+        for item in origem if isinstance(origem, list) else []:
             if isinstance(item, dict) and str(item.get("url") or "").strip():
                 itens.append(item)
     return itens
 
 
 def _acervo() -> list:
+    """O que toca sem rede: reserva embutida, faixas avulsas e a pasta."""
     vistos, itens = set(), []
-    for item in list(CATALOGO) + _extras():
+    for item in list(CATALOGO) + _extras() + _pasta_musicas():
         url = str(item.get("url") or "").strip()
         if not url or url in vistos:
             continue
@@ -103,36 +149,123 @@ def _acervo() -> list:
     return itens
 
 
-def _ultimas() -> list:
-    try:
-        dados = json.loads((_pasta_dados() / USO).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+def _buscar_catalogo() -> list:
+    if os.environ.get("BUSCA_DESLIGADA"):
         return []
+    itens, pagina = [], 1
+    while len(itens) < CATALOGO_MAX:
+        params = [("q", CONSULTA), ("fl[]", "identifier"), ("fl[]", "title"),
+                  ("fl[]", "date"), ("fl[]", "subject"), ("rows", "1000"),
+                  ("page", str(pagina)), ("output", "json")]
+        dados = _get_json(f"{BUSCA}?{urllib.parse.urlencode(params)}")
+        docs = ((dados or {}).get("response") or {}).get("docs") or []
+        if not docs:
+            break
+        for doc in docs:
+            ident = str(doc.get("identifier") or "")
+            assunto = " ".join(str(s) for s in (doc.get("subject") or []))
+            if not ident or any(p in assunto.lower() for p in FALA):
+                continue
+            itens.append({"id": ident,
+                          "titulo": str(doc.get("title") or ident),
+                          "ano": str(doc.get("date") or "")[:4]})
+        pagina += 1
+    return itens[:CATALOGO_MAX]
+
+
+def _catalogo(renovar: bool = False) -> list:
+    """Identificadores do Great 78 Project, guardados por uma semana."""
+    arquivo = _pasta_dados() / CATALOGO_ARQUIVO
+    guardado = _ler_json(arquivo, {}) or {}
+    itens = guardado.get("itens") or []
+    idade = time.time() - float(guardado.get("baixado_em") or 0)
+    if itens and not renovar and idade < CATALOGO_DIAS * 86400:
+        return itens
+    try:
+        novos = _buscar_catalogo()
+    except Exception as exc:
+        print(f"[midia] catálogo do archive.org fora: {exc}", flush=True)
+        return itens
+    if novos:
+        _gravar_json(arquivo, {"baixado_em": time.time(), "itens": novos})
+        return novos
+    return itens
+
+
+def _viva(url: str) -> bool:
+    try:
+        req = urllib.request.Request(url, method="HEAD",
+                                     headers={"User-Agent": "PracinhaNovo/1.0"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return (r.status == 200
+                    and "audio" in str(r.headers.get("Content-Type") or "")
+                    and int(r.headers.get("Content-Length") or 0) > 300_000)
+    except Exception:
+        return False
+
+
+def _resolver(item: dict) -> dict | None:
+    """Item do archive.org vira URL de mp3; a resposta fica em cache."""
+    if str(item.get("url") or "").startswith(("http", "/")):
+        return item
+    ident = str(item.get("id") or "")
+    if not ident:
+        return None
+    urls = _ler_json(_pasta_dados() / URLS_ARQUIVO, {}) or {}
+    url = str(urls.get(ident) or "")
+    if not url:
+        try:
+            meta = _get_json(f"{META}{ident}")
+        except Exception:
+            return None
+        for arquivo in meta.get("files") or []:
+            nome = str(arquivo.get("name") or "")
+            if nome.lower().endswith(".mp3") and int(arquivo.get("size") or 0) > 300_000:
+                url = f"{BAIXAR}{ident}/{urllib.parse.quote(nome)}"
+                break
+        if not url:
+            return None
+        urls[ident] = url
+        _gravar_json(_pasta_dados() / URLS_ARQUIVO, urls)
+    if not _viva(url):
+        return None
+    return {"titulo": item.get("titulo") or ident, "url": url,
+            "licenca": "dominio_publico", "fonte": f"archive.org/{ident}"}
+
+
+def _ultimas() -> list:
+    dados = _ler_json(_pasta_dados() / USO, {}) or {}
     ultimas = dados.get("ultimas") if isinstance(dados, dict) else None
     return [str(u) for u in ultimas] if isinstance(ultimas, list) else []
 
 
 def _registrar_uso(trilha) -> None:
-    """Guarda a faixa que tocou, para o rodízio não repetir."""
+    """Guarda a faixa que tocou, para o sorteio não repetir."""
     url = (trilha.get("url") if isinstance(trilha, dict)
            else str(trilha or "")).strip()
-    if not url.startswith("http"):
+    if not url:
         return
     ultimas = [url] + [u for u in _ultimas() if u != url]
-    try:
-        (_pasta_dados() / USO).write_text(
-            json.dumps({"ultimas": ultimas[:MEMORIA]}), encoding="utf-8")
-    except OSError:
-        pass
+    _gravar_json(_pasta_dados() / USO, {"ultimas": ultimas[:MEMORIA]})
+
+
+def _sorteio(ultimas: set) -> dict | None:
+    """Sorteia entre as milhares do catálogo; a pasta do dono vem primeiro."""
+    for origem in (_pasta_musicas(), _catalogo()):
+        livres = [i for i in origem
+                  if str(i.get("url") or i.get("id")) not in ultimas]
+        if livres:
+            return random.choice(livres)
+    locais = [f for f in _acervo() if f["url"] not in ultimas]
+    return random.choice(locais or _acervo() or [MUSICA])
 
 
 def _trilha(serie: str = "") -> dict:
-    """Trilha do vídeo: mapa por série manda; sem mapa, o acervo roda.
+    """Trilha do vídeo: mapa por série manda; sem mapa, sorteio sem repetir.
 
-    O rodízio é global e persistido na pasta de dados: toca a que faz
-    mais tempo que não toca, então o acervo inteiro roda antes de
-    repetir. Antes o acervo tinha uma faixa só e a escolha "estável por
-    série" fazia todo vídeo sair com a mesma música.
+    O acervo tem milhares de gravações do archive.org (som gravado até
+    1926 é domínio público) e o sorteio evita as MEMORIA últimas: vídeo
+    seguido nunca sai com a mesma música. Sem rede, vale a reserva.
     """
     bruto = (os.environ.get("MUSICAS_SERIE") or "").strip()
     if bruto:
@@ -143,17 +276,17 @@ def _trilha(serie: str = "") -> dict:
         item = mapa.get(serie or "") if isinstance(mapa, dict) else None
         if isinstance(item, dict) and item.get("url"):
             return item
-    acervo = _acervo()
-    if not acervo:
-        return MUSICA
-    if len(acervo) == 1:
-        return acervo[0]
-    # A que faz mais tempo que tocou (nunca tocada conta como a mais
-    # antiga); empate segue a ordem do acervo, então o rodízio percorre
-    # o acervo inteiro antes de voltar.
-    ultimas = _ultimas()
-    peso = {url: len(ultimas) - i for i, url in enumerate(ultimas)}
-    return min(acervo, key=lambda f: peso.get(f["url"], 0))
+    ultimas = set(_ultimas())
+    for _ in range(4):
+        candidato = _sorteio(ultimas)
+        if not candidato:
+            break
+        chave = str(candidato.get("url") or candidato.get("id") or "")
+        faixa = _resolver(candidato)
+        if faixa and faixa["url"] not in ultimas:
+            return faixa
+        ultimas.add(chave)
+    return _resolver(MUSICA) or MUSICA
 
 
 def rodar(cmd, teto, etapa):
@@ -645,11 +778,16 @@ def _tempo(s):
 
 
 def _musica(pasta: Path, trilha: dict, teto=120):
-    marca = hashlib.sha256(str(trilha.get("url") or "").encode()).hexdigest()[:8]
+    origem = str(trilha.get("url") or "")
+    marca = hashlib.sha256(origem.encode()).hexdigest()[:8]
     destino = pasta / f"musica-{marca}.mp3"
     if destino.exists() and destino.stat().st_size > 100_000:
         return destino
-    req = urllib.request.Request(trilha["url"], headers={"User-Agent": "PracinhaNovo/1.0"})
+    local = Path(origem)
+    if local.is_file():
+        shutil.copyfile(local, destino)
+        return destino
+    req = urllib.request.Request(origem, headers={"User-Agent": "PracinhaNovo/1.0"})
     with urllib.request.urlopen(req, timeout=teto) as r:
         destino.write_bytes(r.read())
     return destino
