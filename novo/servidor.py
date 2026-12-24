@@ -171,7 +171,7 @@ def servir():
         def do_POST(self):
             caminho = _resumo(self.path)
             rotas = {"/produzir", "/pesquisar", "/baixar", "/cortar",
-                     "/editar", "/imagem", "/longo"}
+                     "/editar", "/imagem", "/longo", "/comercial"}
             if caminho not in rotas:
                 self._responder(404, {"erro": "rota desconhecida"})
                 return
@@ -230,6 +230,10 @@ def servir():
                 self._executar(
                     motor.longo, pedido,
                     chave=str(pedido.get("chave") or "longo"))
+            elif caminho == "/comercial":
+                self._executar(
+                    motor.comercial, pedido,
+                    chave=str(pedido.get("chave") or "comercial"))
             else:  # /editar
                 self._executar(
                     motor.editar,

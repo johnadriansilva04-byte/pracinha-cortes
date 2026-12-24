@@ -306,6 +306,14 @@ class Motor:
         from . import longo as longo_mod
         return longo_mod.gerar(self.cfg, self.registro, pedido or {})
 
+    def comercial(self, pedido: dict) -> dict:
+        """Comercial de produto: fotos da vitrine + narração + preço
+        na tela. Sobe vídeo e capa pro bucket público e devolve as
+        URLs — quem publica nos canais é o bot."""
+        from . import comercial as comercial_mod
+        return comercial_mod.gerar(self.cfg, self.registro,
+                                   pedido or {}, self._subir)
+
     def produzir(self, vaga, chave, roteiro):
         serie = vaga["serie"]
         pasta = self.cfg.data_dir / "episodios" / chave
