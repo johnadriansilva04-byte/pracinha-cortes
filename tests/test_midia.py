@@ -367,3 +367,22 @@ def test_cama_antiga_entra_com_chiado_filtrado(monkeypatch, tmp_path):
     assert "afftdn" in cama
     assert "lowpass=f=5200" in cama
     assert "highpass=f=70" in cama
+
+
+def test_janela_de_duracao_e_uma_so(monkeypatch, tmp_path):
+    """Voz aceitava 30-46s e a montagem exigia 35-50s: voz de 32s morria."""
+    assert (midia.DUR_MIN_S, midia.DUR_MAX_S) == (30.0, 46.0)
+
+    monkeypatch.setattr(midia, "rodar", lambda cmd, teto, etapa: None)
+    monkeypatch.setattr(midia, "duracao", lambda arquivo: 40.8)
+    monkeypatch.setattr(midia, "_musica", lambda pasta, trilha, teto=120: tmp_path / "m.mp3")
+    corte = {"arquivo": "c.mp4", "trechos": [{}], "aprovado": True}
+    leg = {"arquivo": "l.ass", "aprovado": True}
+
+    curto = {"arquivo": "v.wav", "duracao_s": 30.5, "aprovado": True}
+    midia.montar(corte, curto, leg, tmp_path / "a.mp4", tmp_path)
+
+    longe = {"arquivo": "v.wav", "duracao_s": 28.0, "aprovado": True}
+    import pytest
+    with pytest.raises(RuntimeError, match="fora de 30-46s"):
+        midia.montar(corte, longe, leg, tmp_path / "b.mp4", tmp_path)

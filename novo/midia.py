@@ -401,6 +401,11 @@ def _python_piper():
     raise RuntimeError("voz: piper nao encontrado")
 
 
+# Janela de duração do reel: voz e montagem leem daqui. Em 24/12 a voz
+# passou a aceitar 30-46s e a montagem ficou presa em 35-50s — voz de
+# 32s era aprovada e morria no montar com "fora de 35-50s".
+DUR_MIN_S, DUR_MAX_S = 30.0, 46.0
+
 # Voz do veterano: viva, grave, sem soar robô (medido em 2026-12-19
 # contra a base Piper pura: F0 mediano 175->~165 Hz, presença 2-5 kHz
 # 2,1%->3,0% da energia, maior pausa 0,88s->pausa exata por pontuação).
@@ -581,7 +586,7 @@ def _narrar_edge(roteiro, destino: Path, teto=180):
                 mp3.unlink(missing_ok=True)
                 wav.unlink(missing_ok=True)
         d = duracao(destino)
-        if 30 <= d + 0.8 <= 46:
+        if DUR_MIN_S <= d + 0.8 <= DUR_MAX_S:
             pausa = _maior_pausa(destino)
             if pausa > VOZ["maior_pausa_max_s"]:
                 raise RuntimeError(
@@ -591,7 +596,8 @@ def _narrar_edge(roteiro, destino: Path, teto=180):
                     "aprovado": True, "fonte": "edge-tts"}
         taxa = int(min(max(taxa + (d - VOZ["alvo_s"]) / max(d, 1) * 100,
                            -25), 40))
-    raise RuntimeError(f"voz reprovada: {d:.1f}s fora da faixa 30-46s")
+    raise RuntimeError(
+        f"voz reprovada: {d:.1f}s fora da faixa {DUR_MIN_S:.0f}-{DUR_MAX_S:.0f}s")
 
 
 def narrar(roteiro, destino: Path, modelo, teto=180):
@@ -614,7 +620,8 @@ def narrar(roteiro, destino: Path, modelo, teto=180):
         total = d + 0.8
         # Aceita de primeira na faixa confortável; na última tentativa,
         # qualquer total dentro do padrão 30-46s.
-        if 33 <= total <= 42 or (tentativa == 2 and 30 <= total <= 46):
+        if (DUR_MIN_S + 3) <= total <= (DUR_MAX_S - 4) or (
+                tentativa == 2 and DUR_MIN_S <= total <= DUR_MAX_S):
             pausa = _maior_pausa(destino)
             if pausa > VOZ["maior_pausa_max_s"]:
                 raise RuntimeError(
@@ -628,7 +635,8 @@ def narrar(roteiro, destino: Path, modelo, teto=180):
         # Ajusta rumo ao alvo sem atropelar nem arrastar.
         escala = min(max(escala * VOZ["alvo_s"] / max(d, 1),
                          VOZ["escala_min"]), VOZ["escala_max"])
-    raise RuntimeError(f"voz reprovada: {d:.1f}s fora da faixa 30-46s")
+    raise RuntimeError(
+        f"voz reprovada: {d:.1f}s fora da faixa {DUR_MIN_S:.0f}-{DUR_MAX_S:.0f}s")
 
 
 def _narrar_edge_livre(texto, destino: Path, teto=900):
@@ -1011,7 +1019,7 @@ def conferir(roteiro, filme, montagem, cap, destino_quadros: Path):
     fracao_cartao = _fracao_cartao(arquivo, d)
     abertura = _abertura(arquivo)
     itens = {
-        "duracao_35_50": 35 <= d <= 50,
+        "duracao_ok": DUR_MIN_S <= d <= DUR_MAX_S,
         "resolucao_720x1280": (video.get("width"), video.get("height")) == (720, 1280),
         "audio_presente": tem_audio,
         "uma_trilha_audio_mixada": trilhas_audio == 1,
