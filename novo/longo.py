@@ -1,4 +1,4 @@
-"""Formato longo: história de 4-7 min, cenas de fontes mistas,
+"""Formato longo: história de 3-5 min, cenas de fontes mistas,
 narração corrida e upload direto pro YouTube — o mp4 nunca passa
 pelo Supabase (vídeo de 5 min não cabe no cofre de JSONs).
 
@@ -14,10 +14,10 @@ from pathlib import Path
 
 from . import clipes, erros, fontes, midia, sfx, youtube
 
-DUR_MIN_S, DUR_MAX_S = 235.0, 460.0   # folga em volta dos 4-7 min
-MIN_CENAS, MAX_CENAS = 3, 14
-MAX_PALAVRAS = 1700                    # ~9 min de fala; acima disso não é história
-MIN_PALAVRAS = 550                     # ~3 min de fala; abaixo não enche 4 min
+DUR_MIN_S, DUR_MAX_S = 170.0, 315.0   # folga em volta dos 3-5 min (ordem do dono 25/12)
+MIN_CENAS, MAX_CENAS = 6, 7   # ordem do dono: 6-7 cenas
+MAX_PALAVRAS = 950                     # ~5 min de fala
+MIN_PALAVRAS = 550                     # ~3 min de fala
 FONTES_POR_CENA = 4                    # candidatos tentados antes de desistir
 FONTE_MAX_S = 360.0                    # fonte ideal: clipe de até ~6 min
 PAUSA_CENA_S = 0.8                     # respiro entre cenas na voz total
@@ -105,7 +105,7 @@ def aprovar(roteiro) -> dict:
             "TAMANHO_INVALIDO",
             f"longo: {palavras} palavras de fala (~{palavras / 3.1:.0f}s) "
             f"fora da faixa {MIN_PALAVRAS}-{MAX_PALAVRAS} "
-            "(história de 4-7 min)",
+            "(história de 3-5 min)",
             "cenas",
             f"reescreva com {MIN_PALAVRAS}-{MAX_PALAVRAS} palavras no total")
     return {**roteiro, "titulo": titulo, "palavras": palavras,
@@ -331,7 +331,7 @@ def _conferir(roteiro, montagem, capa_path: Path,
     maior_pausa = midia._maior_pausa(arquivo)
     silencio = midia._silencio_inicial(arquivo)
     itens = {
-        "duracao_4a7min": DUR_MIN_S <= d <= DUR_MAX_S,
+        "duracao_3a5min": DUR_MIN_S <= d <= DUR_MAX_S,
         "resolucao_1280x720": (video.get("width"),
                               video.get("height")) == (1280, 720),
         "audio_presente": trilhas >= 1,

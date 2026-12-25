@@ -678,7 +678,7 @@ def _narrar_edge_livre(texto, destino: Path, teto=900):
 
 
 def narrar_longo(texto, destino: Path, modelo, teto=900):
-    """Narração de cena do formato longo (histórias de 4-7 min).
+    """Narração de cena do formato longo (histórias de 3-5 min).
 
     Mesma voz do reel, sem a trava de 35-50s: o alvo é o tamanho
     natural do texto (~3,1 palavras/s). Duas ou três tentativas de

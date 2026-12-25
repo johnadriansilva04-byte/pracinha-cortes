@@ -301,7 +301,7 @@ class Motor:
         return corpo
 
     def longo(self, pedido: dict) -> dict:
-        """Formato longo (história 4-7 min): cenas de fontes mistas,
+        """Formato longo (história 3-5 min): cenas de fontes mistas,
         narração corrida e upload direto pro YouTube, sem cofre."""
         from . import longo as longo_mod
         return longo_mod.gerar(self.cfg, self.registro, pedido or {})
