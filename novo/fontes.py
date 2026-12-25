@@ -87,10 +87,34 @@ def carregar_banidos(cfg, registro):
     return ids
 
 
-def buscar(roteiro, registro, banidos_ids=()):
+# Ordem do dono em 25/12/2026: filme em movimento ATUAL, nao foto
+# nem arquivo velho como escolha. Cada serie ganha buscas atuais em
+# ingles (stock entende melhor) alem das do roteiro.
+TERMOS_ATUAIS = {
+    "guerra": ["modern military soldiers training", "army tank driving",
+               "fighter jet takeoff", "navy ship sailing"],
+    "comercial": ["robot arm factory working", "modern robot automation",
+                  "programmer coding computer", "data center servers"],
+    "maquinas": ["robot arm factory working", "industrial machine working",
+                 "modern computer server room", "artificial intelligence robot"],
+    "ciencia": ["scientist laboratory experiment", "modern laboratory research",
+                "microscope scientist working"],
+    "brasil": ["modern city street traffic", "city aerial drone",
+               "people walking city street"],
+    "personagens": ["people working modern office", "scientist working laboratory",
+                    "engineer working factory"],
+}
+# Video parado disfarcado de filme (ilustracao em loop, wallpaper,
+# slideshow): o Comercial de 25/12 nasceu assim. Nem entra.
+PARADO = ("wallpaper", "slideshow", "static image", "still image",
+          "loop background", "animated wallpaper", "lofi", "ambience")
+
+
+def buscar(roteiro, registro, banidos_ids=(), serie=""):
     """Candidatos pontuados pelo tema; fora do tema nem entra."""
     candidatos = {}
-    for termo in roteiro["busca"]:
+    buscas = list(roteiro["busca"]) + TERMOS_ATUAIS.get(serie, [])
+    for termo in buscas:
         q = urllib.parse.urlencode(
             {"q": f"{termo} AND mediatype:movies",
              "fl[]": ["identifier", "title", "description", "licenseurl", "collection", "date"],
@@ -119,7 +143,7 @@ def buscar(roteiro, registro, banidos_ids=()):
             doc["licenca"] = lic
             doc["pontos"] = max(pontos, candidatos.get(ident, {}).get("pontos", 0))
             candidatos[ident] = doc
-    for termo in roteiro["busca"]:
+    for termo in buscas:
         _candidatos_pexels(termo, roteiro, registro, banidos_ids, candidatos)
         _candidatos_pixabay(termo, roteiro, registro, banidos_ids, candidatos)
         _candidatos_youtube(termo, roteiro, registro, banidos_ids, candidatos)
@@ -182,6 +206,7 @@ def _candidatos_pexels(termo, roteiro, registro, banidos_ids, saida):
         # duração, não elimina (o corte escolhe janelas do que houver)
         if duracao >= 20:
             pontos += 3
+        pontos += 8  # stock atual em movimento na frente do arquivo
         saida[ident] = {
             "identifier": ident,
             "fonte": "stock",
@@ -233,6 +258,7 @@ def _candidatos_pixabay(termo, roteiro, registro, banidos_ids, saida):
             continue
         if duracao >= 20:
             pontos += 3
+        pontos += 8
         saida[ident] = {
             "identifier": ident,
             "fonte": "stock",
@@ -301,6 +327,8 @@ def _candidatos_youtube(termo, roteiro, registro, banidos_ids, saida):
                 b in texto for b in BANIDOS):
             continue
         if not _tema_confere(roteiro, texto):
+            continue
+        if any(p in texto for p in PARADO):
             continue
         pontos = sum(5 for t in roteiro["termos"] if t in texto)
         if pontos <= 0:

@@ -82,7 +82,7 @@ class Motor:
         """Só pesquisa: devolve candidatos com licença, sem baixar nada."""
         roteiro = midia.aprovar_roteiro(roteiro)
         banidos = fontes.carregar_banidos(self.cfg, self.registro)
-        candidatos = fontes.buscar(roteiro, self.registro, banidos)
+        candidatos = fontes.buscar(roteiro, self.registro, banidos, serie=serie)
         return {
             "roteiro": {
                 k: roteiro.get(k)
@@ -324,7 +324,7 @@ class Motor:
 
         filme = corte = None
         banidos = fontes.carregar_banidos(self.cfg, self.registro)
-        for candidato in fontes.buscar(roteiro, self.registro, banidos):
+        for candidato in fontes.buscar(roteiro, self.registro, banidos, serie=serie):
             try:
                 filme = fontes.baixar(
                     candidato, self.cfg.data_dir / "fontes" / serie,

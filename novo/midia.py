@@ -1000,6 +1000,35 @@ def _abertura(arquivo):
                 sum(m["desvio"] for m in medidas) / len(medidas), 1)}
 
 
+def _movimento(arquivo):
+    """Movimento real do video FINAL: diferenca entre quadros.
+
+    Ordem do dono em 25/12/2026: episodio so-foto nao passa. O
+    Comercial daquele dia era ilustracao parada em loop (mediana de
+    diferenca 1,5) e a conferencia aprovou porque so olhava a
+    abertura. Filme de verdade mexe o quadro inteiro."""
+    cmd = ["ffmpeg", "-v", "error", "-i", str(arquivo),
+           "-vf", "fps=2,scale=90:160",
+           "-f", "rawvideo", "-pix_fmt", "gray", "-"]
+    r = subprocess.run(cmd, capture_output=True, timeout=120)
+    tamanho = 90 * 160
+    quadros = [r.stdout[i * tamanho:(i + 1) * tamanho]
+               for i in range(len(r.stdout) // tamanho)]
+    if len(quadros) < 4:
+        return {"mediana": 0.0, "fracao_movendo": 0.0, "aprovado": False}
+    diffs = []
+    for a, b in zip(quadros, quadros[1:]):
+        amostra_a, amostra_b = a[::37], b[::37]
+        diffs.append(sum(abs(x - y) for x, y in
+                         zip(amostra_a, amostra_b)) / len(amostra_a))
+    ordenadas = sorted(diffs)
+    mediana = ordenadas[len(ordenadas) // 2]
+    fracao = sum(1 for d in diffs if d > 3) / len(diffs)
+    return {"mediana": round(mediana, 2),
+            "fracao_movendo": round(fracao, 2),
+            "aprovado": mediana >= 2.5 and fracao >= 0.5}
+
+
 def conferir(roteiro, filme, montagem, cap, destino_quadros: Path):
     """Conferência item a item; reprova alto se qualquer item falhar."""
     arquivo = montagem["arquivo"]
@@ -1017,6 +1046,7 @@ def conferir(roteiro, filme, montagem, cap, destino_quadros: Path):
     maior_pausa = _maior_pausa(arquivo)
     silencio_inicial = _silencio_inicial(arquivo)
     fracao_cartao = _fracao_cartao(arquivo, d)
+    movimento = _movimento(arquivo)
     abertura = _abertura(arquivo)
     itens = {
         "duracao_ok": DUR_MIN_S <= d <= DUR_MAX_S,
@@ -1029,6 +1059,7 @@ def conferir(roteiro, filme, montagem, cap, destino_quadros: Path):
         "filme_do_tema": bool(filme.get("tema_aprovado")),
         "sem_cartao_texto": fracao_cartao <= 0.2,
         "abertura_filme_movimento": abertura["aprovada"],
+        "filme_movimento_real": movimento["aprovado"],
         "musica_audivel_stem": stem_db > -40,
         "audio_lufs_-14_aprox": -16.5 <= loud["lufs"] <= -11.5,
         "pico_sem_clipping": loud["pico_tp"] <= -0.3,
@@ -1047,7 +1078,7 @@ def conferir(roteiro, filme, montagem, cap, destino_quadros: Path):
                  "silencio_inicial_s": round(silencio_inicial, 2),
                  "trilhas_audio": trilhas_audio,
                  "fracao_cartao": round(fracao_cartao, 2),
-                 "abertura": abertura,
+                 "abertura": abertura, "movimento": movimento,
                  "filme": filme.get("identificador") or "",
                  "quadros": str(destino_quadros), "aprovado": aprovado}
     if not aprovado:
