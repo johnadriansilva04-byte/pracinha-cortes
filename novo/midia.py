@@ -837,8 +837,15 @@ def montar(corte, voz, leg, destino: Path, pasta: Path, teto=300, serie=""):
         f"eq=saturation=1.12:contrast=1.05[gv];"
         f"[c]trim={gancho:.3f},setpts=PTS-STARTPTS[cv];"
         f"[gv][cv]concat=n=2:v=1:a=0,subtitles={leg['arquivo']}[vout];"
-        "[1:a]adelay=50|50,apad=whole_dur={t},asplit=2[voz][vozsc];"
-        "[2:a]aloop=loop=-1:size=2e9,atrim=0:{t},volume={musica_gain:.3f},afade=t=in:d=0.8[mus];"
+        # Voz: afftdn de segurança caso a fala venha de outro motor, e gate
+        # fechando o piso entre frases — era o chiado ouvido atrás da voz.
+        "[1:a]afftdn=nr=10:nf=-38,agate=threshold=0.006:ratio=2:range=0.04,"
+        "adelay=50|50,apad=whole_dur={t},asplit=2[voz][vozsc];"
+        # Cama: o acervo é gravação de 78 rpm (domínio público), com chiado
+        # entre 2 e 8 kHz. Afftdn e o lowpass tiram o chiado e deixam a
+        # faixa só como cama, sem competir com a voz.
+        "[2:a]aloop=loop=-1:size=2e9,atrim=0:{t},volume={musica_gain:.3f},"
+        "afftdn=nr=14:nf=-42,highpass=f=70,lowpass=f=5200,afade=t=in:d=0.8[mus];"
         # Ducking suave (ratio 3): ratio 5 com threshold baixo enterrava a
         # música a -40dB e reprovava a conferência.
         "[mus][vozsc]sidechaincompress=threshold=0.06:ratio=3:attack=15:release=350[musd];"
@@ -927,18 +934,21 @@ def _loudness(arquivo):
 def _gain_musica(arquivo) -> float:
     """Ganho por faixa: o acervo varia muito de volume e o volume fixo
     reprovava a conferencia nas faixas quietas (musica_audivel_stem).
-    Normaliza a media pra ~-26dB antes do ducking; sem medicao, 0.62."""
+    Normaliza a media pra ~-30dB antes do ducking; sem medicao, 0.55.
+
+    -26dB com teto 4.0 levantava o chiado das gravações antigas junto com
+    a música: a faixa quieta ganhava 4x e o chiado vinha no mesmo ganho."""
     try:
         media = _media_db(arquivo)
     except Exception:
-        return 0.62
+        return 0.55
     if media <= -60:
-        return 0.62
-    ganho = 10 ** ((-26.0 - media) / 20.0)
+        return 0.55
+    ganho = 10 ** ((-30.0 - media) / 20.0)
     # Teto 4.0 e não 1.0: o caso que reprovava era justamente a faixa
     # QUIETA, que precisa de ganho acima de 1. Travar em 1 deixava a
     # música enterrada e o stem abaixo de -40 dB de novo.
-    return min(max(ganho, 0.15), 4.0)
+    return min(max(ganho, 0.12), 2.0)
 
 
 def _media_db(arquivo):

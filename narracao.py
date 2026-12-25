@@ -548,13 +548,9 @@ def misturar(video: Path, voz: Path, destino: Path) -> Path:
     justamente o fecho, que é onde está a palavra da série.
     """
     d_video, d_voz = duracao(video), duracao(voz)
-    # fala curta: estica até 8% e, se ainda faltar, o vídeo acaba junto com ela.
-    # O fim mudo era o defeito mais reclamado: a voz morria e a imagem continuava.
-    if d_voz and d_video and d_voz < d_video - 0.6:
-        alvo = max(0.92, d_voz / d_video)
-        esticada = destino.with_name(destino.stem + "-lenta.mp3")
-        _rodar(["-i", str(voz), "-filter:a", f"atempo={alvo:.3f}", "-c:a", "libmp3lame", "-q:a", "4", str(esticada)])
-        voz, d_voz = esticada, duracao(esticada)
+    # Fala curta não é esticada: atempo abaixo de 1 arrastava a voz (0,95
+    # do modelo virava 0,87) e o dono ouviu como gente falando devagar.
+    # Quem se ajusta é a imagem, que acaba junto com a fala.
     if d_voz and d_video and d_voz < d_video - 0.6:
         curto = destino.with_name(destino.stem + "-curto.mp4")
         _rodar(

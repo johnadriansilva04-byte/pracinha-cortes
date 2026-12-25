@@ -1,7 +1,7 @@
 """Voz padrao do Pracinha: Kokoro-82M pm_santa, local, sem pitch forcado.
 
 Escolha do dono em 21/12/2026 entre amostras (voz E): masculina pt,
-grave, speed 0,95, pausas naturais por pontuacao. Substitui o
+grave, pausas naturais por pontuacao. Substitui o
 edge-tts Antonio com pitch/rate forcados e o Piper faber, rejeitados
 por soarem feios/roboticos. Gratis (Apache 2.0), roda em CPU, sem
 limite de uso e sem rede depois do primeiro download do modelo
@@ -22,10 +22,10 @@ from pathlib import Path
 import imageio_ffmpeg
 
 VOZ = "pm_santa"
-SPEED = 0.95
+SPEED = 1.06
 LANG = "pt-br"
 TETO_SEG = 300.0
-PAUSAS = {".": 0.38, "?": 0.48, "!": 0.42}
+PAUSAS = {".": 0.26, "?": 0.34, "!": 0.30}
 
 _URLS = {
     "kokoro-v1.0-quantized.onnx":
@@ -44,9 +44,10 @@ from pathlib import Path
 from kokoro_onnx import Kokoro
 modelo, vozes, pasta = sys.argv[1], sys.argv[2], Path(sys.argv[3])
 kokoro = Kokoro(modelo, vozes)
+velocidade = float(sys.argv[4])
 frases = [l.strip() for l in sys.stdin.read().splitlines() if l.strip()]
 for i, frase in enumerate(frases):
-    amostras, sr = kokoro.create(frase, voice="pm_santa", speed=0.95, lang="pt-br")
+    amostras, sr = kokoro.create(frase, voice="pm_santa", speed=velocidade, lang="pt-br")
     pcm = (amostras.clip(-1, 1) * 32767).astype("<i2")
     with wave.open(str(pasta / f"frase-{i}.wav"), "wb") as w:
         w.setnchannels(1); w.setsampwidth(2); w.setframerate(sr)
@@ -100,8 +101,39 @@ def _frases(texto: str) -> list[str]:
             if f.strip()]
 
 
+def _duracao(arquivo: Path) -> float:
+    import re
+    try:
+        r = subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-i", str(arquivo)],
+                           capture_output=True, text=True, timeout=30)
+    except Exception:
+        return 0.0
+    achado = re.search(r"Duration: (\d+):(\d+):(\d+\.\d+)", r.stderr)
+    if not achado:
+        return 0.0
+    return int(achado.group(1)) * 3600 + int(achado.group(2)) * 60 + float(achado.group(3))
+
+
 def falar(texto: str, destino: Path, teto_seg: float | None = None) -> bool:
-    """Sintetiza `texto` em `destino` (mp3/wav) com Kokoro pm_santa."""
+    """Sintetiza `texto` em `destino` (mp3/wav) com Kokoro pm_santa.
+
+    Fala curta demais pra janela de 35s refaz em ritmo natural (1,0) em
+    vez de ser desacelerada depois: atempo abaixo de 1 arrastava a voz.
+    """
+    if not _falar_com(texto, destino, SPEED, teto_seg):
+        return False
+    d = _duracao(Path(destino))
+    if d and d < 34.0 and SPEED > 1.0:
+        alvo = max(1.0, SPEED * d / 36.0)
+        if alvo < SPEED - 0.005:
+            print(f"[voz_kokoro] {d:.1f}s curto demais: refazendo a {alvo:.2f}",
+                  flush=True)
+            return _falar_com(texto, destino, alvo, teto_seg)
+    return True
+
+
+def _falar_com(texto: str, destino: Path, velocidade: float,
+               teto_seg: float | None = None) -> bool:
     if not disponivel():
         print("[voz_kokoro] kokoro-onnx nao instalado: sem voz padrao", flush=True)
         return False
@@ -120,7 +152,8 @@ def falar(texto: str, destino: Path, teto_seg: float | None = None) -> bool:
     with tempfile.TemporaryDirectory() as pasta:
         try:
             resultado = subprocess.run(
-                [sys.executable, "-c", _PROGRAMA, str(modelo), str(vozes), pasta],
+                [sys.executable, "-c", _PROGRAMA, str(modelo), str(vozes),
+                 pasta, f"{velocidade:.3f}"],
                 input="\n".join(frases), capture_output=True, text=True,
                 timeout=limite,
             )
@@ -146,9 +179,14 @@ def falar(texto: str, destino: Path, teto_seg: float | None = None) -> bool:
                      "start_threshold=-45dB,areverse")
             filtros.append(f"[{i}:a]{aparo},apad=pad_dur={pausa}[f{i}]")
         filtros.append("".join(f"[f{i}]" for i in range(len(frases)))
-                       + f"concat=n={len(frases)}:v=0:a=1,highpass=f=65,"
+                       + f"concat=n={len(frases)}:v=0:a=1,"
+                         # Afftdn tira o chiado de fundo do TTS; o gate fecha
+                         # o piso entre frases pra ele não voltar na pausa.
+                         "afftdn=nr=12:nf=-38,"
+                         "agate=threshold=0.006:ratio=2:range=0.04,"
+                         "highpass=f=75,lowpass=f=15500,"
                          "acompressor=threshold=0.125:ratio=2:attack=8:"
-                         "release=140:makeup=1.2[voz]")
+                         "release=140:makeup=1.05[voz]")
         restante = limite - (time.monotonic() - comeco)
         if restante <= 5:
             print("[voz_kokoro] sintese comeu o teto: colagem nao cabe", flush=True)

@@ -293,38 +293,46 @@ def test_ganho_normaliza_faixa_quieta(monkeypatch):
     """Faixa quieta precisa de ganho ACIMA de 1: era o caso reprovado."""
     from novo import midia
 
-    monkeypatch.setattr(midia, "_media_db", lambda _a: -35.0)
+    monkeypatch.setattr(midia, "_media_db", lambda _a: -34.0)
     ganho = midia._gain_musica("x.mp3")
 
     assert ganho > 1.0
-    assert abs(-35.0 + 20 * __import__("math").log10(ganho) - (-26.0)) < 0.01
+    assert abs(-34.0 + 20 * __import__("math").log10(ganho) - (-30.0)) < 0.01
+
+
+def test_ganho_da_cama_nao_explode_o_chiado(monkeypatch):
+    """Faixa muito baixa ganhava 4x e o chiado vinha junto: teto 2.0."""
+    from novo import midia
+
+    monkeypatch.setattr(midia, "_media_db", lambda _a: -52.0)
+    assert midia._gain_musica("x.mp3") == 2.0
 
 
 def test_ganho_abaixa_faixa_alta(monkeypatch):
     from novo import midia
 
     monkeypatch.setattr(midia, "_media_db", lambda _a: -20.0)
-    assert abs(midia._gain_musica("x.mp3") - 10 ** (-6 / 20)) < 0.001
+    assert abs(midia._gain_musica("x.mp3") - 10 ** (-10 / 20)) < 0.001
 
 
 def test_ganho_sem_medicao_cai_no_padrao(monkeypatch):
     from novo import midia
 
     monkeypatch.setattr(midia, "_media_db", lambda _a: -99.0)
-    assert midia._gain_musica("x.mp3") == 0.62
+    assert midia._gain_musica("x.mp3") == 0.55
 
     def explode(_a):
         raise OSError("ffmpeg sumiu")
 
     monkeypatch.setattr(midia, "_media_db", explode)
-    assert midia._gain_musica("x.mp3") == 0.62
+    assert midia._gain_musica("x.mp3") == 0.55
 
 
 def test_ganho_nao_explode_com_faixa_absurda(monkeypatch):
     from novo import midia
 
     monkeypatch.setattr(midia, "_media_db", lambda _a: -60.5)
-    assert 0.15 <= midia._gain_musica("x.mp3") <= 4.0
+    assert 0.12 <= midia._gain_musica("x.mp3") <= 2.0
 
 
 # ---------- encode que o Instagram aceita ----------
@@ -340,3 +348,22 @@ def test_reels_saem_yuv420p_com_moov_na_frente():
         fonte = (raiz / nome).read_text(encoding="utf-8")
         assert '"-pix_fmt", "yuv420p"' in fonte, nome
         assert '"-movflags", "+faststart"' in fonte, nome
+
+
+def test_voz_entra_sem_chiado_e_com_gate(monkeypatch, tmp_path):
+    """Chiado atrás da voz era o piso do TTS; afftdn e gate fecham."""
+    filtro = _filtro_de_montagem(monkeypatch, tmp_path)
+    voz = filtro[filtro.index("[1:a]"):filtro.index("[2:a]")]
+
+    assert "afftdn" in voz
+    assert "agate" in voz
+
+
+def test_cama_antiga_entra_com_chiado_filtrado(monkeypatch, tmp_path):
+    """Acervo é 78 rpm: chiado entre 2 e 8 kHz sai antes do ducking."""
+    filtro = _filtro_de_montagem(monkeypatch, tmp_path)
+    cama = filtro[filtro.index("[2:a]"):filtro.index("[3:a]")]
+
+    assert "afftdn" in cama
+    assert "lowpass=f=5200" in cama
+    assert "highpass=f=70" in cama
