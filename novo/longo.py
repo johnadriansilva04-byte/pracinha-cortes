@@ -149,68 +149,95 @@ def _cobrir_cena(cfg, registro, cena, indice, preciso: float,
     mini = _mini_roteiro(cena, max(2, min(5, round(preciso / 15))))
     tentativas, partes, fontes_usadas = [], [], []
     coberto = 0.0
-    candidatos = fontes.buscar(mini, registro, banidos)
-    precisa = preciso + 8
-    curtos, demais = [], []
-    for c in candidatos:
-        d = c.get("duracao_s")
-        if d and precisa <= float(d) <= FONTE_MAX_S:
-            curtos.append(c)
-        else:
-            demais.append(c)
-    for candidato in (curtos + demais)[:FONTES_POR_CENA]:
+    # Cena 4 da Henrietta somou 0s e desistiu: os 8 primeiros
+    # candidatos falharam/nao entraram e ninguem alargou a busca.
+    # Agora: todos os candidatos (nao so 8), depois rodadas mais
+    # largas (sem obrigatorios, so palavras da busca, tema) ate
+    # cobrir. Nunca somar 0 e desistir com fonte no acervo.
+    vistos = set()
+    rodadas = [mini]
+    larga = dict(mini, termos_obrigatorios=[], termos_proibidos=[])
+    rodadas.append(larga)
+    palavras = []
+    for b in mini["busca"]:
+        palavras += [w for w in re.split(r"[^A-Za-z0-9]+", b) if len(w) > 3]
+    if palavras:
+        rodadas.append(dict(larga, busca=palavras[:4],
+                            termos=[w.lower() for w in palavras[:4]]))
+    if mini.get("tema"):
+        rodadas.append(dict(larga, busca=[mini["tema"]],
+                            termos=[mini["tema"].lower()]))
+    for mini_rodada in rodadas:
         if coberto >= preciso:
             break
-        ident = str(candidato.get("identifier") or "?")
-        try:
-            filme = fontes.baixar(
-                candidato,
-                pasta / "fontes" / re.sub(r"[^A-Za-z0-9._-]+", "-", ident)[:80],
-                registro, roteiro=mini)
-            dur = float(filme.get("duracao_s") or 0)
-            mini_c = dict(mini)
-            if dur > JANELA_ANALISE_S:
-                mini_c["trechos"] = [
-                    {"inicio_s": max(0.0, dur * f - JANELA_SPOT_S / 2),
-                     "fim_s": min(dur, dur * f + JANELA_SPOT_S / 2)}
-                    for f in (0.15, 0.5, 0.85)]
-            falta = preciso - coberto
-            alvo = falta + 8
-            if dur:
-                alvo = min(alvo, max(6.0, dur * 0.9))
-            selecao, ultimo_erro = None, None
-            while alvo >= 6:
-                try:
-                    mini_alvo = _mini_roteiro(
-                        cena, max(1, min(5, round(alvo / 15))))
-                    mini_alvo.update({k: mini_c[k] for k in ("trechos",)
-                                      if k in mini_c})
-                    selecao = midia.selecionar(
-                        filme, segundos=alvo, roteiro=mini_alvo,
-                        teto=cfg.teto_render)
-                    break
-                except Exception as exc:
-                    ultimo_erro = exc
-                    alvo *= 0.7
-            if selecao is None:
-                raise RuntimeError(str(ultimo_erro))
-            for trecho in selecao.get("trechos") or []:
-                if coberto >= preciso + 4:
-                    break
-                partes.append(clipes.cortar_janela(
-                    filme, trecho["inicio_s"], trecho["duracao_s"],
-                    pasta / f"{nome}-shot{len(partes)}.mp4",
-                    teto=cfg.teto_render))
-                coberto += float(trecho["duracao_s"])
-            fontes_usadas.append(filme)
-            registro.gravar(
-                "longo", "FONTE_SOMOU",
-                f"cena {indice + 1}: {ident} somou, "
-                f"{coberto:.0f}/{preciso:.0f}s", ident)
-        except Exception as exc:
-            tentativas.append(f"{ident}: {exc}")
-            registro.gravar("longo", "PULOU_FONTE",
-                            f"cena {indice + 1}: {exc}", ident)
+        candidatos = [c for c in fontes.buscar(mini_rodada, registro, banidos)
+                      if str(c.get("identifier") or "?") not in vistos]
+        precisa = preciso + 8
+        curtos, demais = [], []
+        for c in candidatos:
+            d = c.get("duracao_s")
+            if d and precisa <= float(d) <= FONTE_MAX_S:
+                curtos.append(c)
+            else:
+                demais.append(c)
+        for candidato in (curtos + demais):
+            if coberto >= preciso:
+                break
+            ident = str(candidato.get("identifier") or "?")
+            vistos.add(ident)
+            try:
+                filme = fontes.baixar(
+                    candidato,
+                    pasta / "fontes" / re.sub(r"[^A-Za-z0-9._-]+", "-", ident)[:80],
+                    registro, roteiro=mini_rodada)
+                dur = float(filme.get("duracao_s") or 0)
+                mini_c = dict(mini_rodada)
+                if dur > JANELA_ANALISE_S:
+                    mini_c["trechos"] = [
+                        {"inicio_s": max(0.0, dur * f - JANELA_SPOT_S / 2),
+                         "fim_s": min(dur, dur * f + JANELA_SPOT_S / 2)}
+                        for f in (0.15, 0.5, 0.85)]
+                falta = preciso - coberto
+                alvo = falta + 8
+                if dur:
+                    alvo = min(alvo, max(6.0, dur * 0.9))
+                selecao, ultimo_erro = None, None
+                while alvo >= 6:
+                    try:
+                        mini_alvo = _mini_roteiro(
+                            cena, max(1, min(5, round(alvo / 15))))
+                        mini_alvo.update({k: mini_c[k] for k in ("trechos",)
+                                          if k in mini_c})
+                        selecao = midia.selecionar(
+                            filme, segundos=alvo, roteiro=mini_alvo,
+                            teto=cfg.teto_render)
+                        break
+                    except Exception as exc:
+                        ultimo_erro = exc
+                        alvo *= 0.7
+                if selecao is None:
+                    raise RuntimeError(str(ultimo_erro))
+                somou = 0.0
+                for trecho in selecao.get("trechos") or []:
+                    if coberto >= preciso + 4:
+                        break
+                    partes.append(clipes.cortar_janela(
+                        filme, trecho["inicio_s"], trecho["duracao_s"],
+                        pasta / f"{nome}-shot{len(partes)}.mp4",
+                        teto=cfg.teto_render))
+                    coberto += float(trecho["duracao_s"])
+                    somou += float(trecho["duracao_s"])
+                if somou <= 0:
+                    raise RuntimeError("selecao sem trecho aproveitavel")
+                fontes_usadas.append(filme)
+                registro.gravar(
+                    "longo", "FONTE_SOMOU",
+                    f"cena {indice + 1}: {ident} somou, "
+                    f"{coberto:.0f}/{preciso:.0f}s", ident)
+            except Exception as exc:
+                tentativas.append(f"{ident}: {exc}")
+                registro.gravar("longo", "PULOU_FONTE",
+                                f"cena {indice + 1}: {exc}", ident)
     if coberto < preciso - 2.0 or not partes:
         raise RuntimeError(
             f"cena {indice + 1}/{total_cenas}: fontes somaram "
@@ -269,6 +296,10 @@ def _montar(tomadas, voz_total: Path, destino: Path, pasta: Path,
     """
     trilha = midia._trilha(serie or "documentario")
     musica = midia._musica(pasta, trilha, teto=180)
+    # Volume fixo 0.45 reprovava musica_audivel_stem nas faixas quietas
+    # (agi-mundo-simulado, 5 tentativas): mesmo ganho por faixa dos
+    # curtos, mira -26dB porque a narracao longa ducking o tempo todo.
+    ganho_musica = midia._gain_musica(musica, alvo_db=-24.0, teto=6.0)
     stem = pasta / "musica-stem.wav"
     n = len(tomadas)
     total = midia.duracao(voz_total)
@@ -304,7 +335,9 @@ def _montar(tomadas, voz_total: Path, destino: Path, pasta: Path,
         f"[{n}:a]aformat=sample_rates=44100:channel_layouts=stereo,"
         "asplit=2[vozduck][voz];"
         f"[{n + 1}:a]aformat=sample_rates=44100:channel_layouts=stereo,"
-        f"aloop=loop=-1:size=2e9,atrim=0:{total:.3f},volume=0.45[mus];"
+        f"aloop=loop=-1:size=2e9,atrim=0:{total:.3f},"
+        f"volume={ganho_musica:.3f},afftdn=nr=14:nf=-42,"
+        "highpass=f=70,lowpass=f=5200[mus];"
         "[mus][vozduck]sidechaincompress=threshold=0.06:ratio=3:"
         "attack=15:release=350[musd];"
         f"[musd]volume='1+0.8*min(max((t-{fade_ini:.3f})/0.8\\,0)\\,1)':eval=frame,"

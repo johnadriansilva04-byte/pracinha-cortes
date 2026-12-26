@@ -945,7 +945,7 @@ def _loudness(arquivo):
     return {"lufs": float(m.group(1)), "pico_tp": float(m.group(2))}
 
 
-def _gain_musica(arquivo) -> float:
+def _gain_musica(arquivo, alvo_db=-30.0, teto=2.0) -> float:
     """Ganho por faixa: o acervo varia muito de volume e o volume fixo
     reprovava a conferencia nas faixas quietas (musica_audivel_stem).
     Normaliza a media pra ~-30dB antes do ducking; sem medicao, 0.55.
@@ -958,11 +958,11 @@ def _gain_musica(arquivo) -> float:
         return 0.55
     if media <= -60:
         return 0.55
-    ganho = 10 ** ((-30.0 - media) / 20.0)
+    ganho = 10 ** ((alvo_db - media) / 20.0)
     # Teto 4.0 e não 1.0: o caso que reprovava era justamente a faixa
     # QUIETA, que precisa de ganho acima de 1. Travar em 1 deixava a
     # música enterrada e o stem abaixo de -40 dB de novo.
-    return min(max(ganho, 0.12), 2.0)
+    return min(max(ganho, 0.12), teto)
 
 
 def _media_db(arquivo):

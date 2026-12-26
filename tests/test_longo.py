@@ -188,3 +188,55 @@ def test_cena_soma_fontes_ate_cobrir(tmp_path, monkeypatch):
                            tmp_path, set(), 6)
     assert r["duracao_s"] == 40.0
     assert r["fontes_somadas"] >= 3
+
+
+def test_cena_alarga_busca_ate_cobrir(tmp_path, monkeypatch):
+    """Cena 4 da Henrietta somou 0s: primeiros candidatos falham,
+    busca alarga e a cena cobre em vez de desistir."""
+    chamadas = {"n": 0}
+    def buscar(mini, registro, banidos):
+        chamadas["n"] += 1
+        if chamadas["n"] == 1:
+            return [{"identifier": f"ruim{i}"} for i in range(10)]
+        return [{"identifier": "boa", "duracao_s": 120}]
+    monkeypatch.setattr(longo.fontes, "buscar", buscar)
+    def baixar(cand, destino, registro, roteiro=None):
+        if cand["identifier"].startswith("ruim"):
+            raise RuntimeError("sem mp4")
+        return {"identificador": "boa", "arquivo": "boa.mp4",
+                "duracao_s": 120.0, "titulo": "boa", "licenca": "cc"}
+    monkeypatch.setattr(longo.fontes, "baixar", baixar)
+    monkeypatch.setattr(longo.midia, "selecionar",
+        lambda filme, segundos, roteiro, teto: {"trechos": [
+            {"inicio_s": 0, "duracao_s": segundos}]})
+    monkeypatch.setattr(longo.clipes, "cortar_janela",
+        lambda filme, i, d, destino, teto: str(destino))
+    monkeypatch.setattr(longo.clipes, "juntar",
+        lambda partes, destino, teto: destino)
+    monkeypatch.setattr(longo.midia, "rodar", lambda *a, **k: None)
+    monkeypatch.setattr(longo.midia, "duracao", lambda p: 39.0)
+    class Cfg: teto_render = 60
+    class Reg:
+        def gravar(self, *a): pass
+    cena = {"fala": "x", "busca": ["henrietta lacks cells"],
+            "termos_obrigatorios": ["henrietta"]}
+    r = longo._cobrir_cena(Cfg(), Reg(), cena, 3, 39.0, tmp_path, [], 6)
+    assert r["fontes_somadas"] == 1 and chamadas["n"] >= 2
+
+
+def test_montagem_longa_usa_ganho_por_faixa(tmp_path, monkeypatch):
+    """Volume fixo 0.45 reprovava musica_audivel_stem (agi, 5x)."""
+    voz = tmp_path / "voz-total.wav"; voz.write_bytes(b"")
+    comandos = []
+    monkeypatch.setattr(longo.midia, "_trilha", lambda serie: "epica")
+    monkeypatch.setattr(longo.midia, "_musica",
+                        lambda pasta, trilha, teto=180: tmp_path / "m.mp3")
+    monkeypatch.setattr(longo.midia, "_gain_musica",
+                        lambda arq, alvo_db=-30.0: 1.75)
+    monkeypatch.setattr(longo.midia, "duracao", lambda p: 60.0)
+    monkeypatch.setattr(longo.midia, "rodar",
+                        lambda cmd, *a, **k: comandos.append(cmd))
+    tomadas = [{"video": str(tmp_path / "a.mp4")}]
+    longo._montar(tomadas, voz, tmp_path / "v.mp4", tmp_path, "doc", teto=60)
+    filtro = comandos[0][comandos[0].index("-filter_complex") + 1]
+    assert "volume=1.750" in filtro and "volume=0.45" not in filtro
