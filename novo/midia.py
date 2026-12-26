@@ -571,9 +571,15 @@ def _narrar_edge(roteiro, destino: Path, teto=180):
                 mp3 = pasta / f".{destino.stem}-edge{i}.mp3"
                 wav = pasta / f".{destino.stem}-edge{i}.wav"
                 partes.append((mp3, wav))
+                cmd = [sys.executable, "-m", "edge_tts", "--voice",
+                       "pt-BR-AntonioNeural", "--pitch=-6Hz"]
+                if taxa:
+                    # CLI do edge come o "+" inicial; negativo passa,
+                    # positivo vai como --rate=+N% so se taxa != 0 e
+                    # mesmo assim validado no destino.
+                    cmd.append(f"--rate={sinal}")
                 r = subprocess.run(
-                    [sys.executable, "-m", "edge_tts", "--voice",
-                     "pt-BR-AntonioNeural", f"--rate={sinal}", "--pitch=-6Hz",
+                    cmd + [
                      "--text", frase, "--write-media", str(mp3)],
                     capture_output=True, text=True, timeout=teto)
                 if r.returncode != 0:
@@ -657,7 +663,7 @@ def _narrar_edge_livre(texto, destino: Path, teto=900):
             partes.append((mp3, wav))
             r = subprocess.run(
                 [sys.executable, "-m", "edge_tts", "--voice",
-                 "pt-BR-AntonioNeural", "--rate=+0%", "--pitch=-6Hz",
+                 "pt-BR-AntonioNeural", "--pitch=-6Hz",  # sem --rate: o CLI come o "+" de +0% e o edge recusa "0%"
                  "--text", frase, "--write-media", str(mp3)],
                 capture_output=True, text=True, timeout=teto)
             if r.returncode != 0:
