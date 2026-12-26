@@ -56,7 +56,7 @@ def _preparar_baixar(monkeypatch, tmp_path):
     monkeypatch.setattr(fontes, "carregar_banidos", lambda cfg, reg: [])
     monkeypatch.setattr(
         fontes, "buscar",
-        lambda rot, reg, banidos=(): [{
+        lambda rot, reg, banidos=(), serie="": [{
             "identifier": "filme-x", "title": "Filme X",
             "licenca": "dominio_publico", "pontos": 5,
         }],

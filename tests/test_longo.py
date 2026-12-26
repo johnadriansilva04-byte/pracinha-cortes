@@ -4,15 +4,13 @@ import pytest
 from novo import longo
 
 
-def _roteiro(palavras=250):
+def _roteiro(palavras=100, cenas=6):
     fala = "palavra " * palavras
+    buscas = ["guerra", "batalha", "vitoria", "cerco", "fuga", "tratado"]
     return {
         "titulo": "A história",
-        "cenas": [
-            {"fala": fala, "busca": ["guerra"]},
-            {"fala": fala, "busca": ["batalha"]},
-            {"fala": fala, "busca": ["vitoria"]},
-        ],
+        "cenas": [{"fala": fala, "busca": [buscas[i % len(buscas)]]}
+                  for i in range(cenas)],
     }
 
 
@@ -36,12 +34,9 @@ def test_cena_sem_busca_recusa():
 
 
 def test_texto_curto_demais_recusa():
-    # 3 cenas x 30 palavras = 90, abaixo do mínimo de história
-    r = {"titulo": "x", "cenas": [
-        {"fala": "curta " * 30, "busca": ["a"]},
-        {"fala": "curta " * 30, "busca": ["b"]},
-        {"fala": "curta " * 30, "busca": ["c"]},
-    ]}
+    # 6 cenas x 30 palavras = 180, abaixo do mínimo de história
+    r = _roteiro(palavras=30)
+    r["titulo"] = "x"
     with pytest.raises(Exception):
         longo.aprovar(r)
 
@@ -232,7 +227,7 @@ def test_montagem_longa_usa_ganho_por_faixa(tmp_path, monkeypatch):
     monkeypatch.setattr(longo.midia, "_musica",
                         lambda pasta, trilha, teto=180: tmp_path / "m.mp3")
     monkeypatch.setattr(longo.midia, "_gain_musica",
-                        lambda arq, alvo_db=-30.0: 1.75)
+                        lambda arq, alvo_db=-30.0, teto=2.0: 1.75)
     monkeypatch.setattr(longo.midia, "duracao", lambda p: 60.0)
     monkeypatch.setattr(longo.midia, "rodar",
                         lambda cmd, *a, **k: comandos.append(cmd))

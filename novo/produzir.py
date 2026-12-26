@@ -81,6 +81,7 @@ class Motor:
     def pesquisar(self, roteiro: dict) -> dict:
         """Só pesquisa: devolve candidatos com licença, sem baixar nada."""
         roteiro = midia.aprovar_roteiro(roteiro)
+        serie = str(roteiro.get("serie") or roteiro.get("tema") or "")
         banidos = fontes.carregar_banidos(self.cfg, self.registro)
         candidatos = fontes.buscar(roteiro, self.registro, banidos, serie=serie)
         return {
