@@ -402,6 +402,37 @@ def gerar(cfg, registro, pedido: dict) -> dict:
     # Deploy no meio da produção derruba a thread do bot; ele reenfileira
     # e o motor receberia o mesmo pedido de novo. O resultado gravado
     # devolve o vídeo que já subiu, sem segunda cópia no canal.
+    publicar = pedido.get("publicar", True) is not False
+    # Estoque pronto (correção do dono em 25/12/2026): às 22h o
+    # vídeo tem que estar PRONTO, não começar a produzir. Pedido com
+    # publicar=false produz e guarda; publicar=true com vídeo
+    # guardado só sobe pro YouTube, sem renderizar de novo.
+    guardado = pasta / "pronto.json"
+    if guardado.exists() and (pasta / "video.mp4").exists():
+        try:
+            salvo = json.loads(guardado.read_text(encoding="utf-8"))
+        except Exception:
+            salvo = {}
+        if salvo.get("pronto"):
+            if not publicar:
+                return salvo
+            descricao = _descricao(roteiro)
+            publicacao = youtube.publicar(
+                pasta / "video.mp4", roteiro["titulo"], descricao,
+                capa=str(pasta / "capa.jpg")
+                if (pasta / "capa.jpg").exists() else None)
+            resultado = {**salvo, "ok": True, "pronto": False,
+                         "youtube": publicacao["url"],
+                         "video_id": publicacao["id"],
+                         "legenda": descricao}
+            (pasta / "resultado.json").write_text(
+                json.dumps(resultado, ensure_ascii=False, indent=1),
+                encoding="utf-8")
+            guardado.unlink(missing_ok=True)
+            registro.gravar("longo", "PUBLICOU",
+                            f"estoque pronto -> {publicacao['url']}",
+                            chave)
+            return resultado
     pronto = pasta / "resultado.json"
     if pronto.exists():
         try:
@@ -463,6 +494,28 @@ def gerar(cfg, registro, pedido: dict) -> dict:
         json.dumps(conferencia, ensure_ascii=False, indent=1),
         encoding="utf-8")
 
+    if not publicar:
+        resultado = {
+            "ok": True, "pronto": True, "formato": "longo",
+            "chave": chave, "titulo": roteiro["titulo"],
+            "tema": roteiro.get("tema") or "",
+            "duracao_s": montagem["duracao_s"],
+            "conferencia": conferencia,
+            "palavras": roteiro.get("palavras"),
+            "cenas": [{"fonte": t.get("fonte"),
+                       "licenca": t.get("licenca"),
+                       "titulo_fonte": t.get("titulo_fonte"),
+                       "duracao_s": t.get("duracao_s")}
+                      for t in tomadas],
+        }
+        (pasta / "pronto.json").write_text(
+            json.dumps(resultado, ensure_ascii=False, indent=1),
+            encoding="utf-8")
+        (pasta / "estado.json").unlink(missing_ok=True)
+        registro.gravar("longo", "ESTOQUE_PRONTO",
+                        f"{montagem['duracao_s']:.0f}s esperando a vaga",
+                        chave)
+        return resultado
     descricao = _descricao(roteiro)
     publicacao = youtube.publicar(
         montagem["arquivo"], roteiro["titulo"], descricao,
