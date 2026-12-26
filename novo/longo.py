@@ -177,9 +177,16 @@ def _cobrir_cena(cfg, registro, cena, indice, preciso: float,
                     {"inicio_s": max(0.0, dur * f - JANELA_SPOT_S / 2),
                      "fim_s": min(dur, dur * f + JANELA_SPOT_S / 2)}
                     for f in (0.15, 0.5, 0.85)]
-            selecao = midia.selecionar(
-                filme, segundos=preciso + 8, roteiro=mini_c,
-                teto=cfg.teto_render)
+            try:
+                selecao = midia.selecionar(
+                    filme, segundos=preciso + 8, roteiro=mini_c,
+                    teto=cfg.teto_render)
+            except Exception:
+                # Fonte curta demais pra cena inteira: pega o que der
+                # (metade) e repete o trecho — cena nunca fica vazia.
+                selecao = midia.selecionar(
+                    filme, segundos=max(12.0, preciso / 2),
+                    roteiro=mini_c, teto=cfg.teto_render)
             partes = []
             for j, trecho in enumerate(selecao.get("trechos") or []):
                 partes.append(clipes.cortar_janela(
@@ -190,8 +197,9 @@ def _cobrir_cena(cfg, registro, cena, indice, preciso: float,
                 pasta / f"{nome}-junto.mp4", teto=cfg.teto_render)
             final = pasta / f"{nome}.mp4"
             midia.rodar(
-                ["ffmpeg", "-y", "-v", "error", "-i", str(junto),
-                 "-t", f"{preciso:.2f}", "-c", "copy", str(final)],
+                ["ffmpeg", "-y", "-v", "error", "-stream_loop", "-1",
+                 "-i", str(junto), "-t", f"{preciso:.2f}",
+                 "-c", "copy", str(final)],
                 cfg.teto_render, f"{nome}-trim")
             return {
                 "video": str(final),
