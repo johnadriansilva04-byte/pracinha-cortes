@@ -252,6 +252,8 @@ class Motor:
             "trechos": pedacos,
             "aprovado": True,
         }
+        corte = midia.acoplar_imagens(corte, roteiro, voz, pasta,
+                                      cfg=self.cfg)
         legenda = midia.legenda(
             roteiro, voz, nome or serie or "PRACINHA", pasta / "legenda.ass"
         )
@@ -344,6 +346,10 @@ class Motor:
             raise RuntimeError(
                 f"{serie}: nenhuma fonte livre do tema com trecho aprovado")
         voz = midia.narrar(roteiro, pasta / "voz.wav", self.cfg.piper_model)
+        # Imagem do motor na palavra: cada cena ilustra a frase que
+        # fala daquele assunto, intercalada com o filme (26/12/2026).
+        corte = midia.acoplar_imagens(corte, roteiro, voz, pasta,
+                                      cfg=self.cfg)
         leg = midia.legenda(roteiro, voz, vaga["nome"], pasta / "legenda.ass")
         montagem = midia.montar(corte, voz, leg, pasta / "video.mp4", pasta,
                                 teto=self.cfg.teto_render, serie=serie)
@@ -376,4 +382,5 @@ class Motor:
             "filme": filme["identificador"],
             "licenca_filme": filme["licenca"],
             "conferencia": conferencia,
+            "imagens": corte.get("imagens") or [],
         }

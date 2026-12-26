@@ -824,6 +824,167 @@ def _eventos_reel(voz, gancho: float, total: float) -> list:
     return eventos
 
 
+# --- imagem do motor acoplada na palavra (ordem do dono 26/12/2026) ---
+# O roteiro já trazia `cenas` com a descrição de cada imagem, mas a
+# produção do curto nunca chamava o motor de imagem: era só filme
+# cortado, e quando a fala dizia "copo de cabeça pra baixo" não entrava
+# imagem nenhuma ilustrando. Agora cada cena casa com a frase que fala
+# daquele assunto e a imagem entra na janela daquela frase, intercalada
+# com o filme atual em movimento (abertura e fecho seguem filme).
+_GENERICAS = {
+    "imagem", "grande", "pessoa", "frente", "corpo", "inteiro", "inteira",
+    "visivel", "maos", "mao", "cortada", "cortado", "rosto", "olhando",
+    "segurando", "sem", "com", "para", "pelo", "pela", "sobre", "dentro",
+    "cena", "quadro", "foto", "video", "mostrando", "aparece",
+}
+
+
+def _palavras_chave(texto):
+    import unicodedata
+    limpo = unicodedata.normalize("NFKD", str(texto or "").lower())
+    limpo = "".join(c for c in limpo if not unicodedata.combining(c))
+    return {p[:6] for p in re.findall(r"[a-z]{3,}", limpo)
+            if p not in _GENERICAS}
+
+
+def trechos_imagem(roteiro, voz):
+    """Casa cada cena do roteiro com a frase que fala daquele assunto.
+
+    Devolve [{inicio, fim, descricao, frase, pontos}] ordenado no
+    tempo: a imagem entra quando a palavra é falada, não em sorteio.
+    Abertura (2,2s) e fecho do CTA ficam filme em movimento, e imagem
+    nunca passa de 45% do episódio (só-foto não passa na conferência).
+    """
+    cenas = [c for c in (roteiro.get("cenas") or [])
+             if isinstance(c, dict) and str(c.get("descricao") or "").strip()]
+    if not cenas:
+        return []
+    frases = _frases(str(roteiro.get("roteiro") or ""))
+    tempos = voz.get("frases_tempo") or []
+    total = float(voz.get("duracao_s") or 0) + 0.8
+    if not frases or total <= 0:
+        return []
+    if len(tempos) != len(frases):
+        # Sem âncora 1:1, janela proporcional ao tamanho da frase.
+        pesos = [max(len(f.split()), 1) for f in frases]
+        soma = sum(pesos)
+        tempos, t = [], 0.0
+        for peso in pesos:
+            tempos.append({"inicio": t, "fim": t + total * peso / soma})
+            t += total * peso / soma
+    chaves_frase = [_palavras_chave(f) for f in frases]
+    pares = []
+    for ci, cena in enumerate(cenas):
+        chaves = _palavras_chave(cena["descricao"])
+        for fi in range(len(frases)):
+            pares.append((len(chaves & chaves_frase[fi]), ci, fi))
+    pares.sort(key=lambda p: (-p[0], p[1], p[2]))
+    cena_usada, frase_usada, escolhidos = set(), set(), []
+    for pontos, ci, fi in pares:
+        if ci in cena_usada or fi in frase_usada:
+            continue
+        cena_usada.add(ci)
+        frase_usada.add(fi)
+        inicio = max(float(tempos[fi]["inicio"]) + 0.1, 2.2)
+        fim = min(float(tempos[fi]["fim"]), inicio + 4.0, total - 2.0)
+        if fim - inicio < 1.8:
+            continue
+        escolhidos.append({
+            "inicio": round(inicio, 2), "fim": round(fim, 2),
+            "descricao": str(cenas[ci]["descricao"]).strip(),
+            "prompt": str(cenas[ci].get("prompt") or "").strip(),
+            "frase": frases[fi], "pontos": pontos})
+    escolhidos.sort(key=lambda e: e["inicio"])
+    # Sem sobreposição e teto de 45%: cai a de menor casamento.
+    limpos, ultimo_fim = [], 0.0
+    for e in escolhidos:
+        if e["inicio"] >= ultimo_fim:
+            limpos.append(e)
+            ultimo_fim = e["fim"]
+    while limpos and sum(e["fim"] - e["inicio"] for e in limpos) > total * 0.45:
+        limpos.remove(min(limpos, key=lambda e: e["pontos"]))
+    return limpos
+
+
+def acoplar_imagens(corte, roteiro, voz, pasta: Path, cfg=None,
+                    gerar=None, teto=600):
+    """Intercala imagem gerada por trecho com o filme, na palavra.
+
+    Imagem que falha não derruba o episódio nem vira foto inventada:
+    aquele trecho segue filme e o motivo fica registrado no retorno.
+    """
+    trechos = trechos_imagem(roteiro, voz)
+    if not trechos:
+        return {**corte, "imagens": [], "imagens_falhas": []}
+    if gerar is None:
+        from . import imagens as imagens_mod
+        gerar = lambda trecho: imagens_mod.gerar(  # noqa: E731
+            trecho.get("prompt") or trecho["descricao"], cfg,
+            assunto="" if trecho.get("prompt") else str(roteiro.get("tema") or ""),
+            subir=False,
+            seed=int(hashlib.sha256(
+                (trecho.get("prompt") or trecho["descricao"]).encode()
+            ).hexdigest()[:8], 16))
+    total = float(voz["duracao_s"]) + 0.8
+    prontos, falhas = [], []
+    for i, trecho in enumerate(trechos):
+        try:
+            img = gerar(trecho)
+            prontos.append({**trecho, "arquivo": img["arquivo"]})
+        except Exception as exc:
+            falhas.append(f"{trecho['descricao'][:60]}: {exc}")
+    if not prontos:
+        return {**corte, "imagens": [], "imagens_falhas": falhas}
+    # Linha do tempo: filme fora das janelas, imagem (com zoom, nunca
+    # parada) dentro da janela da frase que ela ilustra.
+    segmentos, cursor = [], 0.0
+    for trecho in prontos:
+        if trecho["inicio"] > cursor:
+            segmentos.append(("filme", cursor, trecho["inicio"], None))
+        segmentos.append(("imagem", trecho["inicio"], trecho["fim"],
+                          trecho["arquivo"]))
+        cursor = trecho["fim"]
+    if cursor < total:
+        segmentos.append(("filme", cursor, total, None))
+    entradas, filtros = ["-i", corte["arquivo"]], []
+    for trecho in prontos:
+        entradas += ["-loop", "1", "-i", trecho["arquivo"]]
+    indice_imagem = {id(t): i + 1 for i, t in enumerate(prontos)}
+    for i, (tipo, inicio, fim, arquivo) in enumerate(segmentos):
+        dur = fim - inicio
+        if tipo == "filme":
+            filtros.append(
+                f"[0:v]trim={inicio:.2f}:{fim:.2f},setpts=PTS-STARTPTS,"
+                f"scale=720:1280,fps=30,setsar=1[s{i}]")
+        else:
+            entrada = indice_imagem[id(next(
+                t for t in prontos if t["arquivo"] == arquivo
+                and abs(t["inicio"] - inicio) < 0.01))]
+            # Zoom leve igual ao gancho (scale eval=frame): zoompan em
+            # 1440x2560 travava o render por minutos no hardware fraco.
+            filtros.append(
+                f"[{entrada}:v]trim=0:{dur:.2f},setpts=PTS-STARTPTS,"
+                f"scale=720:1280:force_original_aspect_ratio=increase,"
+                f"crop=720:1280,"
+                f"scale=w='2*trunc(iw*(1+0.10*min(t/{dur:.2f},1))/2)'"
+                f":h='2*trunc(ih*(1+0.10*min(t/{dur:.2f},1))/2)'"
+                f":eval=frame,crop=720:1280,fps=30,setsar=1[s{i}]")
+    filtros.append("".join(f"[s{i}]" for i in range(len(segmentos)))
+                   + f"concat=n={len(segmentos)}:v=1:a=0[vout]")
+    destino = pasta / "corte-com-imagens.mp4"
+    rodar(["ffmpeg", "-y", "-v", "error"] + entradas +
+          ["-filter_complex", ";".join(filtros), "-map", "[vout]",
+           "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+           "-pix_fmt", "yuv420p", "-threads", "2", str(destino)],
+          teto, "imagens-acopladas")
+    return {**corte, "arquivo": str(destino),
+            "duracao_s": duracao(destino),
+            "imagens": [{k: t[k] for k in
+                         ("inicio", "fim", "descricao", "frase", "pontos")}
+                        for t in prontos],
+            "imagens_falhas": falhas}
+
+
 def montar(corte, voz, leg, destino: Path, pasta: Path, teto=300, serie=""):
     for nome, parte in (("corte", corte), ("voz", voz), ("legenda", leg)):
         if not parte.get("aprovado"):

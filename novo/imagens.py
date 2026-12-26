@@ -29,6 +29,7 @@ MIN_BYTES = 10_000
 ESTILO = ("fotografia documental realista, luz natural, assunto único e "
           "nítido no quadro, sem texto, sem letras, sem números, sem "
           "fórmula, sem equação, sem gráfico, sem tabela, sem diagrama, "
+          "pessoa vestida com roupa comum, sem nudez, "
           "sem tela de computador, sem marca d'água, sem moldura")
 
 
@@ -94,7 +95,7 @@ def _subir(cfg, arquivo: Path, nome: str, tipo: str) -> str:
 
 def gerar(prompt: str, cfg, largura: int = 1080, altura: int = 1920,
           seed: int | None = None, modelo: str = "flux",
-          assunto: str = "", cena: str = "") -> dict:
+          assunto: str = "", cena: str = "", subir: bool = True) -> dict:
     """Gera uma imagem única e devolve o caminho do arquivo.
 
     seed aleatória por padrão: duas chamadas com o mesmo prompt
@@ -117,9 +118,21 @@ def gerar(prompt: str, cfg, largura: int = 1080, altura: int = 1920,
     marca = hashlib.sha256(f"{prompt}:{seed}".encode()).hexdigest()[:16]
     destino = pasta / f"{marca}.jpg"
     if not destino.exists():
-        disco.baixar(url, destino, timeout=TETO_SEG, teto=8 * 1024**2,
-                     cabecalhos={"User-Agent": "PracinhaNovo/1.0",
-                                 "Accept": "image/*"}, cache=True)
+        # Limite gratuito: 1 imagem a cada 45s por rede (402/429).
+        # Episódio pede 3-4 imagens seguidas: esperar e retentar é o
+        # desenho, desistir deixava o vídeo só com filme (26/12/2026).
+        for tentativa in range(6):
+            try:
+                disco.baixar(url, destino, timeout=TETO_SEG,
+                             teto=8 * 1024**2,
+                             cabecalhos={"User-Agent": "PracinhaNovo/1.0",
+                                         "Accept": "image/*"}, cache=True)
+                break
+            except Exception as exc:
+                if tentativa == 5 or not any(
+                        s in str(exc) for s in ("402", "429", "503")):
+                    raise
+                time.sleep(50)
     dados = destino.read_bytes()
     if not _parece_imagem(dados):
         destino.unlink(missing_ok=True)
@@ -128,7 +141,7 @@ def gerar(prompt: str, cfg, largura: int = 1080, altura: int = 1920,
             "a API pode ter recusado o prompt ou estar fora")
     tipo = _tipo(dados)
     nome = f"imagem-{marca}.{tipo.rsplit('/', 1)[-1]}"
-    url = _subir(cfg, destino, nome, tipo)
+    url = _subir(cfg, destino, nome, tipo) if subir else ""  # uso interno nao precisa de URL/cofre
     return {
         "arquivo": str(destino),
         "url": url,
