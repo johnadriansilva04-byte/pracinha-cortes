@@ -6,6 +6,7 @@ a voz original fica baixa e entra a narração nova por cima.
 
 import json
 import os
+import re
 import asyncio
 import re
 import subprocess
@@ -22,8 +23,23 @@ import voz_local
 # local, sem pitch forcado. Edge/Piper sao so reserva, tambem limpos:
 # nada de pitch nem acelerar pra caber.
 VOZ_PADRAO = "pt-BR-AntonioNeural"
-VOZ_RITMO = os.environ.get("VOZ_RATE") or "+0%"
-VOZ_TOM = os.environ.get("VOZ_PITCH") or "+0Hz"
+def _param_edge(valor, padrao, sufixo):
+    """edge-tts exige %+%$ (rate) e %+Hz$ (pitch).
+    Valor do ambiente fora do formato (ex.: "1.06", "6", espaço)
+    derrubava a voz reserva com ValueError (longo, 25/12/2026):
+    normaliza número puro e cai pro padrão se não der."""
+    v = str(valor or "").strip()
+    if re.fullmatch(r"[+-]\d+" + sufixo, v):
+        return v
+    m = re.fullmatch(r"([+-]?\d+)(?:\.0+)?" + sufixo + r"?", v)
+    if m:
+        n = int(m.group(1))
+        return f"{n:+d}{sufixo}"
+    return padrao
+
+
+VOZ_RITMO = _param_edge(os.environ.get("VOZ_RATE"), "+0%", "%")
+VOZ_TOM = _param_edge(os.environ.get("VOZ_PITCH"), "+0Hz", "Hz")
 VOLUME_ORIGINAL = 0.22
 
 

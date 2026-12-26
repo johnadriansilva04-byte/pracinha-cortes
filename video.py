@@ -137,6 +137,20 @@ def montar_replica(dados: dict, destino: Path, voz: bool = True, estilo: int = 0
     return _gravar_cenas(cenas, destino, voz, estilo, series.bordao("replica"), "replica")
 
 
+def _param_edge(valor, padrao, sufixo):
+    """edge-tts exige %+%$ / %+Hz$; ambiente fora do
+    formato derrubava a voz reserva (25/12/2026). Normaliza ou
+    cai pro padrão."""
+    import re
+    v = str(valor or "").strip()
+    if re.fullmatch(r"[+-]\d+" + sufixo, v):
+        return v
+    m = re.fullmatch(r"([+-]?\d+)(?:\.0+)?" + sufixo + r"?", v)
+    if m:
+        return f"{int(m.group(1)):+d}{sufixo}"
+    return padrao
+
+
 async def _voz(texto: str, destino: Path) -> bool:
     try:
         import edge_tts
@@ -147,8 +161,8 @@ async def _voz(texto: str, destino: Path) -> bool:
             edge_tts.Communicate(
                 texto,
                 VOZ,
-                rate=os.environ.get("VOZ_RATE") or "+8%",
-                pitch=os.environ.get("VOZ_PITCH") or "-4Hz",
+                rate=_param_edge(os.environ.get("VOZ_RATE"), "+8%", "%"),
+                pitch=_param_edge(os.environ.get("VOZ_PITCH"), "-4Hz", "Hz"),
             ).save(str(destino)),
             timeout=TETO_VOZ_SEG,
         )
