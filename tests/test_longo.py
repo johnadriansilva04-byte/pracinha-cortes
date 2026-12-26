@@ -146,3 +146,45 @@ def test_montagem_de_verdade_gera_um_video_com_uma_trilha(tmp_path):
     video = [s for s in streams if s["codec_type"] == "video"][0]
     assert (video["width"], video["height"]) == (1280, 720)
     assert sum(1 for s in streams if s["codec_type"] == "audio") == 1
+
+
+def test_cena_soma_fontes_ate_cobrir(tmp_path, monkeypatch):
+    """Henrietta Lacks 26/12: nenhuma fonte cobria 40s sozinha e a
+    história morreu. Cena tem que somar trechos até cobrir."""
+    from pathlib import Path
+
+    class Cfg:
+        teto_render = 60
+
+    class Registro:
+        def gravar(self, *a):
+            pass
+
+    candidatos = [{"identifier": f"fonte-{i}", "duracao_s": 30}
+                  for i in range(4)]
+    monkeypatch.setattr(longo.fontes, "buscar",
+                        lambda *a, **k: candidatos)
+    monkeypatch.setattr(
+        longo.fontes, "baixar",
+        lambda c, pasta, registro, roteiro=None: {
+            "identificador": c["identifier"], "duracao_s": 30,
+            "titulo": c["identifier"], "licenca": "CC", "url_item": ""})
+
+    def selecionar(filme, segundos, roteiro=None, teto=60):
+        if segundos > 16:
+            raise RuntimeError("faltou trecho bom")
+        return {"trechos": [{"inicio_s": 0, "duracao_s": segundos}]}
+
+    monkeypatch.setattr(longo.midia, "selecionar", selecionar)
+    monkeypatch.setattr(longo.clipes, "cortar_janela",
+                        lambda filme, ini, dur, destino, teto=60:
+                        str(destino))
+    monkeypatch.setattr(longo.clipes, "juntar",
+                        lambda partes, destino, teto=60: destino)
+    monkeypatch.setattr(longo.midia, "rodar", lambda *a, **k: None)
+    monkeypatch.setattr(longo.midia, "duracao", lambda p: 40.0)
+    cena = {"fala": "x", "busca": ["laboratorio celulas"]}
+    r = longo._cobrir_cena(Cfg(), Registro(), cena, 0, 40.0,
+                           tmp_path, set(), 6)
+    assert r["duracao_s"] == 40.0
+    assert r["fontes_somadas"] >= 3

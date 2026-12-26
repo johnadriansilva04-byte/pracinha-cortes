@@ -18,7 +18,7 @@ DUR_MIN_S, DUR_MAX_S = 170.0, 315.0   # folga em volta dos 3-5 min (ordem do don
 MIN_CENAS, MAX_CENAS = 6, 7   # ordem do dono: 6-7 cenas
 MAX_PALAVRAS = 950                     # ~5 min de fala
 MIN_PALAVRAS = 550                     # ~3 min de fala
-FONTES_POR_CENA = 4                    # candidatos tentados antes de desistir
+FONTES_POR_CENA = 8                    # candidatos somados até cobrir a cena
 FONTE_MAX_S = 360.0                    # fonte ideal: clipe de até ~6 min
 PAUSA_CENA_S = 0.8                     # respiro entre cenas na voz total
 JANELA_ANALISE_S = 420.0               # filme acima disso: analisa por pontos
@@ -135,22 +135,21 @@ def _mini_roteiro(cena: dict, cenas: int) -> dict:
 
 def _cobrir_cena(cfg, registro, cena, indice, preciso: float,
                  pasta: Path, banidos, total_cenas: int) -> dict:
-    """Acha fonte e trecho que cubram a narração da cena.
+    """Monta a cena somando trechos de fontes do tema até cobrir.
 
-    Cada cena pede ~preciso segundos de vídeo; o roteiro de fonte
-    divide em tomadas de ~15s (visual variado dentro da cena). Até
-    FONTES_POR_CENA candidatos tentados; todos falhando, erro alto
-    com o motivo de cada um — nunca cena vazia em silêncio.
+    Conserto 26/12/2026 (Henrietta Lacks, cena 1/6, 40s): antes cada
+    candidato tinha que cobrir a cena INTEIRA sozinho; nenhum
+    cobrindo, erro definitivo depois de 5 tentativas. Agora fonte
+    curta entra com o que tem e a próxima completa — cena longa é
+    sequência de trechos em movimento, nunca foto parada sozinha.
+    Se uma fonte não rende o alvo inteiro, tenta menor (mínimo
+    ~6s) antes de pular pra próxima.
     """
     nome = f"cena-{indice + 1:02d}"
-    tomadas = max(2, min(5, round(preciso / 15)))
-    mini = _mini_roteiro(cena, tomadas)
-    tentativas = []
+    mini = _mini_roteiro(cena, max(2, min(5, round(preciso / 15))))
+    tentativas, partes, fontes_usadas = [], [], []
+    coberto = 0.0
     candidatos = fontes.buscar(mini, registro, banidos)
-    # Fonte ideal é vídeo curto (clipe de ~2 min): baixar o filme
-    # inteiro de 20-90 min pra usar 40s é o que trava a produção.
-    # Sem duração conhecida (archive.org) ou fora da faixa, vai pro
-    # fim da fila — só entra se nenhum curto servir.
     precisa = preciso + 8
     curtos, demais = [], []
     for c in candidatos:
@@ -160,16 +159,14 @@ def _cobrir_cena(cfg, registro, cena, indice, preciso: float,
         else:
             demais.append(c)
     for candidato in (curtos + demais)[:FONTES_POR_CENA]:
+        if coberto >= preciso:
+            break
         ident = str(candidato.get("identifier") or "?")
         try:
             filme = fontes.baixar(
                 candidato,
                 pasta / "fontes" / re.sub(r"[^A-Za-z0-9._-]+", "-", ident)[:80],
                 registro, roteiro=mini)
-            # filme de 15-60 min não cabe na análise inteira (o ffmpeg
-            # decodifica tudo e estoura o teto): avalia ~1min30 em três
-            # pontos — começo, meio e fim — e monta a cena com o melhor
-            # de cada região, como quem folheia o filme inteiro.
             dur = float(filme.get("duracao_s") or 0)
             mini_c = dict(mini)
             if dur > JANELA_ANALISE_S:
@@ -177,45 +174,67 @@ def _cobrir_cena(cfg, registro, cena, indice, preciso: float,
                     {"inicio_s": max(0.0, dur * f - JANELA_SPOT_S / 2),
                      "fim_s": min(dur, dur * f + JANELA_SPOT_S / 2)}
                     for f in (0.15, 0.5, 0.85)]
-            try:
-                selecao = midia.selecionar(
-                    filme, segundos=preciso + 8, roteiro=mini_c,
-                    teto=cfg.teto_render)
-            except Exception:
-                # Fonte curta demais pra cena inteira: pega o que der
-                # (metade) e repete o trecho — cena nunca fica vazia.
-                selecao = midia.selecionar(
-                    filme, segundos=max(12.0, preciso / 2),
-                    roteiro=mini_c, teto=cfg.teto_render)
-            partes = []
-            for j, trecho in enumerate(selecao.get("trechos") or []):
+            falta = preciso - coberto
+            alvo = falta + 8
+            if dur:
+                alvo = min(alvo, max(6.0, dur * 0.9))
+            selecao, ultimo_erro = None, None
+            while alvo >= 6:
+                try:
+                    mini_alvo = _mini_roteiro(
+                        cena, max(1, min(5, round(alvo / 15))))
+                    mini_alvo.update({k: mini_c[k] for k in ("trechos",)
+                                      if k in mini_c})
+                    selecao = midia.selecionar(
+                        filme, segundos=alvo, roteiro=mini_alvo,
+                        teto=cfg.teto_render)
+                    break
+                except Exception as exc:
+                    ultimo_erro = exc
+                    alvo *= 0.7
+            if selecao is None:
+                raise RuntimeError(str(ultimo_erro))
+            for trecho in selecao.get("trechos") or []:
+                if coberto >= preciso + 4:
+                    break
                 partes.append(clipes.cortar_janela(
                     filme, trecho["inicio_s"], trecho["duracao_s"],
-                    pasta / f"{nome}-shot{j}.mp4", teto=cfg.teto_render))
-            junto = clipes.juntar(
-                [{"arquivo": p} for p in partes],
-                pasta / f"{nome}-junto.mp4", teto=cfg.teto_render)
-            final = pasta / f"{nome}.mp4"
-            midia.rodar(
-                ["ffmpeg", "-y", "-v", "error", "-stream_loop", "-1",
-                 "-i", str(junto), "-t", f"{preciso:.2f}",
-                 "-c", "copy", str(final)],
-                cfg.teto_render, f"{nome}-trim")
-            return {
-                "video": str(final),
-                "duracao_s": midia.duracao(final),
-                "fonte": filme.get("identificador") or ident,
-                "titulo_fonte": filme.get("titulo") or "",
-                "licenca": filme.get("licenca") or "",
-                "url_fonte": filme.get("url_item") or "",
-            }
+                    pasta / f"{nome}-shot{len(partes)}.mp4",
+                    teto=cfg.teto_render))
+                coberto += float(trecho["duracao_s"])
+            fontes_usadas.append(filme)
+            registro.gravar(
+                "longo", "FONTE_SOMOU",
+                f"cena {indice + 1}: {ident} somou, "
+                f"{coberto:.0f}/{preciso:.0f}s", ident)
         except Exception as exc:
             tentativas.append(f"{ident}: {exc}")
             registro.gravar("longo", "PULOU_FONTE",
                             f"cena {indice + 1}: {exc}", ident)
-    raise RuntimeError(
-        f"cena {indice + 1}/{total_cenas}: nenhuma fonte cobriu "
-        f"{preciso:.0f}s — " + "; ".join(tentativas[:3]))
+    if coberto < preciso - 2.0 or not partes:
+        raise RuntimeError(
+            f"cena {indice + 1}/{total_cenas}: fontes somaram "
+            f"{coberto:.0f}s de {preciso:.0f}s — "
+            + "; ".join(tentativas[:3]))
+    junto = clipes.juntar(
+        [{"arquivo": p} for p in partes],
+        pasta / f"{nome}-junto.mp4", teto=cfg.teto_render)
+    final = pasta / f"{nome}.mp4"
+    midia.rodar(
+        ["ffmpeg", "-y", "-v", "error", "-i", str(junto),
+         "-t", f"{min(preciso, coberto):.2f}", "-c", "copy", str(final)],
+        cfg.teto_render, f"{nome}-trim")
+    primeira = fontes_usadas[0] if fontes_usadas else {}
+    return {
+        "video": str(final),
+        "duracao_s": midia.duracao(final),
+        "fonte": "+".join(str(f.get("identificador") or "?")
+                          for f in fontes_usadas),
+        "titulo_fonte": primeira.get("titulo") or "",
+        "licenca": primeira.get("licenca") or "",
+        "url_fonte": primeira.get("url_item") or "",
+        "fontes_somadas": len(fontes_usadas),
+    }
 
 
 def _voz_total(tomadas, pasta: Path, teto: int = 900) -> Path:
