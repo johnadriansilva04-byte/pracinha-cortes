@@ -853,10 +853,10 @@ def montar(corte, voz, leg, destino: Path, pasta: Path, teto=300, serie=""):
         # entre 2 e 8 kHz. Afftdn e o lowpass tiram o chiado e deixam a
         # faixa só como cama, sem competir com a voz.
         "[2:a]aloop=loop=-1:size=2e9,atrim=0:{t},volume={musica_gain:.3f},"
-        "afftdn=nr=14:nf=-42,highpass=f=70,lowpass=f=5200,afade=t=in:d=0.8[mus];"
+        "afftdn=nr=12:nf=-40,highpass=f=70,lowpass=f=6500,afade=t=in:d=0.8[mus];"
         # Ducking suave (ratio 3): ratio 5 com threshold baixo enterrava a
         # música a -40dB e reprovava a conferência.
-        "[mus][vozsc]sidechaincompress=threshold=0.06:ratio=3:attack=15:release=350[musd];"
+        "[mus][vozsc]sidechaincompress=threshold=0.09:ratio=2:attack=15:release=350[musd];"
         # A subida do CTA vem DEPOIS do compressor: subir o volume antes
         # dele não muda nada, o compressor come a diferença.
         "[musd]volume='1+{salto}*min(max((t-{cta})/0.6\\,0)\\,1)':eval=frame,"
@@ -952,11 +952,11 @@ def _gain_musica(arquivo) -> float:
         return 0.55
     if media <= -60:
         return 0.55
-    ganho = 10 ** ((-30.0 - media) / 20.0)
+    ganho = 10 ** ((-26.0 - media) / 20.0)
     # Teto 4.0 e não 1.0: o caso que reprovava era justamente a faixa
     # QUIETA, que precisa de ganho acima de 1. Travar em 1 deixava a
     # música enterrada e o stem abaixo de -40 dB de novo.
-    return min(max(ganho, 0.12), 2.0)
+    return min(max(ganho, 0.2), 2.5)
 
 
 def _media_db(arquivo):

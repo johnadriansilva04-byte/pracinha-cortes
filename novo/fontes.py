@@ -186,7 +186,7 @@ def _candidatos_pexels(termo, roteiro, registro, banidos_ids, saida):
     except Exception as exc:
         registro.gravar("fontes", "ERRO", f"pexels '{termo}': {exc}")
         return
-    for video in dados.get("data") or []:
+    for video in dados.get("videos") or []:
         ident = f"pexels:{video.get('id')}"
         texto = (ident + " " + str(video.get("url") or "") + " "
                  + " ".join(video.get("tags") or [])).lower()
@@ -196,6 +196,8 @@ def _candidatos_pexels(termo, roteiro, registro, banidos_ids, saida):
         if not _tema_confere(roteiro, texto):
             continue
         pontos = sum(5 for t in roteiro["termos"] if t in texto)
+        if any(palavra in texto for palavra in termo.lower().split() if len(palavra) > 3):
+            pontos = max(pontos, 5)
         if pontos <= 0:
             continue
         duracao = float(video.get("duration") or 0)
@@ -243,6 +245,8 @@ def _candidatos_pixabay(termo, roteiro, registro, banidos_ids, saida):
         if not _tema_confere(roteiro, texto):
             continue
         pontos = sum(5 for t in roteiro["termos"] if t in texto)
+        if any(palavra in texto for palavra in termo.lower().split() if len(palavra) > 3):
+            pontos = max(pontos, 5)
         if pontos <= 0:
             continue
         duracao = float(video.get("duration") or 0)

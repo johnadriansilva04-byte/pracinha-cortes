@@ -7,6 +7,7 @@ pedido (ou o `padrao` que o módulo já tinha em memória).
 
 import json
 import os
+import time
 import uuid
 
 import httpx
@@ -18,7 +19,7 @@ def chave() -> tuple[str, str]:
     return url, (os.environ.get("SUPABASE_KEY") or "").strip()
 
 
-def ler(cofre: str, objeto: str, tipo: type = dict, padrao=None, timeout: float = 15):
+def ler(cofre: str, objeto: str, tipo: type = dict, padrao=None, timeout: float = 30):
     """O JSON do objeto, ou `padrao` quando a nuvem não responde."""
     vazio = padrao if padrao is not None else tipo()
     url, chave_ = chave()
@@ -43,7 +44,7 @@ def ler(cofre: str, objeto: str, tipo: type = dict, padrao=None, timeout: float 
     return vazio
 
 
-def gravar(cofre: str, objeto: str, dados, timeout: float = 15) -> bool:
+def gravar(cofre: str, objeto: str, dados, timeout: float = 30) -> bool:
     """Sobe o JSON. `True` quando a nuvem aceitou; sem nuvem, `False`."""
     url, chave_ = chave()
     if not (url and chave_):
