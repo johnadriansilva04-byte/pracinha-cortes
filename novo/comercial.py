@@ -1,7 +1,8 @@
 """Comercial de produto: fotos da vitrine viram vídeo narrado.
 
-Formato dos achadinhos: as fotos do produto em movimento (zoom
-alternado), a narração por cima, preço/oferta na tela e CTA no fim.
+Formato dos achadinhos: as fotos do produto inteiras, centradas,
+com deslize suave (sem zoom cortando borda), a narração por cima,
+preço/oferta na tela e CTA no fim.
 O bot escolhe o produto na vitrine e manda tudo pronto; o Muse pode
 mandar a narração escrita por ele — aqui é só executar.
 """
@@ -11,11 +12,12 @@ import re
 import urllib.request
 from pathlib import Path
 
-from . import midia
+from . import clipes, midia
 
 MAX_IMAGENS = 6
 DUR_MINIMA_CENA = 2.2
-ZOOM = 0.14
+# Sem zoom: foto do produto INTEIRA (o zoom de 14% sobre crop
+# cortava o produto — reclamação do dono 27/12).
 
 
 def _pedido_invalido(codigo, erro, campo, acao, detalhes=None):
@@ -78,19 +80,20 @@ def _baixar_imagens(urls, pasta: Path, registro) -> list[Path]:
 
 def _clip_imagem(origem: Path, destino: Path, segundos: float,
                  zoom_out: bool, teto: int) -> None:
-    """Ken Burns simples: entra ou sai do detalhe em 9:16."""
+    """Foto do produto INTEIRA e centrada em 9:16, deslize suave.
+
+    zoom_out fica só por compatibilidade da chamada: não há mais
+    zoom — era ele (14% sobre crop de cobertura) que cortava as
+    bordas do produto (reclamação do dono 27/12).
+    """
     t = f"{segundos:.3f}"
-    expr = (f"(1+{ZOOM}*(1-min(t/{t}\\,1)))" if zoom_out
-            else f"(1+{ZOOM}*min(t/{t}\\,1))")
-    filtro = (
-        "scale=1440:2560:force_original_aspect_ratio=increase:"
-        "flags=lanczos,crop=1440:2560,format=yuv420p,setsar=1,fps=30,"
-        f"scale=w='2*trunc(iw*{expr}/2)':"
-        f"h='2*trunc(ih*{expr}/2)':eval=frame,"
-        "crop=720:1280,setsar=1")
+    filtro = ("[0:v]fps=30,format=yuv420p[pin];"
+              + clipes.filtro_enquadrar("pin", "vout", prefixo="p",
+                                        movimento=True))
     midia.rodar(
         ["ffmpeg", "-y", "-v", "error", "-loop", "1", "-t", t,
-         "-i", str(origem), "-vf", filtro,
+         "-i", str(origem), "-filter_complex", filtro,
+         "-map", "[vout]",
          "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
          "-an", "-t", t, str(destino)],
         teto, "clip-imagem")

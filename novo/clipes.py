@@ -14,6 +14,36 @@ LARGURA, ALTURA, FPS = 720, 1280, 30
 TAMANHO_PADRAO = 4.0
 MAXIMO_PADRAO = 12
 
+def filtro_enquadrar(entrada: str, saida: str, largura: int = LARGURA,
+                     altura: int = ALTURA, prefixo: str = "eq",
+                     movimento: bool = False) -> str:
+    """Enquadra sem cortar: imagem/filme INTEIRO visível, centrado.
+
+    Reclamação do dono (27/12): vídeo saía muito em cima, cortando as
+    bordas, com zoom e a foto toda cortada. Era o scale increase+crop
+    (cobertura): foto quadrada/deitada perdia as laterais e o zoom por
+    cima cortava o resto. Agora o assunto entra inteiro (scale
+    decrease) sobre fundo desfocado da própria imagem — nada some.
+    `movimento` (foto parada): deslize suave de poucos px dentro da
+    margem, sem zoom e sem encostar na borda.
+    """
+    margem = 0.96 if movimento else 1.0
+    fl, fa = int(largura * margem) // 2 * 2, int(altura * margem) // 2 * 2
+    bl, ba = max(90, largura // 4), max(90, altura // 4)
+    if movimento:
+        pos = ("overlay=x='(W-w)/2+8*sin(2*PI*t/6)':"
+               "y='(H-h)/2+10*cos(2*PI*t/7)':eval=frame")
+    else:
+        pos = "overlay=(W-w)/2:(H-h)/2"
+    return (
+        f"[{entrada}]split=2[{prefixo}bg][{prefixo}fg];"
+        f"[{prefixo}bg]scale={bl}:{ba}:force_original_aspect_ratio=increase,"
+        f"crop={bl}:{ba},gblur=sigma=14,eq=brightness=-0.22:saturation=0.65,"
+        f"scale={largura}:{altura}[{prefixo}b];"
+        f"[{prefixo}fg]scale={fl}:{fa}:force_original_aspect_ratio=decrease"
+        f":flags=lanczos[{prefixo}f];"
+        f"[{prefixo}b][{prefixo}f]{pos},setsar=1[{saida}]")
+
 
 def _ffmpeg() -> str:
     return shutil.which("ffmpeg") or "ffmpeg"
@@ -66,12 +96,10 @@ def cortar(
                 [
                     "-ss", f"{inicio + posicao:.2f}", "-t", f"{pedaco:.2f}",
                     "-i", str(arquivo),
-                    "-vf",
-                    (
-                        f"scale={LARGURA}:{ALTURA}:force_original_aspect_ratio=increase,"
-                        f"crop={LARGURA}:{ALTURA},fps={FPS},"
-                        "eq=brightness=0.10:contrast=1.08,setsar=1"
-                    ),
+                    "-filter_complex",
+                    ("[0:v]fps=%d,eq=brightness=0.10:contrast=1.08[cin];"
+                     % FPS) + filtro_enquadrar("cin", "vout", prefixo="c"),
+                    "-map", "[vout]",
                     "-an", "-c:v", "libx264", "-preset", "veryfast",
                     "-crf", "20", "-threads", "2", str(destino),
                 ],
@@ -114,12 +142,11 @@ def cortar_janela(filme: dict, inicio_s: float, duracao_s: float,
         [
             "-ss", f"{float(inicio_s):.2f}", "-t", f"{float(duracao_s):.2f}",
             "-i", str(arquivo),
-            "-vf",
-            (
-                f"scale={LARGURA16}:{ALTURA16}:force_original_aspect_ratio=increase,"
-                f"crop={LARGURA16}:{ALTURA16},fps=30,"
-                "eq=brightness=0.06:contrast=1.06,setsar=1"
-            ),
+            "-filter_complex",
+            ("[0:v]fps=30,eq=brightness=0.06:contrast=1.06[jin];"
+             + filtro_enquadrar("jin", "vout", LARGURA16, ALTURA16,
+                                prefixo="j")),
+            "-map", "[vout]",
             "-an", "-c:v", "libx264", "-preset", "veryfast",
             "-crf", "20", "-threads", "2", str(destino),
         ],

@@ -19,7 +19,7 @@ from pathlib import Path
 
 from . import disco
 
-from . import erros, fala, melhores, sfx
+from . import clipes, erros, fala, melhores, sfx
 
 # Acervo de trilha: som gravado até 1926 é domínio público nos Estados
 # Unidos (Music Modernization Act), então o Great 78 Project do archive.org
@@ -69,8 +69,9 @@ CONSULTA = ("collection:(georgeblood) "
             "AND date:[1900-01-01 TO 1926-12-31]")
 FALA = ("spoken", "speech", "comedy", "sermon", "lecture", "poetry reading")
 
-GANCHO_S = 2.0        # push-in de abertura: prende antes da 1ª frase
-ZOOM_GANCHO = 0.08    # 8% de aproximação no gancho
+GANCHO_S = 2.0        # abertura com cor viva, SEM zoom: o zoom
+# cortava as bordas e o dono reprovou (27/12). Enquadramento
+# inteiro sempre: clipes.filtro_enquadrar.
 SALTO_CTA = 0.8       # +5dB na trilha nos últimos 3s (fecho do CTA)
 
 
@@ -370,8 +371,9 @@ def cortar(filme, destino: Path, segundos=52, teto=300, roteiro=None):
         entradas += ["-ss", str(trecho["inicio_s"]), "-t",
                      str(trecho["duracao_s"]), "-i", filme["arquivo"]]
         filtros.append(
-            f"[{i}:v]crop='min(iw,ih*9/16)':ih,scale=720:1280,fps=30,eq=brightness=0.10:contrast=1.08,"
-            f"setsar=1[v{i}]")
+            f"[{i}:v]fps=30,eq=brightness=0.10:contrast=1.08[cin{i}];"
+            + clipes.filtro_enquadrar(f"cin{i}", f"v{i}",
+                                      prefixo=f"c{i}"))
     filtros.append("".join(f"[v{i}]" for i in range(len(selecao["trechos"])))
                    + f"concat=n={len(selecao['trechos'])}:v=1:a=0[vout]")
     rodar(["ffmpeg", "-y", "-v", "error"] + entradas +
@@ -939,8 +941,7 @@ def _compor_personagem_oficial(arquivo, pasta: Path, indice: int):
     destino = pasta / f"cena-pracinha-{indice}.jpg"
     rodar(["ffmpeg", "-y", "-v", "error", "-i", str(arquivo),
            "-i", str(_MARCA_PRACINHA), "-filter_complex",
-           "[0:v]scale=720:1280:force_original_aspect_ratio=increase,"
-           "crop=720:1280[bg];"
+           clipes.filtro_enquadrar("0:v", "bg", prefixo="pc") + ";"
            "[1:v]scale=700:700,colorkey=0x000000:0.18:0.08[fg];"
            "[bg][fg]overlay=10:250[out]",
            "-map", "[out]", "-frames:v", "1", str(destino)],
@@ -980,8 +981,8 @@ def acoplar_imagens(corte, roteiro, voz, pasta: Path, cfg=None,
             falhas.append(f"{trecho['descricao'][:60]}: {exc}")
     if not prontos:
         return {**corte, "imagens": [], "imagens_falhas": falhas}
-    # Linha do tempo: filme fora das janelas, imagem (com zoom, nunca
-    # parada) dentro da janela da frase que ela ilustra.
+    # Linha do tempo: filme fora das janelas, imagem inteira com
+    # deslize suave (nunca parada, nunca cortada) na janela da frase.
     segmentos, cursor = [], 0.0
     for trecho in prontos:
         if trecho["inicio"] > cursor:
@@ -1005,15 +1006,14 @@ def acoplar_imagens(corte, roteiro, voz, pasta: Path, cfg=None,
             entrada = indice_imagem[id(next(
                 t for t in prontos if t["arquivo"] == arquivo
                 and abs(t["inicio"] - inicio) < 0.01))]
-            # Zoom leve igual ao gancho (scale eval=frame): zoompan em
-            # 1440x2560 travava o render por minutos no hardware fraco.
+            # Imagem INTEIRA centrada, deslize suave sem zoom: o zoom
+            # de 10% sobre crop cortava a foto (reclamação 27/12).
             filtros.append(
                 f"[{entrada}:v]trim=0:{dur:.2f},setpts=PTS-STARTPTS,"
-                f"scale=720:1280:force_original_aspect_ratio=increase,"
-                f"crop=720:1280,"
-                f"scale=w='2*trunc(iw*(1+0.10*min(t/{dur:.2f},1))/2)'"
-                f":h='2*trunc(ih*(1+0.10*min(t/{dur:.2f},1))/2)'"
-                f":eval=frame,crop=720:1280,fps=30,setsar=1[s{i}]")
+                f"fps=30[sin{i}];"
+                + clipes.filtro_enquadrar(f"sin{i}", f"s{i}",
+                                          prefixo=f"s{i}",
+                                          movimento=True))
     filtros.append("".join(f"[s{i}]" for i in range(len(segmentos)))
                    + f"concat=n={len(segmentos)}:v=1:a=0[vout]")
     destino = pasta / "corte-com-imagens.mp4"
@@ -1044,16 +1044,11 @@ def montar(corte, voz, leg, destino: Path, pasta: Path, teto=300, serie=""):
     gancho = min(GANCHO_S, total / 3)
     efeitos = sfx.faixa(_eventos_reel(voz, gancho, total), total,
                         pasta / "efeitos.wav")
-    # Gancho: os 2 primeiros segundos entram com push-in (8%) e cor mais
-    # viva. Sem isso o vídeo abre no plano mais lento do corte e o
-    # espectador rola antes da primeira frase. O zoom é feito no scale
-    # (eval=frame): o crop só aceita x/y variáveis, w/h ele trava no init.
+    # Gancho: os 2 primeiros segundos com cor mais viva, SEM zoom —
+    # o push-in cortava as bordas e o dono reprovou (27/12).
     filtro = (
         f"[0:v]trim=0:{total:.3f},split=2[g][c];"
-        f"[g]trim=0:{gancho:.3f},setpts=PTS-STARTPTS,"
-        f"scale=w='2*trunc(iw*(1+{ZOOM_GANCHO}*min(t/{gancho:.3f},1))/2)'"
-        f":h='2*trunc(ih*(1+{ZOOM_GANCHO}*min(t/{gancho:.3f},1))/2)'"
-        f":eval=frame,crop=720:1280,setsar=1,"
+        f"[g]trim=0:{gancho:.3f},setpts=PTS-STARTPTS,setsar=1,"
         f"eq=saturation=1.12:contrast=1.05[gv];"
         f"[c]trim={gancho:.3f},setpts=PTS-STARTPTS[cv];"
         f"[gv][cv]concat=n=2:v=1:a=0,subtitles={leg['arquivo']}[vout];"

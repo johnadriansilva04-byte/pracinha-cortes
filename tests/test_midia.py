@@ -180,13 +180,13 @@ def _filtro_de_montagem(monkeypatch, tmp_path, serie=""):
     return capturado["cmd"][capturado["cmd"].index("-filter_complex") + 1]
 
 
-def test_gancho_faz_push_in_no_scale_e_nao_no_crop(monkeypatch, tmp_path):
-    # crop trava w/h no init: animar ali não muda nada (medido no ffmpeg).
+def test_gancho_sem_zoom_nao_corta_borda(monkeypatch, tmp_path):
+    # Dono reprovou (27/12): zoom no gancho cortava as bordas.
     filtro = _filtro_de_montagem(monkeypatch, tmp_path)
 
-    assert "eval=frame" in filtro
-    assert f"scale=w='2*trunc(iw*(1+{midia.ZOOM_GANCHO}" in filtro
-    assert "crop=720:1280" in filtro
+    assert "ZOOM" not in filtro
+    assert "crop=720:1280" not in filtro
+    assert "eq=saturation=1.12" in filtro
 
 
 def test_subida_da_trilha_vem_depois_do_compressor(monkeypatch, tmp_path):
