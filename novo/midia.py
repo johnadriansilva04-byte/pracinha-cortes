@@ -906,6 +906,48 @@ def trechos_imagem(roteiro, voz):
     return limpos
 
 
+_MARCA_PRACINHA = (Path(__file__).resolve().parent.parent
+                   / "marca" / "pracinha.svg")
+
+
+def _prompt_cena(trecho):
+    """Prompt da imagem da cena.
+
+    Cena do Pracinha NÃO pede personagem ao gerador: ele inventa
+    bonequinha fora da marca (conferência 27/12). Pede só o cenário
+    vazio; o personagem oficial entra composto por cima depois.
+    """
+    prompt = str(trecho.get("prompt") or trecho["descricao"]).strip()
+    baixo = prompt.lower()
+    if "pracinha" not in baixo and "pracinha" not in trecho["descricao"].lower():
+        return prompt, False
+    acao = prompt.rsplit("no other character,", 1)[-1].strip()
+    if acao == prompt:
+        acao = "working at glowing screens"
+    return (f"empty futuristic control room, {acao}, green falling "
+            "code rain, no character, no person, no girl, no text, "
+            "no letters, no words"), True
+
+
+def _compor_personagem_oficial(arquivo, pasta: Path, indice: int):
+    """Personagem oficial (marca/pracinha.svg) grande sobre a cena.
+
+    Colorkey: o fundo preto do vetor some na cena e ficam os
+    olhos lâmina azuis, o sorriso crescente e a chuva de código —
+    o mesmo personagem da capa/avatar, nunca desenho inventado.
+    """
+    destino = pasta / f"cena-pracinha-{indice}.jpg"
+    rodar(["ffmpeg", "-y", "-v", "error", "-i", str(arquivo),
+           "-i", str(_MARCA_PRACINHA), "-filter_complex",
+           "[0:v]scale=720:1280:force_original_aspect_ratio=increase,"
+           "crop=720:1280[bg];"
+           "[1:v]scale=700:700,colorkey=0x000000:0.18:0.08[fg];"
+           "[bg][fg]overlay=10:250[out]",
+           "-map", "[out]", "-frames:v", "1", str(destino)],
+          120, "personagem-oficial")
+    return str(destino)
+
+
 def acoplar_imagens(corte, roteiro, voz, pasta: Path, cfg=None,
                     gerar=None, teto=600):
     """Intercala imagem gerada por trecho com o filme, na palavra.
@@ -919,18 +961,21 @@ def acoplar_imagens(corte, roteiro, voz, pasta: Path, cfg=None,
     if gerar is None:
         from . import imagens as imagens_mod
         gerar = lambda trecho: imagens_mod.gerar(  # noqa: E731
-            trecho.get("prompt") or trecho["descricao"], cfg,
+            _prompt_cena(trecho)[0], cfg,
             assunto="" if trecho.get("prompt") else str(roteiro.get("tema") or ""),
             subir=False,
             seed=int(hashlib.sha256(
-                (trecho.get("prompt") or trecho["descricao"]).encode()
+                _prompt_cena(trecho)[0].encode()
             ).hexdigest()[:8], 16))
     total = float(voz["duracao_s"]) + 0.8
     prontos, falhas = [], []
     for i, trecho in enumerate(trechos):
         try:
             img = gerar(trecho)
-            prontos.append({**trecho, "arquivo": img["arquivo"]})
+            arquivo = img["arquivo"]
+            if _prompt_cena(trecho)[1]:
+                arquivo = _compor_personagem_oficial(arquivo, pasta, i)
+            prontos.append({**trecho, "arquivo": arquivo})
         except Exception as exc:
             falhas.append(f"{trecho['descricao'][:60]}: {exc}")
     if not prontos:

@@ -41,7 +41,18 @@ def montar_prompt(prompt: str, assunto: str = "", cena: str = "") -> str:
         if texto and texto not in partes:
             partes.append(texto)
     corpo = " ".join(partes)[:600]
-    return f"{corpo}. {ESTILO}" if corpo else ""
+    if not corpo:
+        return ""
+    # Comercial do Pracinha: a cena é sala de controle vazia (o
+    # personagem oficial entra composto por cima, nunca desenhado pelo
+    # gerador — ele inventava bonequinha). Estilo documental com
+    # "sem tela de computador" brigava com a cena e saía gente.
+    if "control room" in corpo.lower():
+        return (f"{corpo}. empty futuristic control room, glowing "
+                "screens, green falling code rain, no character, "
+                "no person, no girl, no human, no text, no letters, "
+                "no words, no signage, no watermark, cinematic light")
+    return f"{corpo}. {ESTILO}"
 
 
 def _parece_imagem(dados: bytes) -> bool:

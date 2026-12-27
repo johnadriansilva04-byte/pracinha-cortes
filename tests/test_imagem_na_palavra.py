@@ -78,3 +78,14 @@ def test_falha_de_imagem_segue_filme_sem_derrubar(tmp_path):
     assert resultado["arquivo"] == "filme.mp4"
     assert resultado["imagens"] == []
     assert resultado["imagens_falhas"]
+
+
+def test_cena_do_pracinha_nao_pede_personagem_ao_gerador():
+    trecho = {"descricao": "personagem Pracinha oficial acordando",
+              "prompt": "official Pracinha mascot, cute robot face, "
+                        "no other character, waking up at glowing screens"}
+    prompt, oficial = midia._prompt_cena(trecho)
+    assert oficial
+    assert "mascot" not in prompt and "no person" in prompt
+    assert "control room" in prompt
+    assert midia._MARCA_PRACINHA.exists()
