@@ -484,7 +484,8 @@ def _baixar_archive(candidato, destino_dir: Path, registro, teto=240,
     if roteiro is not None:
         md = meta.get("metadata") or {}
         texto = (ident + " " + str(md.get("title") or "") + " "
-                 + str(md.get("description") or "")).lower()
+                 + str(md.get("description") or "") + " "
+                 + str(candidato.get("title") or "")).lower()
         if not _tema_confere(roteiro, texto):
             raise RuntimeError(
                 f"{ident}: filme fora do tema (titulo/descricao nao "

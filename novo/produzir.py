@@ -97,7 +97,10 @@ class Motor:
                     "titulo": c.get("title"),
                     "licenca": c.get("licenca"),
                     "pontos": c.get("pontos"),
-                    "url_item": f"https://archive.org/details/{c.get('identifier')}",
+                    "url_item": c.get("url_item") or f"https://archive.org/details/{c.get('identifier')}",
+                    "fonte": c.get("fonte"),
+                    "arquivo_url": c.get("arquivo_url"),
+                    "duracao_s": c.get("duracao_s"),
                 }
                 for c in candidatos
             ],
