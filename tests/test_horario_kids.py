@@ -1,7 +1,7 @@
 """Horário Kids: corte 9:16 com som original do desenho e
 narração INTERCALADA do Pracinha (gancho adulto, desenho solo,
 pergunta do filho no meio, desenho solo, fecho CTA aplicativo).
-Sem música sobre o desenho; original abaixa só na fala (ducking).
+Sem música sobre o desenho; original é cortado na fala e volta no solo.
 """
 from pathlib import Path
 
@@ -26,11 +26,15 @@ def test_corte_kids_leva_audio_original():
     assert "concat=n={n}:v=1:a=1" in fonte
 
 
-def test_montar_kids_ducking_sem_musica():
+def test_montar_kids_corta_original_na_fala_sem_musica():
+    # Dono 28/12 nao ouviu narracao: voz Kokoro ~-23 LUFS sem
+    # normalizar + sidechain fraco = desenho por cima da fala.
+    # Agora voz normalizada -14 e original cortado por janela.
     import inspect
     fonte = inspect.getsource(midia.montar_kids)
-    assert "loudnorm=I=-14" in fonte
-    assert "sidechaincompress" in fonte  # desenho abaixa na fala
+    assert "loudnorm=I=-14:TP=-1.5:LRA=7" in fonte
+    assert "volume=0.02:enable=" in fonte
+    assert "sidechaincompress" not in fonte
     assert "_trilha" not in fonte
 
 

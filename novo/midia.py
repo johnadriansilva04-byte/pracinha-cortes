@@ -1277,8 +1277,8 @@ def legenda_kids(roteiro, duracao_s, nome_serie, destino: Path, falas=None):
 def montar_kids(corte, leg, destino: Path, pasta: Path, teto=300, voz=None):
     """Montagem do Horário Kids: corte 9:16 com som original do
     desenho e narração INTERCALADA do Pracinha (gancho/meio/fecho,
-    dono 28/12/2026). O desenho abaixa só enquanto ele fala
-    (ducking sidechain) e volta inteiro nos trechos solo. Sem
+    dono 28/12/2026). Na fala o áudio do desenho é cortado
+    (-34 dB por janela) e volta inteiro nos trechos solo. Sem
     música por cima. -14 LUFS, estéreo 48 kHz, voz limpa sem
     chiado (afftdn+gate, mesma cadeia dos curtos)."""
     for nome, parte in (("corte", corte), ("legenda", leg)):
@@ -1326,22 +1326,31 @@ def montar_kids(corte, leg, destino: Path, pasta: Path, teto=300, voz=None):
         for i, (f, t) in enumerate(zip(voz["falas"], linha), start=1):
             entradas += ["-i", f["arquivo"]]
             ms = int(t["inicio"] * 1000)
+            # Voz Kokoro nasce ~-23 LUFS: sem normalizar, o loudnorm
+            # final levanta tudo junto e a narracao some debaixo do
+            # desenho (dono nao ouviu fala nenhuma, 28/12). Normaliza
+            # cada fala pra -14 LUFS ANTES de posicionar.
             partes.append(
                 f"[{i}:a]afftdn=nr=10:nf=-38,"
                 "agate=threshold=0.006:ratio=2:range=0.04,"
+                "loudnorm=I=-14:TP=-1.5:LRA=7,"
                 f"aresample=48000,aformat=channel_layouts=stereo,"
                 f"adelay={ms}|{ms},apad=whole_dur={total:.3f}[v{i}]")
         mix = "".join(f"[v{i}]" for i in range(1, len(linha) + 1))
+        # Ordem do dono 28/12: na fala CORTA o audio do desenho,
+        # narra, depois o original volta. Corte deterministico por
+        # janela (volume 0.02 = -34dB), nao sidechain que depende
+        # do nivel da voz e deixava o desenho por cima.
+        janelas = "+".join(
+            f"between(t,{max(0.0, t['inicio'] - 0.1):.3f},"
+            f"{t['inicio'] + t['duracao_s'] + 0.1:.3f})" for t in linha)
         filtro = (
             f"[0:v]trim=0:{total:.3f},setsar=1,subtitles={leg['arquivo']}[vout];"
             + ";".join(partes) + ";"
-            f"{mix}amix=inputs={len(linha)}:duration=first:normalize=0,"
-            "asplit=2[voz][vozsc];"
-            f"[0:a]{base},apad=whole_dur={total:.3f}[orig];"
-            # Ducking: desenho abaixa ~-12dB só na fala e volta
-            # inteiro no solo (release curto, sem bombear).
-            "[orig][vozsc]sidechaincompress=threshold=0.02:ratio=8:"
-            "attack=20:release=400[origd];"
+            f"{mix}amix=inputs={len(linha)}:duration=first:normalize=0[voz];"
+            f"[0:a]{base},"
+            f"volume=0.02:enable='{janelas}',"
+            f"apad=whole_dur={total:.3f}[origd];"
             "[origd]asplit=2[stem][origmix];"
             "[voz][origmix]amix=inputs=2:duration=first:normalize=0,"
             "loudnorm=I=-14:TP=-1.5:LRA=11,"
