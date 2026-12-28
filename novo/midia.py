@@ -1185,10 +1185,14 @@ def legenda_kids(roteiro, duracao_s, nome_serie, destino: Path):
         linhas.append(
             f"Dialogue: 0,0:00:00.30,{_tempo(min(6.0, duracao_s))},"
             f"Legenda,,0,0,0,,{{\\fad(90,60)}}{tema}")
+    perguntas = re.findall(r"[^.!?]*\?", str(roteiro.get("roteiro") or ""))
+    pergunta = perguntas[-1].strip() if perguntas else ""
+    fecho = (f"{pergunta}\\N" if pergunta else "") + \
+        f"Comenta a palavra {palavra}"
     linhas.append(
-        f"Dialogue: 0,{_tempo(max(duracao_s - 4.0, 0))},"
+        f"Dialogue: 0,{_tempo(max(duracao_s - 5.0, 0))},"
         f"{_tempo(duracao_s)},Legenda,,0,0,0,,"
-        f"{{\\fad(90,60)}}Comenta a palavra {palavra}")
+        f"{{\\fad(90,60)}}{fecho}")
     destino.write_text("\n".join(linhas), encoding="utf-8")
     return {"arquivo": str(destino), "trechos": 2,
             "ancorada": False, "aprovado": True}
@@ -1205,10 +1209,34 @@ def montar_kids(corte, leg, destino: Path, pasta: Path, teto=300):
     if not 30 <= total <= 46:
         raise RuntimeError(f"montagem kids: total {total:.1f}s fora de 30-46s")
     stem = pasta / "audio-original-stem.wav"
+    # Desenho antigo vem quieto com pico alto: loudnorm de passada
+    # única (dinâmico) não chega em -14 e a conferência reprova
+    # audio_lufs_-14_aprox (Betty Boop 28/12). Comprime de leve,
+    # mede e normaliza com os valores medidos (linear).
+    base = ("aresample=48000,aformat=channel_layouts=stereo,"
+            "acompressor=threshold=-18dB:ratio=4:attack=5:release=200")
+    medido = ""
+    try:
+        r = subprocess.run(
+            ["ffmpeg", "-v", "info", "-t", f"{total:.3f}",
+             "-i", corte["arquivo"], "-vn", "-af",
+             base + ",loudnorm=I=-14:TP=-1.5:LRA=11:print_format=json",
+             "-f", "null", "-"], capture_output=True, text=True,
+            timeout=180)
+        m = re.search(r"\{[^{}]*\"input_i\"[^{}]*\}", r.stderr, re.S)
+        if m:
+            d = json.loads(m.group(0))
+            medido = (f":measured_I={d['input_i']}"
+                      f":measured_TP={d['input_tp']}"
+                      f":measured_LRA={d['input_lra']}"
+                      f":measured_thresh={d['input_thresh']}"
+                      f":offset={d['target_offset']}:linear=true")
+    except Exception:
+        medido = ""
     filtro = (
         f"[0:v]trim=0:{total:.3f},setsar=1,subtitles={leg['arquivo']}[vout];"
-        "[0:a]aresample=48000,aformat=channel_layouts=stereo,"
-        "loudnorm=I=-14:TP=-1.5:LRA=11,asplit=2[aout][stem]")
+        f"[0:a]{base},"
+        f"loudnorm=I=-14:TP=-1.5:LRA=11{medido},asplit=2[aout][stem]")
     rodar(["ffmpeg", "-y", "-v", "error", "-i", corte["arquivo"],
            "-filter_complex", filtro,
            "-map", "[vout]", "-map", "[aout]",
@@ -1218,6 +1246,19 @@ def montar_kids(corte, leg, destino: Path, pasta: Path, teto=300):
            "-c:a", "aac", "-b:a", "160k", "-shortest", str(destino),
            "-map", "[stem]", "-c:a", "pcm_s16le", str(stem)],
           teto, "montagem kids")
+    try:
+        loud = _loudness(destino)
+        if not -16.5 <= loud["lufs"] <= -11.5:
+            ganho = max(-12.0, min(12.0, -14.0 - loud["lufs"]))
+            corrigido = pasta / "video-lufs.mp4"
+            rodar(["ffmpeg", "-y", "-v", "error", "-i", str(destino),
+                   "-c:v", "copy", "-af",
+                   f"volume={ganho:.2f}dB,alimiter=limit=0.84",
+                   "-c:a", "aac", "-b:a", "160k", str(corrigido)],
+                  teto, "montagem kids lufs")
+            corrigido.replace(destino)
+    except Exception:
+        pass
     return {"arquivo": str(destino), "duracao_s": duracao(destino),
             "musica": None, "stem": str(stem), "efeitos": [],
             "trechos_aprovados": bool(corte.get("trechos")),

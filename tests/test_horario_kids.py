@@ -31,3 +31,26 @@ def test_montar_kids_sem_voz_nem_musica():
     assert "loudnorm=I=-14" in fonte
     assert "narrar" not in fonte
     assert "_trilha" not in fonte
+
+
+def test_montar_kids_loudnorm_medida_e_correcao():
+    # Betty Boop 28/12 reprovou audio_lufs_-14_aprox com loudnorm
+    # de passada única em desenho antigo quieto com pico alto.
+    import inspect
+    fonte = inspect.getsource(midia.montar_kids)
+    assert "measured_I=" in fonte
+    assert "linear=true" in fonte
+    assert "acompressor" in fonte
+
+
+def test_legenda_kids_fecho_pergunta_e_cta(tmp_path):
+    leg = midia.legenda_kids(
+        {"tema": "Você sabe o nome desse desenho de 1930?",
+         "cta": "KIDS",
+         "roteiro": "Você sabe o nome? Qual cena ficou na tua cabeça? "
+                    "Comenta a palavra KIDS."},
+        40.0, "HORÁRIO KIDS", tmp_path / "legenda.ass")
+    texto = Path(leg["arquivo"]).read_text(encoding="utf-8")
+    assert "Você sabe o nome desse desenho de 1930?" in texto
+    assert "Qual cena ficou na tua cabeça?" in texto
+    assert "Comenta a palavra KIDS" in texto
