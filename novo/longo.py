@@ -25,6 +25,140 @@ JANELA_ANALISE_S = 420.0               # filme acima disso: analisa por pontos
 JANELA_SPOT_S = 90.0                    # ~1min30 avaliado em cada ponta
 PAUSA_FLAG = ".pausar-render"           # em cfg.data_dir: standby entre cenas
 
+# Versão do formato longo. 2 = dramático (dono 28/12/2026, depois de
+# assistir o AGI): pausa real na pontuação, gracinha sonora baixa no
+# respiro, tela preteia/mexe no corte, legenda PT queimada, chiado
+# limpo e estéreo 48 kHz. Estoque guardado em versão velha regera
+# antes da vaga; na hora de publicar vale o guardado, vaga protegida.
+FORMATO_VERSAO = 2
+
+
+def _linha_tempo(tomadas):
+    """Trechos falados de todas as cenas numa linha só (segundos).
+
+    É a régua do formato dramático: efeito, pretear e legenda nascem
+    do fim de cada trecho (a pontuação), não de sorteio.
+    """
+    linha, base = [], 0.0
+    for tomada in tomadas:
+        voz = tomada.get("voz") or {}
+        textos = voz.get("trechos_texto") or []
+        tempos = voz.get("frases_tempo") or []
+        for texto, janela in zip(textos, tempos):
+            linha.append({
+                "inicio": base + float(janela.get("inicio") or 0),
+                "fim": base + float(janela.get("fim") or 0),
+                "texto": str(texto)})
+        base += float(voz.get("duracao_s") or 0) + PAUSA_CENA_S
+    return linha
+
+
+def _eventos_dramaticos(linha, fronteiras, total):
+    """Gracinha baixa em cada respiro; presença só na virada de cena."""
+    eventos = [{"tipo": "hit", "em": 0.05, "ganho": 0.7}]
+    for trecho in linha[:-1]:
+        fim = trecho["fim"]
+        if not 0.5 < fim < total - 0.5:
+            continue
+        if trecho["texto"].rstrip()[-1:] in ",;:":
+            eventos.append({"tipo": "pop", "em": fim + 0.04,
+                            "ganho": 0.30})
+        else:
+            eventos.append({"tipo": "whoosh", "em": fim + 0.10,
+                            "ganho": 0.30})
+    for fronteira in fronteiras:
+        if 0.5 < fronteira < total - 0.5:
+            # Virada de cena manda: tira a gracinha colada nela.
+            eventos = [e for e in eventos
+                       if abs(e["em"] - fronteira) > 0.6]
+            eventos.append({"tipo": "whoosh", "em": fronteira,
+                            "ganho": 0.55})
+    return sorted(eventos, key=lambda e: e["em"])
+
+
+def _pretear(linha, fronteiras, total):
+    """Preteia e volta bem no corte da pontuação/cena.
+
+    Fade encadeado não serve: fade=t=in com start_time deixa tudo
+    antes dele preto. O dip de brilho por expressão só escurece na
+    janela do respiro e o resto do filme fica intacto.
+    """
+    dips = []
+    for trecho in linha[:-1]:
+        if trecho["texto"].rstrip()[-1:] in ".?!" and \
+                0.5 < trecho["fim"] < total - 0.5:
+            dips.append((trecho["fim"] + 0.18, 0.38, 0.85))
+    for fronteira in fronteiras:
+        if 0.5 < fronteira < total - 0.5:
+            dips.append((fronteira + 0.10, 0.50, 0.95))
+    if not dips:
+        return []
+    expr = "-(" + "+".join(
+        f"{prof:.2f}*max(0\\,1-abs(t-{centro:.3f})/{largura:.2f})"
+        for centro, largura, prof in dips) + ")"
+    return [f"eq=brightness='{expr}':eval=frame"]
+
+
+def _mexer(fronteiras):
+    """Tremida curta da tela na virada de cena (crop andando)."""
+    if not fronteiras:
+        return "scale=1280:720"
+    x = ["16"]
+    y = ["9"]
+    for f in fronteiras:
+        x.append(f"5*sin(36*t)*exp(-6*max(t-{f:.3f}\\,0))"
+                 f"*between(t\\,{f:.3f}\\,{f + 0.45:.3f})")
+        y.append(f"3*cos(31*t)*exp(-6*max(t-{f:.3f}\\,0))"
+                 f"*between(t\\,{f:.3f}\\,{f + 0.45:.3f})")
+    return ("scale=1312:738:flags=lanczos,"
+            f"crop=1280:720:x='{'+'.join(x)}':y='{'+'.join(y)}'")
+
+
+def _tempo_ass(s):
+    m, seg = divmod(max(s, 0.0), 60)
+    return f"0:{int(m):02d}:{seg:05.2f}"
+
+
+def _legenda_longo(linha, total, pasta: Path):
+    """Legenda PT queimada 16:9, ancorada no trecho falado.
+
+    O longo antigo saía sem legenda queimada e o YouTube adivinhava
+    a língua (Carolina, 26/12). Agora o texto falado entra na tela.
+    """
+    if not linha:
+        return None
+    linhas = [
+        "[Script Info]", "ScriptType: v4.00+", "PlayResX: 1280",
+        "PlayResY: 720", "ScaledBorderAndShadow: yes", "",
+        "[V4+ Styles]",
+        "Format: Name, Fontname, Fontsize, PrimaryColour, "
+        "OutlineColour, BackColour, Bold, BorderStyle, Outline, "
+        "Shadow, Alignment, MarginL, MarginR, MarginV",
+        "Style: Legenda,DejaVu Sans,42,&H00FFFFFF,&H00101010,"
+        "&H96000000,1,1,2,1,2,60,60,54",
+        "", "[Events]",
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, "
+        "MarginV, Effect, Text"]
+    for trecho in linha:
+        palavras = trecho["texto"].replace("{", "(").replace(
+            "}", ")").split()
+        if not palavras:
+            continue
+        inicio, fim = trecho["inicio"], max(trecho["fim"],
+                                            trecho["inicio"] + 0.2)
+        for i in range(0, len(palavras), 7):
+            bloco = palavras[i:i + 7]
+            t0 = inicio + (fim - inicio) * i / len(palavras)
+            t1 = inicio + (fim - inicio) * (i + len(bloco)) / len(palavras)
+            linhas.append(
+                f"Dialogue: 0,{_tempo_ass(t0)},{_tempo_ass(max(t1, t0 + 0.2))}"
+                f",Legenda,,0,0,0,,{{\\fad(90,60)}}{' '.join(bloco)}")
+    destino = pasta / "legenda-longo.ass"
+    destino.write_text("\n".join(linhas), encoding="utf-8")
+    return destino
+
+
+
 
 def _hash_cenas(roteiro) -> str:
     """Identidade do roteiro: estado salvo só vale pro mesmo texto."""
@@ -56,9 +190,15 @@ def _estado_ler(pasta: Path, roteiro):
         return []
     tomadas = salvo.get("tomadas") or []
     # Tomada sem o mp4 no disco não conta: refaz a cena.
-    return [t for t in tomadas
-            if isinstance(t, dict) and t.get("video")
-            and Path(str(t["video"])).exists()]
+    tomadas = [t for t in tomadas
+               if isinstance(t, dict) and t.get("video")
+               and Path(str(t["video"])).exists()]
+    # Tomada de formato velho (voz sem trechos por pontuação) não
+    # retoma: a narração dramática precisa nascer de novo.
+    if any(not (t.get("voz") or {}).get("trechos_texto")
+           for t in tomadas):
+        return []
+    return tomadas
 
 
 def _pedido_invalido(codigo, erro, campo, acao, detalhes=None):
@@ -299,7 +439,7 @@ def _montar(tomadas, voz_total: Path, destino: Path, pasta: Path,
     # Volume fixo 0.45 reprovava musica_audivel_stem nas faixas quietas
     # (agi-mundo-simulado, 5 tentativas): mesmo ganho por faixa dos
     # curtos, mira -26dB porque a narracao longa ducking o tempo todo.
-    ganho_musica = midia._gain_musica(musica, alvo_db=-24.0, teto=6.0)
+    ganho_musica = midia._gain_musica(musica, alvo_db=-26.0, teto=4.0)
     stem = pasta / "musica-stem.wav"
     n = len(tomadas)
     total = midia.duracao(voz_total)
@@ -314,35 +454,45 @@ def _montar(tomadas, voz_total: Path, destino: Path, pasta: Path,
     entradas = []
     for tomada in tomadas:
         entradas += ["-i", tomada["video"]]
-    # Efeito em cada virada de cena: 60s de filme mudo num quadro só
-    # parece slideshow, e o whoosh avisa o ouvido que a cena mudou.
-    eventos = [{"tipo": "hit", "em": 0.05}]
-    marcador = 0.0
+    # Dramático (dono 28/12): gracinha baixa em cada respiro da
+    # pontuação, whoosh na virada, tela preteia no corte e mexe na
+    # cena nova, legenda PT queimada ancorada no trecho falado.
+    linha = _linha_tempo(tomadas)
+    fronteiras, marcador = [], 0.0
     for duracao_cena in duracoes[:-1]:
         marcador += duracao_cena
-        if 0.5 < marcador < total - 0.5:
-            eventos.append({"tipo": "whoosh", "em": marcador})
+        fronteiras.append(marcador)
+    eventos = _eventos_dramaticos(linha, fronteiras, total)
     efeitos = sfx.faixa(eventos, total, pasta / "efeitos.wav")
+    legenda = _legenda_longo(linha, total, pasta)
     entradas += ["-i", str(voz_total), "-i", str(musica),
                  "-i", efeitos["arquivo"]]
+    visual = [_mexer(fronteiras)] + _pretear(linha, fronteiras, total)
+    if legenda:
+        visual.append(f"subtitles='{legenda.as_posix()}'")
     concat = "".join(f"[{i}:v]" for i in range(n)) + \
-        f"concat=n={n}:v=1:a=0,format=yuv420p{pad}[vout]"
+        f"concat=n={n}:v=1:a=0,format=yuv420p{pad}," + \
+        ",".join(visual) + "[vout]"
     fade_ini = max(total - 4.0, 0)
     # A voz entra duas vezes (ducking da trilha e mixagem final): cada
     # saída de filtro só pode ser consumida uma vez, então ela é dividida.
     filtro = (
         f"{concat};"
-        f"[{n}:a]aformat=sample_rates=44100:channel_layouts=stereo,"
+        # Voz limpa igual ao curto (afftdn+gate): chiado baixinho
+        # aparecia justamente nas pausas novas. Estéreo 48 kHz.
+        f"[{n}:a]afftdn=nr=12:nf=-40,"
+        "agate=threshold=0.006:ratio=2:range=0.03,"
+        "aformat=sample_rates=48000:channel_layouts=stereo,"
         "asplit=2[vozduck][voz];"
-        f"[{n + 1}:a]aformat=sample_rates=44100:channel_layouts=stereo,"
+        f"[{n + 1}:a]aformat=sample_rates=48000:channel_layouts=stereo,"
         f"aloop=loop=-1:size=2e9,atrim=0:{total:.3f},"
-        f"volume={ganho_musica:.3f},afftdn=nr=14:nf=-42,"
-        "highpass=f=70,lowpass=f=5200[mus];"
+        f"volume={ganho_musica:.3f},afftdn=nr=18:nf=-45,"
+        "highpass=f=70,lowpass=f=4500[mus];"
         "[mus][vozduck]sidechaincompress=threshold=0.06:ratio=3:"
         "attack=15:release=350[musd];"
         f"[musd]volume='1+0.8*min(max((t-{fade_ini:.3f})/0.8\\,0)\\,1)':eval=frame,"
         f"afade=t=out:st={max(total - 2.0, 0):.3f}:d=1.5,asplit=2[stem][musmix];"
-        f"[{n + 2}:a]aformat=sample_rates=44100:channel_layouts=stereo[fx];"
+        f"[{n + 2}:a]aformat=sample_rates=48000:channel_layouts=stereo[fx];"
         "[voz][musmix][fx]amix=inputs=3:duration=first:normalize=0,"
         "loudnorm=I=-14:TP=-1.5:LRA=11[aout]")
     midia.rodar(
@@ -353,12 +503,15 @@ def _montar(tomadas, voz_total: Path, destino: Path, pasta: Path,
          "-pix_fmt", "yuv420p", "-profile:v", "high",
          "-movflags", "+faststart",
          "-threads", "2", "-c:a", "aac", "-b:a", "160k",
+         "-ar", "48000", "-ac", "2",
          "-shortest", str(destino),
          "-map", "[stem]", "-c:a", "pcm_s16le", str(stem)],
         teto, "montagem-longa")
     midia._registrar_uso(trilha)
     return {"arquivo": str(destino), "duracao_s": midia.duracao(destino),
             "musica": trilha, "stem": str(stem), "efeitos": eventos,
+            "legenda": str(legenda) if legenda else "",
+            "trechos": len(linha), "formato_versao": FORMATO_VERSAO,
             "aprovado": True}
 
 
@@ -378,13 +531,16 @@ def _conferir(roteiro, montagem, capa_path: Path,
     arquivo = montagem["arquivo"]
     r = midia.rodar(
         ["ffprobe", "-v", "error", "-show_entries",
-         "stream=codec_type,width,height", "-show_entries",
+         "stream=codec_type,width,height,sample_rate,channels",
+         "-show_entries",
          "format=duration", "-of", "json", arquivo], 60, "conferencia")
     dados = json.loads(r.stdout)
     video = next((s for s in dados["streams"]
                   if s["codec_type"] == "video"), {})
     trilhas = sum(1 for s in dados["streams"]
                   if s["codec_type"] == "audio")
+    audio = next((s for s in dados["streams"]
+                  if s["codec_type"] == "audio"), {})
     d = float(dados["format"]["duration"])
     stem_db = midia._media_db(montagem["stem"])
     loud = midia._loudness(arquivo)
@@ -403,6 +559,10 @@ def _conferir(roteiro, montagem, capa_path: Path,
         "sem_silencio_morto": maior_pausa < 4.0,
         "cenas_suficientes": len(roteiro.get("cenas") or []) >= MIN_CENAS,
         "capa_existe": capa_path.exists(),
+        "legenda_pt_queimada": bool(montagem.get("legenda")),
+        "efeitos_na_pontuacao": len(montagem.get("efeitos") or []) >= 6,
+        "audio_estereo_48k": (str(audio.get("sample_rate")) == "48000"
+                              and int(audio.get("channels") or 0) == 2),
     }
     midia.rodar(
         ["ffmpeg", "-y", "-v", "error", "-i", arquivo,
@@ -473,7 +633,11 @@ def gerar(cfg, registro, pedido: dict) -> dict:
             salvo = json.loads(guardado.read_text(encoding="utf-8"))
         except Exception:
             salvo = {}
-        if salvo.get("pronto"):
+        # Estoque de formato velho regera antes da vaga; na hora de
+        # publicar vale o guardado (vaga das 22h nunca fica vazia
+        # por causa de formato novo).
+        if salvo.get("pronto") and (publicar or
+                salvo.get("formato_versao") == FORMATO_VERSAO):
             if not publicar:
                 return salvo
             descricao = _descricao(roteiro)
@@ -557,6 +721,7 @@ def gerar(cfg, registro, pedido: dict) -> dict:
     if not publicar:
         resultado = {
             "ok": True, "pronto": True, "formato": "longo",
+            "formato_versao": FORMATO_VERSAO,
             "chave": chave, "titulo": roteiro["titulo"],
             "tema": roteiro.get("tema") or "",
             "duracao_s": montagem["duracao_s"],
@@ -583,6 +748,7 @@ def gerar(cfg, registro, pedido: dict) -> dict:
     resultado = {
         "ok": True,
         "formato": "longo",
+        "formato_versao": FORMATO_VERSAO,
         "chave": chave,
         "titulo": roteiro["titulo"],
         "tema": roteiro.get("tema") or "",

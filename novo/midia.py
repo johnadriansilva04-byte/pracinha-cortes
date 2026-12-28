@@ -465,6 +465,39 @@ def _frases(texto):
     return [f for f in frases if f]
 
 
+# Longo dramático (ordem do dono 28/12/2026, depois do AGI): frase
+# corrida cansa e chiado baixinho aparece na pausa. No longo a voz
+# respira na pontuação de verdade — vírgula curta, ponto maior — e
+# cada respiro vira marca pra efeito baixo e pretear de tela no corte
+# (novo/longo.py lê frases_tempo). Curto não muda: lá o ritmo é outro.
+PAUSAS_LONGO_S = {",": 0.30, ";": 0.42, ":": 0.42,
+                  ".": 0.68, "?": 0.80, "!": 0.70}
+
+
+def _trechos(texto):
+    """Trechos falados cortados na pontuação, com a pontuação no fim.
+
+    Vírgula/ponto-e-vírgula/dois-pontos também cortam: é ali que o
+    dono quer a pausa e a gracinha. Trecho miúdo (<3 palavras) cola
+    no vizinho pra voz não picotar ("e então, ele saiu." é um fôlego).
+    """
+    texto = re.sub(r"\s+", " ",
+                   str(texto).replace("—", ", ").replace("...", ".")).strip()
+    brutos = [t.strip() for t in
+              re.findall(r"[^.!?,;:]+[.!?,;:]+|[^.!?,;:]+$", texto)
+              if t.strip()]
+    trechos = []
+    for trecho in brutos:
+        if trechos and len(trecho.split()) < 3:
+            trechos[-1] = trechos[-1].rstrip(",;:") + " " + trecho
+        elif trechos and len(trechos[-1].split()) < 3 and \
+                trechos[-1][-1:] in ",;:":
+            trechos[-1] = trechos[-1].rstrip(",;:") + " " + trecho
+        else:
+            trechos.append(trecho)
+    return trechos
+
+
 def _texto_falado(roteiro):
     """Fala corrida, sem soletração: sigla por extenso, número em
     palavra, estrangeira traduzida, caixa alta como palavra comum.
@@ -501,7 +534,7 @@ def _duracao_filtrada(arquivo, filtro, teto=90):
     return int(h) * 3600 + int(m) * 60 + float(s)
 
 
-def _montar_voz(partes, frases, destino: Path, teto=180):
+def _montar_voz(partes, frases, destino: Path, teto=180, pausas=None):
     """Cola as frases aparadas com a pausa da pontuação.
 
     Devolve a linha do tempo de cada frase, reescalada para a duração
@@ -512,8 +545,9 @@ def _montar_voz(partes, frases, destino: Path, teto=180):
     entradas, filtros, tempos, t = [], [], [], 0.0
     for i, (parte, frase) in enumerate(zip(partes, frases)):
         dur = _duracao_filtrada(parte, aparo, teto)
+        tabela = pausas or VOZ["pausas_s"]
         pausa = (0.0 if i == len(frases) - 1
-                 else VOZ["pausas_s"].get(frase[-1], 0.32))
+                 else tabela.get(frase[-1], 0.32))
         tempos.append({"inicio": t, "fim": t + dur})
         t += dur + pausa
         entradas += ["-i", str(parte)]
@@ -532,7 +566,8 @@ def _montar_voz(partes, frases, destino: Path, teto=180):
     return tempos
 
 
-def _narrar_uma_vez(py, modelo, frases, destino, escala, teto):
+def _narrar_uma_vez(py, modelo, frases, destino, escala, teto,
+                    pausas=None):
     pasta = destino.parent
     partes = []
     try:
@@ -546,6 +581,10 @@ def _narrar_uma_vez(py, modelo, frases, destino, escala, teto):
                 ritmo *= VOZ["ritmo_pergunta"]
             elif frase.endswith("!"):
                 ritmo *= VOZ["ritmo_exclamacao"]
+            elif pausas and frase.endswith((".", "?", "!")):
+                # Longo dramático: frase que fecha entra um tico mais
+                # devagar, pra pausa depois dela ter peso.
+                ritmo *= 1.03
             if i == len(frases) - 1 and len(frases) > 1:
                 ritmo *= VOZ["ritmo_cta"]
             r = subprocess.run(
@@ -557,7 +596,7 @@ def _narrar_uma_vez(py, modelo, frases, destino, escala, teto):
                 input=frase, capture_output=True, text=True, timeout=teto)
             if r.returncode != 0:
                 raise RuntimeError(f"voz: {r.stderr.strip()[-300:]}")
-        return _montar_voz(partes, frases, destino, teto)
+        return _montar_voz(partes, frases, destino, teto, pausas=pausas)
     finally:
         for parte in partes:
             parte.unlink(missing_ok=True)
@@ -682,7 +721,7 @@ def _narrar_edge_livre(texto, destino: Path, teto=900):
     O edge-tts do reel itera até cair em 35-50s; aqui o tamanho é o
     que o texto manda (cenas de história não têm meta fixa).
     """
-    frases = _frases(fala.normalizar(str(texto)))
+    frases = _trechos(fala.normalizar(str(texto)))
     if not frases:
         raise RuntimeError("voz: texto sem frases")
     pasta = destino.parent
@@ -692,21 +731,22 @@ def _narrar_edge_livre(texto, destino: Path, teto=900):
             mp3 = pasta / f".{destino.stem}-longo{i}.mp3"
             wav = pasta / f".{destino.stem}-longo{i}.wav"
             partes.append((mp3, wav))
-            # sem --rate: o CLI come o "+" de +0% e o edge recusa "0%"
-            _edge_frase(frase, mp3, teto)
+            # -8%: longo dramático não corre (dono 28/12, AGI corrido).
+            _edge_frase(frase, mp3, teto, extras=("--rate=-8%",))
             rodar(["ffmpeg", "-y", "-v", "error", "-i", str(mp3),
                    "-ar", "22050", "-ac", "1", str(wav)], 120, "voz-wav")
         tempos = _montar_voz([wav for _, wav in partes], frases,
-                             destino, teto)
+                             destino, teto, pausas=PAUSAS_LONGO_S)
     finally:
         for mp3, wav in partes:
             mp3.unlink(missing_ok=True)
             wav.unlink(missing_ok=True)
     d = duracao(destino)
     pausa = _maior_pausa(destino)
-    return {"arquivo": str(destino), "duracao_s": d, "escala": -4,
+    return {"arquivo": str(destino), "duracao_s": d, "escala": -8,
             "frases": len(frases), "maior_pausa_s": round(pausa, 2),
-            "frases_tempo": tempos, "aprovado": True, "fonte": "edge-tts"}
+            "frases_tempo": tempos, "trechos_texto": frases,
+            "aprovado": True, "fonte": "edge-tts"}
 
 
 def narrar_longo(texto, destino: Path, modelo, teto=900):
@@ -722,16 +762,19 @@ def narrar_longo(texto, destino: Path, modelo, teto=900):
         return _narrar_edge_livre(texto, destino, teto)
     py = _python_piper()
     falado = fala.normalizar(str(texto))
-    frases = _frases(falado)
+    frases = _trechos(falado)
     if not frases:
         raise RuntimeError("voz: texto sem frases")
     palavras = len(falado.split())
-    alvo = max(10.0, palavras / VOZ["palavras_por_s"])
+    # Alvo dramático: ~3,0 palavras/s + pausas na pontuação, em vez
+    # das 3,6 corridas do curto (dono 28/12: AGI falando correndo).
+    alvo = max(10.0, palavras / 3.0)
     escala = min(max(alvo * VOZ["palavras_por_s"] / max(palavras, 1),
-                     0.80), 1.45)
+                     0.90), 1.45)
     tempos = []
     for tentativa in range(3):
-        tempos = _narrar_uma_vez(py, modelo, frases, destino, escala, teto)
+        tempos = _narrar_uma_vez(py, modelo, frases, destino, escala,
+                                 teto, pausas=PAUSAS_LONGO_S)
         d = duracao(destino)
         if alvo * 0.75 <= d <= alvo * 1.35 or tentativa == 2:
             pausa = _maior_pausa(destino)
@@ -739,7 +782,8 @@ def narrar_longo(texto, destino: Path, modelo, teto=900):
                     "escala": escala, "frases": len(frases),
                     "alvo_s": round(alvo, 1),
                     "maior_pausa_s": round(pausa, 2),
-                    "frases_tempo": tempos, "aprovado": True}
+                    "frases_tempo": tempos, "trechos_texto": frases,
+                    "aprovado": True}
         escala = min(max(escala * alvo / max(d, 1), 0.80), 1.45)
     raise RuntimeError("voz: não consegui narrar a cena")
 

@@ -235,3 +235,45 @@ def test_montagem_longa_usa_ganho_por_faixa(tmp_path, monkeypatch):
     longo._montar(tomadas, voz, tmp_path / "v.mp4", tmp_path, "doc", teto=60)
     filtro = comandos[0][comandos[0].index("-filter_complex") + 1]
     assert "volume=1.750" in filtro and "volume=0.45" not in filtro
+
+
+def test_trechos_cortam_na_virgula_e_no_ponto():
+    """Dono 28/12: longo corrido — vírgula também é respiro."""
+    from novo import midia
+    trechos = midia._trechos(
+        "Ela entrou no hospital, viu a paciente, e ninguém sabia o "
+        "nome dela. Mas as células, vivas, seguiram pelo mundo!")
+    assert trechos[0].endswith(",")
+    assert any(t.endswith(".") for t in trechos)
+    assert midia.PAUSAS_LONGO_S[","] < midia.PAUSAS_LONGO_S["."]
+    assert midia.PAUSAS_LONGO_S["."] >= 0.6
+
+
+def test_gracinha_baixa_na_pontuacao_e_presenca_na_cena():
+    linha = [
+        {"inicio": 0.0, "fim": 2.0, "texto": "Ela entrou, viu tudo,"},
+        {"inicio": 2.3, "fim": 4.0, "texto": "e ninguém sabia."},
+        {"inicio": 4.7, "fim": 6.5, "texto": "Mas seguiu viva!"}]
+    eventos = longo._eventos_dramaticos(linha, [4.35], 10.0)
+    pops = [e for e in eventos if e["tipo"] == "pop"]
+    assert pops and all(e["ganho"] <= 0.3 for e in pops)
+    cena = [e for e in eventos if abs(e["em"] - 4.35) < 0.01]
+    assert cena and cena[0]["ganho"] > pops[0]["ganho"]
+
+
+def test_tela_preteia_no_corte_e_mexe_na_cena():
+    linha = [
+        {"inicio": 0.0, "fim": 2.0, "texto": "Primeira frase."},
+        {"inicio": 2.7, "fim": 4.5, "texto": "Segunda frase."}]
+    filtros = longo._pretear(linha, [5.3], 10.0)
+    assert any("eq=brightness" in f for f in filtros)
+    assert any("eval=frame" in f for f in filtros)
+    assert "crop=1280:720" in longo._mexer([5.3])
+
+
+def test_legenda_longo_pt_ancorada(tmp_path):
+    linha = [{"inicio": 0.0, "fim": 3.0,
+              "texto": "As células dela seguiram vivas pelo mundo."}]
+    ass = longo._legenda_longo(linha, 10.0, tmp_path)
+    texto = ass.read_text(encoding="utf-8")
+    assert "PlayResX: 1280" in texto and "células" in texto

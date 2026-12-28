@@ -109,7 +109,9 @@ def faixa(eventos, duracao_s: float, destino: Path,
         if sintetizar is None:
             continue
         amostras = sintetizar(rng=random.Random(str(evento.get("em")) + tipo))
-        ganho = VOLUME[tipo]
+        # Ganho por evento: gracinha de pontuação entra bem baixinha,
+        # virada de cena pode ter presença (dono 28/12).
+        ganho = VOLUME[tipo] * float(evento.get("ganho") or 1.0)
         inicio = int((float(evento.get("em") or 0) - ATAQUE[tipo]) * taxa)
         if inicio >= n:
             continue
@@ -118,7 +120,9 @@ def faixa(eventos, duracao_s: float, destino: Path,
             if pos < 0 or pos >= n:
                 continue
             mistura[pos] += valor * ganho
-        usados.append({"tipo": tipo, "em": round(float(evento.get("em") or 0), 2)})
+        usados.append({"tipo": tipo,
+                       "em": round(float(evento.get("em") or 0), 2),
+                       "ganho": round(float(evento.get("ganho") or 1.0), 2)})
     maior = max((abs(v) for v in mistura), default=0.0)
     if maior > 0.89:
         for i, valor in enumerate(mistura):
