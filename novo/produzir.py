@@ -7,6 +7,7 @@ endereço e sobe por cima, nunca duplica.
 """
 import hashlib
 import json
+import time
 import re
 import urllib.request
 from pathlib import Path
@@ -336,7 +337,23 @@ class Motor:
 
         filme = corte = None
         banidos = fontes.carregar_banidos(self.cfg, self.registro)
-        for candidato in fontes.buscar(roteiro, self.registro, banidos, serie=serie):
+        candidatos = fontes.buscar(roteiro, self.registro, banidos, serie=serie)
+        if sem_narracao:
+            # Kids e desenho antigo de patrimonio aberto: so
+            # archive.org. Stock/YouTube atual nao e desenho de
+            # 1928 e so torra o motor em candidato errado.
+            candidatos = [c for c in candidatos
+                          if not str(c.get("identifier") or "").startswith(
+                              ("pexels:", "pixabay:", "youtube:"))]
+        # Teto de tentativas e de tempo: loop de candidato sem
+        # limite prendia o motor 25min+ num render duplicado
+        # (kids 09:00 em 28/12/2026), bloqueando deploy e grade.
+        prazo = time.monotonic() + 1200
+        for candidato in candidatos[:5]:
+            if time.monotonic() > prazo:
+                self.registro.gravar("fontes", "PRAZO",
+                                     "20min de candidatos, paro alto", chave)
+                break
             try:
                 filme = fontes.baixar(
                     candidato, self.cfg.data_dir / "fontes" / serie,
