@@ -277,3 +277,29 @@ def test_legenda_longo_pt_ancorada(tmp_path):
     ass = longo._legenda_longo(linha, 10.0, tmp_path)
     texto = ass.read_text(encoding="utf-8")
     assert "PlayResX: 1280" in texto and "células" in texto
+
+
+def test_perguntas_frequentes_na_tela_preta(tmp_path):
+    """Dono 28/12 05:08: tela preta com pergunta, frequente."""
+    linha = []
+    for i in range(24):
+        inicio = i * 10.0
+        texto = ("Quem era ela?" if i == 5 else
+                 f"Frase numero {i} da historia.")
+        linha.append({"inicio": inicio, "fim": inicio + 8.0,
+                      "texto": texto, "cena": i // 4})
+    perguntas = longo._perguntas_tela_preta(
+        linha, [40.0, 80.0, 120.0, 160.0, 200.0], 240.0)
+    assert len(perguntas) >= 8
+    assert all(q["texto"].endswith("?") for q in perguntas)
+    assert all(0.8 <= q["fim"] - q["inicio"] <= 1.2
+               for q in perguntas)
+    intervalos = [b["inicio"] - a["inicio"] for a, b in
+                  zip(perguntas, perguntas[1:])]
+    assert intervalos and min(intervalos) >= 14.0
+    ass = longo._legenda_longo(linha, 240.0, tmp_path, perguntas)
+    texto = ass.read_text(encoding="utf-8")
+    assert "Style: Pergunta" in texto and ",Pergunta," in texto
+    filtros = longo._pretear(linha, [40.0], 240.0, perguntas)
+    assert "1.00*max(0" in filtros[0]  # preto de verdade no cartão
+    assert longo.FORMATO_VERSAO >= 3

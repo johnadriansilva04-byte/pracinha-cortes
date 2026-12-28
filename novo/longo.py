@@ -28,9 +28,11 @@ PAUSA_FLAG = ".pausar-render"           # em cfg.data_dir: standby entre cenas
 # Versão do formato longo. 2 = dramático (dono 28/12/2026, depois de
 # assistir o AGI): pausa real na pontuação, gracinha sonora baixa no
 # respiro, tela preteia/mexe no corte, legenda PT queimada, chiado
-# limpo e estéreo 48 kHz. Estoque guardado em versão velha regera
-# antes da vaga; na hora de publicar vale o guardado, vaga protegida.
-FORMATO_VERSAO = 2
+# limpo e estéreo 48 kHz. 3 = tela preta com pergunta curta e grande
+# frequente nos respiros/viradas (complemento do dono 28/12 05:08).
+# Estoque guardado em versão velha regera antes da vaga; na hora de
+# publicar vale o guardado, vaga protegida.
+FORMATO_VERSAO = 3
 
 
 def _linha_tempo(tomadas):
@@ -40,7 +42,7 @@ def _linha_tempo(tomadas):
     do fim de cada trecho (a pontuação), não de sorteio.
     """
     linha, base = [], 0.0
-    for tomada in tomadas:
+    for indice, tomada in enumerate(tomadas):
         voz = tomada.get("voz") or {}
         textos = voz.get("trechos_texto") or []
         tempos = voz.get("frases_tempo") or []
@@ -48,7 +50,8 @@ def _linha_tempo(tomadas):
             linha.append({
                 "inicio": base + float(janela.get("inicio") or 0),
                 "fim": base + float(janela.get("fim") or 0),
-                "texto": str(texto)})
+                "texto": str(texto), "cena": indice,
+                "pergunta_cena": str(tomada.get("pergunta") or "")})
         base += float(voz.get("duracao_s") or 0) + PAUSA_CENA_S
     return linha
 
@@ -76,7 +79,71 @@ def _eventos_dramaticos(linha, fronteiras, total):
     return sorted(eventos, key=lambda e: e["em"])
 
 
-def _pretear(linha, fronteiras, total):
+PERGUNTAS_TELA_PRETA = (
+    "Você sabia disso?", "E depois disso?",
+    "Por que ninguém contou?", "O que vem agora?",
+    "E aí, faz sentido?", "Quem ficou de fora?")
+
+
+def _pergunta_curta(trecho, ordem):
+    """Pergunta do cartão preto: a do roteiro/fala, senão rodízio."""
+    propria = str(trecho.get("pergunta_cena") or "").strip()
+    texto = str(trecho.get("texto") or "").strip()
+    candidata = propria or (texto if texto.endswith("?") else "")
+    if candidata:
+        palavras = candidata.replace("{", "(").replace("}", ")").split()
+        if len(palavras) > 9:
+            palavras = palavras[-9:]
+        curta = " ".join(palavras).strip(" ,;:")
+        if curta:
+            return curta if curta.endswith("?") else curta + "?"
+    return PERGUNTAS_TELA_PRETA[ordem % len(PERGUNTAS_TELA_PRETA)]
+
+
+def _perguntas_tela_preta(linha, fronteiras, total):
+    """Cartões pretos frequentes nos respiros, sem travar o ritmo.
+
+    Um a cada ~16-25s (virada de cena e frase com pergunta têm
+    preferência), ~1,1s de tela preta com a pergunta grande bem na
+    pausa/gracinha — o dono pediu frequente (28/12 05:08), não um
+    cartão só no fecho.
+    """
+    if not linha or total < 20:
+        return []
+    espacamento = max(14.0, min(18.0, total / 14.0))
+    candidatos = []
+    for trecho in linha[:-1]:
+        fim = float(trecho["fim"])
+        texto = str(trecho.get("texto") or "").rstrip()
+        if not texto.endswith((".", "?", "!")):
+            continue
+        if not 6.0 < fim < total - 6.0:
+            continue
+        perto_fronteira = any(abs(fim - f) < 2.0 for f in fronteiras)
+        nota = (3 if texto.endswith("?") else 0) + \
+            (2 if perto_fronteira else 0) + \
+            (1 if trecho.get("pergunta_cena") else 0)
+        candidatos.append((fim, nota, trecho))
+    perguntas = []
+    for fim, nota, trecho in sorted(candidatos):
+        if perguntas and fim - perguntas[-1]["inicio"] < espacamento:
+            # Pergunta falada/virada perto troca o cartão genérico.
+            if nota >= 3 and perguntas[-1]["_nota"] < 3 and \
+                    fim - perguntas[-1]["inicio"] >= 10.0:
+                perguntas.pop()
+            else:
+                continue
+        perguntas.append({
+            "inicio": round(fim + 0.02, 3),
+            "fim": round(min(fim + 1.15, total - 0.2), 3),
+            "texto": _pergunta_curta(trecho, len(perguntas)),
+            "_nota": nota})
+    for pergunta in perguntas:
+        pergunta.pop("_nota", None)
+    return sorted(perguntas, key=lambda q: q["inicio"])
+
+
+def _pretear(linha, fronteiras, total, perguntas=None):
     """Preteia e volta bem no corte da pontuação/cena.
 
     Fade encadeado não serve: fade=t=in com start_time deixa tudo
@@ -91,12 +158,23 @@ def _pretear(linha, fronteiras, total):
     for fronteira in fronteiras:
         if 0.5 < fronteira < total - 0.5:
             dips.append((fronteira + 0.10, 0.50, 0.95))
+    # Cartão da pergunta: preto de verdade (~1s), não só escurecer.
+    for pergunta in perguntas or []:
+        centro = (pergunta["inicio"] + pergunta["fim"]) / 2
+        dips.append((centro, 0.62, 1.0))
     if not dips:
         return []
     expr = "-(" + "+".join(
         f"{prof:.2f}*max(0\\,1-abs(t-{centro:.3f})/{largura:.2f})"
         for centro, largura, prof in dips) + ")"
-    return [f"eq=brightness='{expr}':eval=frame"]
+    filtros = [f"eq=brightness='{expr}':eval=frame"]
+    # eq so escurece (cor saturada vaza): cartao e preto de verdade.
+    for pergunta in perguntas or []:
+        filtros.append(
+            "drawbox=x=0:y=0:w=iw:h=ih:color=black@0.97:t=fill:"
+            f"enable='between(t\\,{pergunta['inicio']:.3f}\\,"
+            f"{pergunta['fim']:.3f})'")
+    return filtros
 
 
 def _mexer(fronteiras):
@@ -119,7 +197,7 @@ def _tempo_ass(s):
     return f"0:{int(m):02d}:{seg:05.2f}"
 
 
-def _legenda_longo(linha, total, pasta: Path):
+def _legenda_longo(linha, total, pasta: Path, perguntas=None):
     """Legenda PT queimada 16:9, ancorada no trecho falado.
 
     O longo antigo saía sem legenda queimada e o YouTube adivinhava
@@ -136,6 +214,8 @@ def _legenda_longo(linha, total, pasta: Path):
         "Shadow, Alignment, MarginL, MarginR, MarginV",
         "Style: Legenda,DejaVu Sans,42,&H00FFFFFF,&H00101010,"
         "&H96000000,1,1,2,1,2,60,60,54",
+        "Style: Pergunta,DejaVu Sans,66,&H00FFFFFF,&H00000000,"
+        "&H00000000,1,1,3,0,5,80,80,0",
         "", "[Events]",
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, "
         "MarginV, Effect, Text"]
@@ -153,6 +233,15 @@ def _legenda_longo(linha, total, pasta: Path):
             linhas.append(
                 f"Dialogue: 0,{_tempo_ass(t0)},{_tempo_ass(max(t1, t0 + 0.2))}"
                 f",Legenda,,0,0,0,,{{\\fad(90,60)}}{' '.join(bloco)}")
+    for pergunta in perguntas or []:
+        palavras = pergunta["texto"].split()
+        texto = r"\N".join(
+            " ".join(palavras[i:i + 4])
+            for i in range(0, len(palavras), 4))
+        linhas.append(
+            f"Dialogue: 1,{_tempo_ass(pergunta['inicio'])},"
+            f"{_tempo_ass(pergunta['fim'])},Pergunta,,0,0,0,,"
+            f"{{\\fad(120,180)}}{texto}")
     destino = pasta / "legenda-longo.ass"
     destino.write_text("\n".join(linhas), encoding="utf-8")
     return destino
@@ -464,10 +553,12 @@ def _montar(tomadas, voz_total: Path, destino: Path, pasta: Path,
         fronteiras.append(marcador)
     eventos = _eventos_dramaticos(linha, fronteiras, total)
     efeitos = sfx.faixa(eventos, total, pasta / "efeitos.wav")
-    legenda = _legenda_longo(linha, total, pasta)
+    perguntas = _perguntas_tela_preta(linha, fronteiras, total)
+    legenda = _legenda_longo(linha, total, pasta, perguntas)
     entradas += ["-i", str(voz_total), "-i", str(musica),
                  "-i", efeitos["arquivo"]]
-    visual = [_mexer(fronteiras)] + _pretear(linha, fronteiras, total)
+    visual = [_mexer(fronteiras)] + _pretear(
+        linha, fronteiras, total, perguntas)
     if legenda:
         visual.append(f"subtitles='{legenda.as_posix()}'")
     concat = "".join(f"[{i}:v]" for i in range(n)) + \
@@ -511,7 +602,8 @@ def _montar(tomadas, voz_total: Path, destino: Path, pasta: Path,
     return {"arquivo": str(destino), "duracao_s": midia.duracao(destino),
             "musica": trilha, "stem": str(stem), "efeitos": eventos,
             "legenda": str(legenda) if legenda else "",
-            "trechos": len(linha), "formato_versao": FORMATO_VERSAO,
+            "trechos": len(linha), "perguntas_tela_preta": perguntas,
+            "formato_versao": FORMATO_VERSAO,
             "aprovado": True}
 
 
@@ -561,6 +653,8 @@ def _conferir(roteiro, montagem, capa_path: Path,
         "capa_existe": capa_path.exists(),
         "legenda_pt_queimada": bool(montagem.get("legenda")),
         "efeitos_na_pontuacao": len(montagem.get("efeitos") or []) >= 6,
+        "perguntas_frequentes_tela_preta":
+            len(montagem.get("perguntas_tela_preta") or []) >= 6,
         "audio_estereo_48k": (str(audio.get("sample_rate")) == "48000"
                               and int(audio.get("channels") or 0) == 2),
     }
@@ -698,6 +792,7 @@ def gerar(cfg, registro, pedido: dict) -> dict:
                              banidos, len(roteiro["cenas"]))
         video["voz"] = voz
         video["fala"] = cena["fala"]
+        video["pergunta"] = str(cena.get("pergunta") or "")
         tomadas.append(video)
         _estado_gravar(pasta, roteiro, tomadas)
         registro.gravar(
