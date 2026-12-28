@@ -98,8 +98,10 @@ def test_montagem_estica_o_video_quando_a_voz_e_maior(tmp_path, monkeypatch):
     longo._montar(tomadas, voz, destino, tmp_path, "documentario", teto=60)
 
     filtro = comandos[0][comandos[0].index("-filter_complex") + 1]
-    # 60s de voz - 50s de vídeo = 10s de último quadro congelado.
-    assert "tpad=stop_mode=clone:stop_duration=10.000" in filtro
+    # 60s de voz - 50s de vídeo = 10s de sobra SEM quadro congelado
+    # (28/12): repete o rabo do filme em movimento, nunca tpad clone.
+    assert "tpad=stop_mode=clone" not in filtro
+    assert "trim=40.000:50.000" in filtro
 
 
 def test_montagem_de_verdade_gera_um_video_com_uma_trilha(tmp_path):

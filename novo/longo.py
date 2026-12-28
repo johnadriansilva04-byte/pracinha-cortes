@@ -32,7 +32,10 @@ PAUSA_FLAG = ".pausar-render"           # em cfg.data_dir: standby entre cenas
 # frequente nos respiros/viradas (complemento do dono 28/12 05:08).
 # Estoque guardado em versão velha regera antes da vaga; na hora de
 # publicar vale o guardado, vaga protegida.
-FORMATO_VERSAO = 3
+# 4 = chiado/marca/freeze conferidos + ganho de música -30/teto 2
+# (28/12): estoque de versão velha reconfere antes de publicar e,
+# reprovando, regera — nunca publica torto pra proteger a vaga.
+FORMATO_VERSAO = 4
 
 
 def _linha_tempo(tomadas):
@@ -525,10 +528,10 @@ def _montar(tomadas, voz_total: Path, destino: Path, pasta: Path,
     """
     trilha = midia._trilha(serie or "documentario")
     musica = midia._musica(pasta, trilha, teto=180)
-    # Volume fixo 0.45 reprovava musica_audivel_stem nas faixas quietas
-    # (agi-mundo-simulado, 5 tentativas): mesmo ganho por faixa dos
-    # curtos, mira -26dB porque a narracao longa ducking o tempo todo.
-    ganho_musica = midia._gain_musica(musica, alvo_db=-26.0, teto=4.0)
+    # Mesmo ganho por faixa dos curtos: -30 dB com teto 2.0. O
+    # -26/teto 4 levantava o chiado das gravações antigas junto com
+    # a música (faixa quieta ganhava 4x, chiado vinha no ganho).
+    ganho_musica = midia._gain_musica(musica, alvo_db=-30.0, teto=2.0)
     stem = pasta / "musica-stem.wav"
     n = len(tomadas)
     total = midia.duracao(voz_total)
@@ -538,8 +541,16 @@ def _montar(tomadas, voz_total: Path, destino: Path, pasta: Path,
     duracoes = [midia.duracao(Path(t["video"])) for t in tomadas]
     soma_video = sum(duracoes)
     sobra = max(0.0, total - soma_video)
-    pad = (f",tpad=stop_mode=clone:stop_duration={sobra:.3f}"
-           if sobra > 0.05 else "")
+    # Sobra sem quadro congelado: tpad clonava o último quadro até
+    # cobrir a narração (foto parada no fim). Repete o rabo do
+    # filme em movimento até cobrir.
+    pad = ""
+    if sobra > 0.05:
+        inicio_rabo = max(0.0, soma_video - sobra)
+        pad = (",split=2[vm][vr];"
+               f"[vr]trim={inicio_rabo:.3f}:{soma_video:.3f},"
+               "setpts=PTS-STARTPTS[ve];"
+               "[vm][ve]concat=n=2:v=1:a=0")
     entradas = []
     for tomada in tomadas:
         entradas += ["-i", tomada["video"]]
@@ -561,9 +572,14 @@ def _montar(tomadas, voz_total: Path, destino: Path, pasta: Path,
         linha, fronteiras, total, perguntas)
     if legenda:
         visual.append(f"subtitles='{legenda.as_posix()}'")
-    concat = "".join(f"[{i}:v]" for i in range(n)) + \
-        f"concat=n={n}:v=1:a=0,format=yuv420p{pad}," + \
-        ",".join(visual) + "[vout]"
+    if pad:
+        concat = "".join(f"[{i}:v]" for i in range(n)) + \
+            f"concat=n={n}:v=1:a=0,format=yuv420p{pad}," + \
+            ",".join(visual) + "[vout]"
+    else:
+        concat = "".join(f"[{i}:v]" for i in range(n)) + \
+            "concat=n=%d:v=1:a=0,format=yuv420p," % n + \
+            ",".join(visual) + "[vout]"
     fade_ini = max(total - 4.0, 0)
     # A voz entra duas vezes (ducking da trilha e mixagem final): cada
     # saída de filtro só pode ser consumida uma vez, então ela é dividida.
@@ -585,7 +601,8 @@ def _montar(tomadas, voz_total: Path, destino: Path, pasta: Path,
         f"afade=t=out:st={max(total - 2.0, 0):.3f}:d=1.5,asplit=2[stem][musmix];"
         f"[{n + 2}:a]aformat=sample_rates=48000:channel_layouts=stereo[fx];"
         "[voz][musmix][fx]amix=inputs=3:duration=first:normalize=0,"
-        "loudnorm=I=-14:TP=-1.5:LRA=11[aout]")
+        "loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000,"
+        "aformat=channel_layouts=stereo[aout]")
     midia.rodar(
         ["ffmpeg", "-y", "-v", "error"] + entradas +
         ["-filter_complex", filtro,
@@ -638,6 +655,13 @@ def _conferir(roteiro, montagem, capa_path: Path,
     loud = midia._loudness(arquivo)
     maior_pausa = midia._maior_pausa(arquivo)
     silencio = midia._silencio_inicial(arquivo)
+    # Chiado/marca/freeze/movimento remedidos no FINAL (28/12): o
+    # longo aprovava com chiado, sobra congelada e capa parada.
+    chiado = midia._medir_chiado(arquivo, montagem.get("stem"),
+                                 stem_musica=True)
+    marca = midia._sem_marca_fonte(arquivo, montagem.get("imagens"))
+    congelamento = midia._congelamento(arquivo)
+    movimento = midia._movimento(arquivo)
     itens = {
         "duracao_3a5min": DUR_MIN_S <= d <= DUR_MAX_S,
         "resolucao_1280x720": (video.get("width"),
@@ -646,6 +670,11 @@ def _conferir(roteiro, montagem, capa_path: Path,
         "uma_trilha_audio_mixada": trilhas == 1,
         "sem_silencio_inicial": silencio < 0.4,
         "musica_audivel_stem": stem_db > -40,
+        "musica_stem_teto": stem_db <= midia.STEM_MUSICA_TETO_DB,
+        "sem_chiado": chiado["aprovado"],
+        "sem_marca_fonte": marca["aprovado"],
+        "sem_congelamento": congelamento["aprovado"],
+        "filme_movimento_real": movimento["aprovado"],
         "audio_lufs_-14_aprox": -16.5 <= loud["lufs"] <= -11.5,
         "pico_sem_clipping": loud["pico_tp"] <= -0.3,
         "sem_silencio_morto": maior_pausa < 4.0,
@@ -664,7 +693,10 @@ def _conferir(roteiro, montagem, capa_path: Path,
          str(destino_quadros)], 300, "quadros-longo")
     aprovado = all(itens.values())
     resultado = {
+        "versao": midia.CONFERENCIA_VERSAO, "formato": "longo",
         "itens": itens, "duracao_s": d, "stem_musica_db": stem_db,
+        "chiado": chiado, "marca_fonte": marca,
+        "congelamento": congelamento, "movimento": movimento,
         "lufs": loud["lufs"], "pico_tp": loud["pico_tp"],
         "maior_pausa_s": round(maior_pausa, 2),
         "silencio_inicial_s": round(silencio, 2),
@@ -698,6 +730,32 @@ def _descricao(roteiro) -> str:
     return "\n".join(linhas)[:5000]
 
 
+def _reconferir_estoque(pasta: Path, roteiro, salvo) -> dict:
+    """Reconferência do estoque guardado, no arquivo, antes de
+    publicar (28/12): chiado/marca/freeze/movimento/LUFS/estéreo
+    remedidos agora — conferência velha gravada no pronto.json não
+    prova nada. Reprovou, levanta e quem chama regera/segura."""
+    itens_velhos = (salvo.get("conferencia") or {}).get("itens") or {}
+    montagem = {
+        "arquivo": str(pasta / "video.mp4"),
+        "stem": str(pasta / "musica-stem.wav"),
+        # Procedência (legenda/efeitos/perguntas) vem do registro da
+        # montagem; o resto é remedido no arquivo por _conferir.
+        "legenda": "estoque" if itens_velhos.get(
+            "legenda_pt_queimada") else "",
+        "efeitos": [{}] * 6 if itens_velhos.get(
+            "efeitos_na_pontuacao") else [],
+        "perguntas_tela_preta": [{}] * 6 if itens_velhos.get(
+            "perguntas_frequentes_tela_preta") else [],
+    }
+    if not (pasta / "musica-stem.wav").exists():
+        raise RuntimeError(
+            "conferencia longa reprovou: estoque sem stem de musica "
+            "pra reconferir chiado")
+    return _conferir(roteiro, montagem, pasta / "capa.jpg",
+                     pasta / "quadros.jpg")
+
+
 def gerar(cfg, registro, pedido: dict) -> dict:
     """Produz a história inteira e sobe direto pro YouTube.
 
@@ -727,30 +785,45 @@ def gerar(cfg, registro, pedido: dict) -> dict:
             salvo = json.loads(guardado.read_text(encoding="utf-8"))
         except Exception:
             salvo = {}
-        # Estoque de formato velho regera antes da vaga; na hora de
-        # publicar vale o guardado (vaga das 22h nunca fica vazia
-        # por causa de formato novo).
-        if salvo.get("pronto") and (publicar or
-                salvo.get("formato_versao") == FORMATO_VERSAO):
-            if not publicar:
-                return salvo
-            descricao = _descricao(roteiro)
-            publicacao = youtube.publicar(
-                pasta / "video.mp4", roteiro["titulo"], descricao,
-                capa=str(pasta / "capa.jpg")
-                if (pasta / "capa.jpg").exists() else None)
-            resultado = {**salvo, "ok": True, "pronto": False,
-                         "youtube": publicacao["url"],
-                         "video_id": publicacao["id"],
-                         "legenda": descricao}
-            (pasta / "resultado.json").write_text(
-                json.dumps(resultado, ensure_ascii=False, indent=1),
-                encoding="utf-8")
-            guardado.unlink(missing_ok=True)
-            registro.gravar("longo", "PUBLICOU",
-                            f"estoque pronto -> {publicacao['url']}",
-                            chave)
-            return resultado
+        # Estoque reconferido no arquivo antes de qualquer uso
+        # (28/12): formato velho ou conferência velha não publica
+        # direto nem pra proteger a vaga das 22h. Reconferiu limpo,
+        # vale o guardado; reprovou, cai pra regeração abaixo e,
+        # se regerar falhar, erro alto — nunca publica torto.
+        if salvo.get("pronto"):
+            try:
+                conferencia = _reconferir_estoque(pasta, roteiro, salvo)
+            except Exception as exc:
+                registro.gravar(
+                    "longo", "ESTOQUE_REPROVOU",
+                    f"{chave}: {exc} — regerando, nao publica torto",
+                    chave)
+                guardado.unlink(missing_ok=True)
+            else:
+                salvo = {**salvo, "conferencia": conferencia,
+                         "formato_versao": FORMATO_VERSAO}
+                if not publicar:
+                    guardado.write_text(
+                        json.dumps(salvo, ensure_ascii=False, indent=1),
+                        encoding="utf-8")
+                    return salvo
+                descricao = _descricao(roteiro)
+                publicacao = youtube.publicar(
+                    pasta / "video.mp4", roteiro["titulo"], descricao,
+                    capa=str(pasta / "capa.jpg")
+                    if (pasta / "capa.jpg").exists() else None)
+                resultado = {**salvo, "ok": True, "pronto": False,
+                             "youtube": publicacao["url"],
+                             "video_id": publicacao["id"],
+                             "legenda": descricao}
+                (pasta / "resultado.json").write_text(
+                    json.dumps(resultado, ensure_ascii=False, indent=1),
+                    encoding="utf-8")
+                guardado.unlink(missing_ok=True)
+                registro.gravar("longo", "PUBLICOU",
+                                f"estoque pronto -> {publicacao['url']}",
+                                chave)
+                return resultado
     pronto = pasta / "resultado.json"
     if pronto.exists():
         try:

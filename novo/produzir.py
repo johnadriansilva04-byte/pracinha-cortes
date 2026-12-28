@@ -266,6 +266,7 @@ class Motor:
             corte, voz, legenda, pasta / "video.mp4", pasta,
             teto=self.cfg.teto_render, serie=serie or nome,
         )
+        montagem = {**montagem, "imagens": corte.get("imagens") or []}
         capa = midia.capa(corte, montagem, pasta / "capa.jpg")
         conferencia = midia.conferir(
             roteiro, filme, montagem, capa, pasta / "quadros.jpg"
@@ -388,6 +389,7 @@ class Motor:
             leg = midia.legenda(roteiro, voz, vaga["nome"], pasta / "legenda.ass")
             montagem = midia.montar(corte, voz, leg, pasta / "video.mp4", pasta,
                                     teto=self.cfg.teto_render, serie=serie)
+        montagem = {**montagem, "imagens": corte.get("imagens") or []}
         cap = midia.capa(corte, montagem, pasta / "capa.jpg")
         conferencia = midia.conferir(roteiro, filme, montagem, cap,
                                      pasta / "quadros.jpg")

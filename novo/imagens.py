@@ -105,19 +105,42 @@ def _subir(cfg, arquivo: Path, nome: str, tipo: str) -> str:
     raise RuntimeError(f"upload da imagem falhou {nome}: {ultimo}")
 
 
-def _cortar_faixa_da_marca(arquivo: Path) -> None:
+def _altura(arquivo: Path) -> int:
+    r = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "v:0",
+         "-show_entries", "stream=height", "-of", "csv=p=0",
+         str(arquivo)], capture_output=True, text=True, timeout=60)
+    try:
+        return int(r.stdout.strip())
+    except ValueError:
+        return 0
+
+
+def _cortar_faixa_da_marca(arquivo: Path, altura_pedida: int = 0) -> None:
     """Pollinations carimba a marca no canto inferior mesmo com
     nologo=true (conferencia 28/12, Personagens). Corta a faixa de
-    baixo (10%) da imagem gerada antes de qualquer uso."""
+    baixo (10%) da imagem gerada antes de qualquer uso.
+
+    Falha do corte REPROVA alto (28/12): antes o erro era engolido e
+    a imagem com carimbo entrava no vídeo. Imagem de cache já
+    cortada (altura <=92% da pedida) não corta de novo."""
+    antes = _altura(arquivo)
+    if altura_pedida and antes and antes <= altura_pedida * 0.92:
+        return
     tmp = arquivo.with_suffix(".limpa.jpg")
     r = subprocess.run(
         ["ffmpeg", "-y", "-v", "error", "-i", str(arquivo),
          "-vf", "crop=iw:ih*0.90:0:0", "-frames:v", "1", str(tmp)],
         capture_output=True, text=True, timeout=120)
-    if r.returncode == 0 and tmp.exists() and tmp.stat().st_size > 0:
-        tmp.replace(arquivo)
-    else:
+    depois = _altura(tmp) if tmp.exists() else 0
+    if (r.returncode != 0 or not tmp.exists()
+            or tmp.stat().st_size == 0
+            or (antes and not depois <= antes * 0.92)):
         tmp.unlink(missing_ok=True)
+        raise RuntimeError(
+            "imagem: corte da faixa da marca (Pollinations) falhou; "
+            f"imagem com carimbo nao entra ({r.stderr.strip()[-200:]})")
+    tmp.replace(arquivo)
 
 
 def gerar(prompt: str, cfg, largura: int = 1080, altura: int = 1920,
@@ -160,7 +183,7 @@ def gerar(prompt: str, cfg, largura: int = 1080, altura: int = 1920,
                         s in str(exc) for s in ("402", "429", "503")):
                     raise
                 time.sleep(50)
-    _cortar_faixa_da_marca(destino)
+    _cortar_faixa_da_marca(destino, altura_pedida=int(altura))
     dados = destino.read_bytes()
     if not _parece_imagem(dados):
         destino.unlink(missing_ok=True)
@@ -178,4 +201,7 @@ def gerar(prompt: str, cfg, largura: int = 1080, altura: int = 1920,
         "bytes": len(dados),
         "segundos": round(time.time() - inicio, 1),
         "licenca": "imagem gerada (pollinations.ai, uso livre)",
+        # Prova pra conferência do vídeo final (sem_marca_fonte):
+        # só chega aqui quem passou pelo corte da faixa confirmado.
+        "sem_marca_fonte": True,
     }

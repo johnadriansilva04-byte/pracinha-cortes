@@ -1044,7 +1044,9 @@ def acoplar_imagens(corte, roteiro, voz, pasta: Path, cfg=None,
             arquivo = img["arquivo"]
             if _prompt_cena(trecho)[1]:
                 arquivo = _compor_personagem_oficial(arquivo, pasta, i)
-            prontos.append({**trecho, "arquivo": arquivo})
+            prontos.append({**trecho, "arquivo": arquivo,
+                            "sem_marca_fonte": bool(
+                                img.get("sem_marca_fonte"))})
         except Exception as exc:
             falhas.append(f"{trecho['descricao'][:60]}: {exc}")
     if not prontos:
@@ -1092,8 +1094,9 @@ def acoplar_imagens(corte, roteiro, voz, pasta: Path, cfg=None,
           teto, "imagens-acopladas")
     return {**corte, "arquivo": str(destino),
             "duracao_s": duracao(destino),
-            "imagens": [{k: t[k] for k in
-                         ("inicio", "fim", "descricao", "frase", "pontos")}
+            "imagens": [{k: t.get(k) for k in
+                         ("inicio", "fim", "descricao", "frase", "pontos",
+                          "sem_marca_fonte")}
                         for t in prontos],
             "imagens_falhas": falhas}
 
@@ -1213,7 +1216,12 @@ def montar_kids(corte, leg, destino: Path, pasta: Path, teto=300):
     # única (dinâmico) não chega em -14 e a conferência reprova
     # audio_lufs_-14_aprox (Betty Boop 28/12). Comprime de leve,
     # mede e normaliza com os valores medidos (linear).
+    # Desenho de 1928 vem com chiado de filme velho: mesma limpeza
+    # dos outros caminhos (afftdn + highpass + lowpass). O Kids era
+    # o único sem, e o loudnorm levantava o chiado junto com a fala.
+    # Lowpass em 6,5 kHz: corta o chiado sem abafar a fala original.
     base = ("aresample=48000,aformat=channel_layouts=stereo,"
+            "afftdn=nr=10:nf=-38,highpass=f=70,lowpass=f=6500,"
             "acompressor=threshold=-18dB:ratio=4:attack=5:release=200")
     medido = ""
     try:
@@ -1236,7 +1244,9 @@ def montar_kids(corte, leg, destino: Path, pasta: Path, teto=300):
     filtro = (
         f"[0:v]trim=0:{total:.3f},setsar=1,subtitles={leg['arquivo']}[vout];"
         f"[0:a]{base},"
-        f"loudnorm=I=-14:TP=-1.5:LRA=11{medido},asplit=2[aout][stem]")
+        f"loudnorm=I=-14:TP=-1.5:LRA=11{medido},"
+        "aresample=48000,aformat=channel_layouts=stereo,"
+        "asplit=2[aout][stem]")
     rodar(["ffmpeg", "-y", "-v", "error", "-i", corte["arquivo"],
            "-filter_complex", filtro,
            "-map", "[vout]", "-map", "[aout]",
@@ -1246,19 +1256,32 @@ def montar_kids(corte, leg, destino: Path, pasta: Path, teto=300):
            "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2", "-shortest", str(destino),
            "-map", "[stem]", "-c:a", "pcm_s16le", str(stem)],
           teto, "montagem kids")
-    try:
+    # Segunda passada de LUFS sem engolir exceção: antes o `except:
+    # pass` escondia a correção que não rodou (e a que rodava saía
+    # sem -ar/-ac, podendo voltar mono/fora de 48 kHz). Fora da
+    # faixa depois de corrigir = erro alto, episódio não nasce torto.
+    loud = _loudness(destino)
+    if not -16.5 <= loud["lufs"] <= -11.5:
+        ganho = max(-12.0, min(12.0, -14.0 - loud["lufs"]))
+        corrigido = pasta / "video-lufs.mp4"
+        rodar(["ffmpeg", "-y", "-v", "error", "-i", str(destino),
+               "-c:v", "copy", "-af",
+               f"volume={ganho:.2f}dB,alimiter=limit=0.84,"
+               "aresample=48000,aformat=channel_layouts=stereo",
+               "-c:a", "aac", "-b:a", "160k",
+               "-ar", "48000", "-ac", "2", str(corrigido)],
+              teto, "montagem kids lufs")
+        corrigido.replace(destino)
+        # Stem acompanha o arquivo corrigido (medição honesta).
+        rodar(["ffmpeg", "-y", "-v", "error", "-i", str(destino),
+               "-vn", "-c:a", "pcm_s16le",
+               "-ar", "48000", "-ac", "2", str(stem)],
+              teto, "montagem kids stem")
         loud = _loudness(destino)
         if not -16.5 <= loud["lufs"] <= -11.5:
-            ganho = max(-12.0, min(12.0, -14.0 - loud["lufs"]))
-            corrigido = pasta / "video-lufs.mp4"
-            rodar(["ffmpeg", "-y", "-v", "error", "-i", str(destino),
-                   "-c:v", "copy", "-af",
-                   f"volume={ganho:.2f}dB,alimiter=limit=0.84",
-                   "-c:a", "aac", "-b:a", "160k", str(corrigido)],
-                  teto, "montagem kids lufs")
-            corrigido.replace(destino)
-    except Exception:
-        pass
+            raise RuntimeError(
+                f"montagem kids: LUFS {loud['lufs']:.1f} fora de "
+                "-16.5..-11.5 depois da segunda passada")
     return {"arquivo": str(destino), "duracao_s": duracao(destino),
             "musica": None, "stem": str(stem), "efeitos": [],
             "trechos_aprovados": bool(corte.get("trechos")),
@@ -1288,8 +1311,11 @@ def capa(corte, montagem, destino: Path, teto=120):
     rodar(["ffmpeg", "-y", "-v", "error", "-ss", str(melhor),
            "-i", corte["arquivo"], "-frames:v", "1", "-q:v", "2", str(destino)],
           teto, "capa")
+    # Capa parada/sólida não publica: sem quadro bom medido, a capa
+    # nasce marcada e a conferência reprova (capa_do_video).
     return {"arquivo": str(destino), "segundo": melhor,
-            "nitidez": round(nota, 2) if nota >= 0 else None, "aprovado": True}
+            "nitidez": round(nota, 2) if nota >= 0 else None,
+            "solida": nota < 0, "aprovado": nota >= 0}
 
 
 def _silencio_inicial(arquivo):
@@ -1340,6 +1366,206 @@ def _media_db(arquivo):
                         "-f", "null", "-"], capture_output=True, text=True, timeout=120)
     m = re.search(r"mean_volume:\s*(-?[\d.]+) dB", r.stderr)
     return float(m.group(1)) if m else -99.0
+
+
+# Chiado (28/12): a conferência aprovava episódio com chiado de 78 rpm
+# audível atrás da voz porque nenhum item media a faixa do chiado.
+# Medidos na mão: tortos com 36-53% da energia das pausas entre 2-8 kHz,
+# Kids limpo com 7,4% (remedido aqui: 9,0%; fila torta 15h/18h de
+# 28/12: 17-23% nas pausas). Limiar entre limpo e torto: pausa
+# acima de 14% reprova; stem de música acima de 25% reprova
+# (música limpa tem harmônico legítimo em 2-5 kHz, torto passa de 36%).
+CHIADO_LIMIAR_PAUSAS = 0.14
+CHIADO_LIMIAR_STEM = 0.25
+# Teto do stem de música: audível é >-40 dB, mas stem alto demais é a
+# cama crua/ganho estourado que traz o chiado junto. Alvo do ganho é
+# -30 dB antes do ducking; stem final acima de -24 dB reprova.
+STEM_MUSICA_TETO_DB = -24.0
+CONFERENCIA_VERSAO = 2   # 2 = sem_chiado/sem_marca_fonte/freeze (28/12)
+
+
+def _rms_janelas(arquivo, banda=False):
+    """RMS (dBFS) por janela de 0,2s, mono 48 kHz. `banda` filtra
+    2-8 kHz (a faixa do chiado) antes de medir.
+
+    Sem downsample antes do filtro: áudio torto em 96 kHz tem
+    ultrassom que aliasa pra dentro da banda ao cair pra 16 kHz e
+    a fração estourava pra 100% (medido 28/12, fila 15h/18h)."""
+    filtro = "pan=mono|c0=c0"
+    if banda:
+        filtro += ",highpass=f=2000,lowpass=f=8000"
+    filtro += (",aresample=48000,asetnsamples=n=9600,"
+               "astats=metadata=1:reset=1,"
+               "ametadata=print:key=lavfi.astats.Overall.RMS_level")
+    r = subprocess.run(["ffmpeg", "-v", "info", "-i", str(arquivo),
+                        "-vn", "-af", filtro, "-f", "null", "-"],
+                       capture_output=True, text=True, timeout=300)
+    valores = []
+    for bruto in re.findall(r"RMS_level=(-?[\d.]+|-inf)", r.stderr):
+        valores.append(-99.0 if bruto == "-inf" else float(bruto))
+    return valores
+
+
+def _fracao_banda(arquivo):
+    """Energia 2-8 kHz / energia total do arquivo inteiro (stem)."""
+    total = _media_db(arquivo)
+    if total <= -60:
+        return 0.0
+    r = subprocess.run(
+        ["ffmpeg", "-i", str(arquivo), "-af",
+         "highpass=f=2000,lowpass=f=8000,volumedetect",
+         "-f", "null", "-"], capture_output=True, text=True, timeout=180)
+    m = re.search(r"mean_volume:\s*(-?[\d.]+) dB", r.stderr)
+    if not m:
+        raise RuntimeError("conferencia: banda do chiado nao medida")
+    return min(1.0, 10 ** ((float(m.group(1)) - total) / 10.0))
+
+
+def _medir_chiado(arquivo, stem=None, stem_musica=True):
+    """Chiado remedido no vídeo FINAL: energia 2-8 kHz nas pausas
+    (janelas quietas, onde só sobra cama/chiado) e no stem de música.
+
+    Voz/fala tem energia legítima em 2-8 kHz, por isso a medida do
+    arquivo final é só nas pausas: janela pelo menos 8 dB abaixo da
+    mediana e acima do silêncio digital. Sem pausa mensurável, vale
+    o quartil mais quieto. Pausa em silêncio de verdade = limpo."""
+    cheio = _rms_janelas(arquivo)
+    banda = _rms_janelas(arquivo, banda=True)
+    n = min(len(cheio), len(banda))
+    if n < 10:
+        raise RuntimeError("conferencia: chiado nao medido (audio curto)")
+    cheio, banda = cheio[:n], banda[:n]
+    ordenado = sorted(cheio)
+    mediana = ordenado[n // 2]
+    pausas = [i for i, v in enumerate(cheio)
+              if v <= mediana - 8.0 and v > -65.0]
+    if len(pausas) < 5:
+        quietas = sorted(range(n), key=lambda i: cheio[i])
+        pausas = [i for i in quietas[:max(5, n // 4)] if cheio[i] > -65.0]
+    if pausas:
+        energia = sum(10 ** (cheio[i] / 10.0) for i in pausas)
+        energia_banda = sum(10 ** (banda[i] / 10.0) for i in pausas)
+        fracao_pausas = min(1.0, energia_banda / energia) if energia else 0.0
+    else:
+        fracao_pausas = 0.0
+    fracao_stem = None
+    stem_db = None
+    if stem and stem_musica:
+        stem_db = _media_db(stem)
+        fracao_stem = _fracao_banda(stem)
+    aprovado = (fracao_pausas <= CHIADO_LIMIAR_PAUSAS
+                and (fracao_stem is None
+                     or fracao_stem <= CHIADO_LIMIAR_STEM)
+                and (stem_db is None or stem_db <= STEM_MUSICA_TETO_DB))
+    return {"fracao_pausas": round(fracao_pausas, 4),
+            "fracao_stem": (round(fracao_stem, 4)
+                            if fracao_stem is not None else None),
+            "stem_db": stem_db,
+            "pausas_s": round(len(pausas) * 0.2, 1),
+            "limiar_pausas": CHIADO_LIMIAR_PAUSAS,
+            "limiar_stem": CHIADO_LIMIAR_STEM,
+            "stem_teto_db": STEM_MUSICA_TETO_DB,
+            "aprovado": aprovado}
+
+
+def _congelamento(arquivo):
+    """Foto/capa parada no vídeo FINAL: freeze >=2s reprova.
+
+    O corte já barrava congelamento, mas comercial (foto deslizando
+    ou tpad clonando o último quadro) e longo (sobra congelada no
+    fim) nunca eram remedidos depois da montagem."""
+    r = subprocess.run(
+        ["ffmpeg", "-i", str(arquivo), "-vf",
+         "freezedetect=n=-55dB:d=1.5", "-f", "null", "-"],
+        capture_output=True, text=True, timeout=300)
+    duracoes = [float(v) for v in
+                re.findall(r"freeze_duration:\s*([\d.]+)", r.stderr)]
+    # Freeze até o fim do arquivo não emite freeze_duration (só
+    # freeze_start): é justamente a sobra congelada no fim. Fecha
+    # a conta com a duração total.
+    inicios = [float(v) for v in
+               re.findall(r"freeze_start:\s*([\d.]+)", r.stderr)]
+    fins = [float(v) for v in
+            re.findall(r"freeze_end:\s*([\d.]+)", r.stderr)]
+    if len(inicios) > len(fins):
+        try:
+            duracoes.append(max(0.0, duracao(arquivo) - inicios[-1]))
+        except Exception:
+            duracoes.append(2.0)
+    maior = max(duracoes, default=0.0)
+    return {"congelamentos": len(duracoes), "maior_s": round(maior, 2),
+            "aprovado": maior < 2.0}
+
+
+def _sem_marca_fonte(arquivo, imagens=None):
+    """Marca da fonte (Pollinations) no canto inferior do FINAL.
+
+    Duas provas: (1) toda imagem gerada que entrou declara o corte
+    da faixa da marca confirmado na fonte — imagem sem essa prova
+    reprova; (2) o canto inferior direito do vídeo pronto é
+    remedido: carimbo de marca é desenho de alto contraste parado
+    no canto enquanto o resto do quadro mexe. Foto de produto
+    deslizando mexe o quadro inteiro junto, legenda fica fora do
+    canto extremo — nenhum dos dois é carimbo."""
+    for imagem in imagens or []:
+        if isinstance(imagem, dict) and not imagem.get("sem_marca_fonte"):
+            return {"aprovado": False, "motivo": "imagem gerada sem "
+                    "corte da faixa da marca confirmado",
+                    "canto": None}
+    # ~8 quadros espalhados, seja curto, comercial ou longo:
+    # fps fixo deixava vídeo curto sem quadro pra medir o canto.
+    try:
+        passo = max(1.0, duracao(arquivo) / 8.0)
+    except Exception:
+        passo = 4.0
+    cmd = ["ffmpeg", "-v", "error", "-i", str(arquivo),
+           "-vf", f"fps=1/{passo:g},scale=180:320", "-f", "rawvideo",
+           "-pix_fmt", "gray", "-"]
+    r = subprocess.run(cmd, capture_output=True, timeout=300)
+    larg, alt = 180, 320
+    tamanho = larg * alt
+    quadros = [r.stdout[i * tamanho:(i + 1) * tamanho]
+               for i in range(len(r.stdout) // tamanho)]
+    if len(quadros) < 3:
+        return {"aprovado": False, "motivo": "sem quadro pra medir "
+                "o canto inferior", "canto": None}
+    # Canto inferior direito: x 76-100%, y 91-100% (abaixo da legenda).
+    x0, y0 = int(larg * 0.76), int(alt * 0.91)
+
+    def canto(q):
+        return b"".join(q[y * larg + x0:(y + 1) * larg]
+                        for y in range(y0, alt))
+
+    cantos = [canto(q) for q in quadros]
+    # Aresta do canto (letra/logo tem borda dura) e contraste.
+    arestas = []
+    for c in cantos:
+        largura_canto = larg - x0
+        soma, conta = 0, 0
+        for y in range(alt - y0):
+            linha = c[y * largura_canto:(y + 1) * largura_canto]
+            soma += sum(abs(a - b) for a, b in zip(linha, linha[1:]))
+            conta += max(len(linha) - 1, 1)
+        arestas.append(soma / conta)
+    aresta = sorted(arestas)[len(arestas) // 2]
+    # Parado no canto enquanto o quadro mexe = carimbo sobreposto.
+    diffs_canto, diffs_quadro = [], []
+    for a, b, ca, cb in zip(quadros, quadros[1:], cantos, cantos[1:]):
+        diffs_canto.append(
+            sum(abs(x - y) for x, y in zip(ca[::7], cb[::7]))
+            / len(ca[::7]))
+        diffs_quadro.append(
+            sum(abs(x - y) for x, y in zip(a[::37], b[::37]))
+            / len(a[::37]))
+    diff_canto = sorted(diffs_canto)[len(diffs_canto) // 2]
+    diff_quadro = sorted(diffs_quadro)[len(diffs_quadro) // 2]
+    carimbo = aresta > 6.0 and diff_canto < 1.5 and diff_quadro > 1.0
+    return {"aprovado": not carimbo,
+            "motivo": "carimbo parado no canto inferior" if carimbo else "",
+            "canto": {"aresta": round(aresta, 2),
+                      "diff_canto": round(diff_canto, 2),
+                      "diff_quadro": round(diff_quadro, 2),
+                      "quadros": len(quadros)}}
 
 
 def _fracao_cartao(arquivo, duracao_s):
@@ -1425,6 +1651,15 @@ def conferir(roteiro, filme, montagem, cap, destino_quadros: Path):
     fracao_cartao = _fracao_cartao(arquivo, d)
     movimento = _movimento(arquivo)
     abertura = _abertura(arquivo)
+    # Chiado/marca/freeze remedidos no FINAL (28/12): nenhum item
+    # media chiado, carimbo da fonte ou foto parada depois da
+    # montagem — episódio torto aprovava e ia pra fila.
+    kids = bool(roteiro.get("sem_narracao"))
+    chiado = _medir_chiado(arquivo, montagem.get("stem"),
+                           stem_musica=not kids)
+    marca = _sem_marca_fonte(arquivo, montagem.get("imagens"))
+    congelamento = _congelamento(arquivo)
+    capa_existe = Path(cap["arquivo"]).exists()
     itens = {
         "duracao_ok": DUR_MIN_S <= d <= DUR_MAX_S,
         "resolucao_720x1280": (video.get("width"), video.get("height")) == (720, 1280),
@@ -1439,7 +1674,13 @@ def conferir(roteiro, filme, montagem, cap, destino_quadros: Path):
         "sem_cartao_texto": fracao_cartao <= 0.2,
         "abertura_filme_movimento": abertura["aprovada"],
         "filme_movimento_real": movimento["aprovado"],
-        "musica_audivel_stem": stem_db > -40,
+        # Kids: stem é o áudio original do desenho, não cama de
+        # música — audível/teto de stem não se aplicam a ele.
+        "musica_audivel_stem": kids or stem_db > -40,
+        "musica_stem_teto": kids or stem_db <= STEM_MUSICA_TETO_DB,
+        "sem_chiado": chiado["aprovado"],
+        "sem_marca_fonte": marca["aprovado"],
+        "sem_congelamento": congelamento["aprovado"],
         # Kids sem narração: quem fala é o desenho; pausa de cena
         # de até 2,5s é do filme, não silêncio morto de montagem.
 
@@ -1448,13 +1689,16 @@ def conferir(roteiro, filme, montagem, cap, destino_quadros: Path):
         "sem_silencio_morto": maior_pausa < (2.5 if roteiro.get("sem_narracao") else 1.0),
         "roteiro_aprovado": bool(roteiro.get("aprovado")),
         "filme_com_licenca": bool(filme.get("licenca")),
-        "capa_do_video": Path(cap["arquivo"]).exists(),
+        "capa_do_video": capa_existe and not cap.get("solida"),
     }
     rodar(["ffmpeg", "-y", "-v", "error", "-i", arquivo,
            "-vf", "fps=1/8,scale=180:320,tile=5x1", "-frames:v", "1",
            str(destino_quadros)], 120, "quadros")
     aprovado = all(itens.values())
-    resultado = {"itens": itens, "duracao_s": d, "stem_musica_db": stem_db,
+    resultado = {"versao": CONFERENCIA_VERSAO,
+                 "itens": itens, "duracao_s": d, "stem_musica_db": stem_db,
+                 "chiado": chiado, "marca_fonte": marca,
+                 "congelamento": congelamento,
                  "lufs": loud["lufs"], "pico_tp": loud["pico_tp"],
                  "maior_pausa_s": round(maior_pausa, 2),
                  "silencio_inicial_s": round(silencio_inicial, 2),

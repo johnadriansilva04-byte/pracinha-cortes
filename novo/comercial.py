@@ -135,6 +135,82 @@ def _ass(textos: dict, total: float, destino: Path) -> Path:
     return destino
 
 
+
+# Versão do comercial: 2 = conferência chiado/capa/marca/freeze
+# (28/12). Cache resultado.json de versão velha (pré-7847083, com
+# aprovado fixo e sem conferência) nunca reaproveita direto: ou o
+# vídeo local reconfere limpo, ou regera.
+VERSAO = 2
+
+
+def conferir(destino: Path, stem: Path, capa: Path) -> dict:
+    """Conferência do comercial no arquivo FINAL, item a item.
+
+    Antes `gerar` devolvia aprovado=True fixo sem medir nada: chiado,
+    foto parada, capa sólida e áudio torto publicavam direto pelo
+    achadinho. Reprova alto antes de qualquer upload."""
+    import json as _json
+    r = midia.rodar(
+        ["ffprobe", "-v", "error", "-show_entries",
+         "stream=codec_type,width,height,sample_rate,channels",
+         "-show_entries", "format=duration", "-of", "json",
+         str(destino)], 60, "conferencia-comercial")
+    dados = _json.loads(r.stdout)
+    video = next((s for s in dados["streams"]
+                  if s["codec_type"] == "video"), {})
+    audio = next((s for s in dados["streams"]
+                  if s["codec_type"] == "audio"), {})
+    trilhas = sum(1 for s in dados["streams"]
+                  if s["codec_type"] == "audio")
+    d = float(dados["format"]["duration"])
+    stem_db = midia._media_db(stem)
+    loud = midia._loudness(destino)
+    chiado = midia._medir_chiado(destino, stem, stem_musica=True)
+    marca = midia._sem_marca_fonte(destino)
+    congelamento = midia._congelamento(destino)
+    movimento = midia._movimento(destino)
+    # Foto de produto desliza (não é filme): movimento real aqui é
+    # deslize mensurável + nenhum freeze, não o limiar do filme.
+    foto_mexendo = (movimento["mediana"] >= 0.6
+                    and movimento["fracao_movendo"] >= 0.3)
+    capa_ok = capa.exists() and capa.stat().st_size > 0
+    itens = {
+        "duracao_ok": d >= 8.0,
+        "resolucao_720x1280": (video.get("width"),
+                               video.get("height")) == (720, 1280),
+        "audio_presente": trilhas >= 1,
+        "uma_trilha_audio_mixada": trilhas == 1,
+        "audio_estereo_48k": (str(audio.get("sample_rate")) == "48000"
+                              and int(audio.get("channels") or 0) == 2),
+        "audio_lufs_-14_aprox": -16.5 <= loud["lufs"] <= -11.5,
+        "pico_sem_clipping": loud["pico_tp"] <= -0.3,
+        "musica_audivel_stem": stem_db > -40,
+        "musica_stem_teto": stem_db <= midia.STEM_MUSICA_TETO_DB,
+        "sem_chiado": chiado["aprovado"],
+        "sem_marca_fonte": marca["aprovado"],
+        "sem_congelamento": congelamento["aprovado"],
+        "filme_movimento_real": foto_mexendo,
+        "capa_do_video": capa_ok,
+    }
+    aprovado = all(itens.values())
+    resultado = {"versao": midia.CONFERENCIA_VERSAO,
+                 "formato": "comercial", "itens": itens,
+                 "duracao_s": d, "stem_musica_db": stem_db,
+                 "lufs": loud["lufs"], "pico_tp": loud["pico_tp"],
+                 "chiado": chiado, "marca_fonte": marca,
+                 "congelamento": congelamento, "movimento": movimento,
+                 "aprovado": aprovado}
+    if not aprovado:
+        raise RuntimeError(
+            "conferencia comercial reprovou: "
+            + ", ".join(k for k, v in itens.items() if not v)
+            + f" (chiado_pausas={chiado['fracao_pausas']}, "
+              f"chiado_stem={chiado['fracao_stem']}, "
+              f"stem_db={stem_db}, freeze={congelamento['maior_s']}s, "
+              f"movimento={movimento})")
+    return resultado
+
+
 def gerar(cfg, registro, pedido: dict, subir) -> dict:
     """Produz o comercial e devolve as URLs públicas de vídeo e capa.
 
@@ -155,10 +231,41 @@ def gerar(cfg, registro, pedido: dict, subir) -> dict:
             salvo = json.loads(pronto.read_text(encoding="utf-8"))
         except Exception:
             salvo = {}
-        if salvo.get("video"):
+        if salvo.get("video") and salvo.get("versao") == VERSAO \
+                and (salvo.get("conferencia") or {}).get("aprovado"):
             registro.gravar("comercial", "REAPROVEITOU",
                             f"{chave} já saiu", chave)
             return salvo
+        if salvo.get("video"):
+            # Cache velho (pré-conferência): reconfere o arquivo
+            # local; limpo reaproveita com versão nova, torto ou
+            # sem arquivo local regera — nunca publica o torto.
+            local, stem_local, capa_local = (pasta / "video.mp4",
+                                             pasta / "musica-stem.wav",
+                                             pasta / "capa.jpg")
+            if local.exists() and stem_local.exists() \
+                    and capa_local.exists():
+                try:
+                    conferencia = conferir(local, stem_local, capa_local)
+                except Exception as exc:
+                    registro.gravar(
+                        "comercial", "CACHE_REPROVOU",
+                        f"{chave}: {exc} — regerando", chave)
+                else:
+                    salvo = {**salvo, "versao": VERSAO,
+                             "aprovado": True,
+                             "conferencia": conferencia}
+                    pronto.write_text(
+                        json.dumps(salvo, ensure_ascii=False, indent=1),
+                        encoding="utf-8")
+                    registro.gravar("comercial", "REAPROVEITOU",
+                                    f"{chave} reconferido limpo", chave)
+                    return salvo
+            else:
+                registro.gravar(
+                    "comercial", "CACHE_VELHO",
+                    f"{chave} sem versão/conferência e sem arquivo "
+                    "local pra reconferir — regerando", chave)
     registro.gravar("comercial", "INICIO",
                     f"{limpo['titulo']} ({len(limpo['imagens'])} fotos, "
                     f"{len(limpo['narracao'].split())} palavras)", chave)
@@ -193,14 +300,24 @@ def gerar(cfg, registro, pedido: dict, subir) -> dict:
     entradas += ["-i", str(voz["arquivo"]), "-i", str(musica)]
     vrefs = "".join(f"[{i}:v]" for i in range(n))
     sobra = max(0.0, total - soma)
-    pad = (f",tpad=stop_mode=clone:stop_duration={sobra:.3f}"
-           if sobra > 0.05 else "")
+    # Sobra sem foto parada: tpad clonava o último quadro (freeze
+    # no fim). Repete o rabo do último clip deslizando até cobrir.
+    if sobra > 0.05:
+        inicio_rabo = max(0.0, soma - sobra)
+        video_base = (
+            f"{vrefs}concat=n={n}:v=1:a=0,format=yuv420p,"
+            "split=2[vmain][vrab];"
+            f"[vrab]trim={inicio_rabo:.3f}:{soma:.3f},"
+            "setpts=PTS-STARTPTS[vextra];"
+            "[vmain][vextra]concat=n=2:v=1:a=0,")
+    else:
+        video_base = f"{vrefs}concat=n={n}:v=1:a=0,format=yuv420p,"
     # Mesma limpeza do curto (midia.montar): o comercial ficou pra
     # trás com música crua a 0.45 e chiado de 78 rpm audível atrás
     # da voz (reclamação do dono 28/12, medido 2-8 kHz nas pausas).
     musica_gain = midia._gain_musica(musica)
     filtro = (
-        f"{vrefs}concat=n={n}:v=1:a=0,format=yuv420p{pad},"
+        f"{video_base}"
         f"subtitles='{ass.as_posix()}'[vout];"
         f"[{n}:a]afftdn=nr=10:nf=-38,"
         "agate=threshold=0.006:ratio=2:range=0.04,"
@@ -235,6 +352,7 @@ def gerar(cfg, registro, pedido: dict, subir) -> dict:
                  "-i", str(destino), "-frames:v", "1", "-q:v", "2",
                  str(capa)], 120, "capa-comercial")
 
+    conferencia = conferir(destino, stem, capa)
     video_url = subir(destino, f"comercial-{chave}.mp4", "video/mp4")
     capa_url = subir(capa, f"comercial-{chave}-capa.jpg", "image/jpeg")
     resultado = {
@@ -247,7 +365,9 @@ def gerar(cfg, registro, pedido: dict, subir) -> dict:
         "duracao_s": midia.duracao(destino),
         "voz_s": round(total, 1),
         "fotos": n,
-        "aprovado": True,
+        "versao": VERSAO,
+        "conferencia": conferencia,
+        "aprovado": conferencia["aprovado"],
     }
     pronto.write_text(json.dumps(resultado, ensure_ascii=False, indent=1),
                       encoding="utf-8")

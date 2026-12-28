@@ -31,8 +31,13 @@ def filtro_enquadrar(entrada: str, saida: str, largura: int = LARGURA,
     fl, fa = int(largura * margem) // 2 * 2, int(altura * margem) // 2 * 2
     bl, ba = max(90, largura // 4), max(90, altura // 4)
     if movimento:
-        pos = ("overlay=x='(W-w)/2+8*sin(2*PI*t/6)':"
-               "y='(H-h)/2+10*cos(2*PI*t/7)':eval=frame")
+        # Deslize perceptível e mensurável (foto parada reprova na
+        # conferência de freeze/movimento, 28/12): amplitude dentro
+        # da margem de 4% — assunto inteiro, sem encostar na borda.
+        ax = max(6, int(largura * 0.018))
+        ay = max(6, int(altura * 0.014))
+        pos = (f"overlay=x='(W-w)/2+{ax}*sin(2*PI*t/5)':"
+               f"y='(H-h)/2+{ay}*cos(2*PI*t/6)':eval=frame")
     else:
         pos = "overlay=(W-w)/2:(H-h)/2"
     return (
