@@ -413,3 +413,8 @@ def test_voz_edge_repete_a_frase_quando_a_conexao_cai(monkeypatch, tmp_path):
     midia._edge_frase("Uma frase qualquer.", mp3, 60)
     assert len(tentativas) == 3
     assert mp3.stat().st_size > 0
+
+
+def test_montagem_sai_estereo_48k(monkeypatch, tmp_path):
+    filtro = _filtro_de_montagem(monkeypatch, tmp_path)
+    assert "aresample=48000,aformat=channel_layouts=stereo[aout]" in filtro

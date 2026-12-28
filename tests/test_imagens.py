@@ -32,3 +32,17 @@ def test_gerar_recusa_prompt_vazio(tmp_path):
         assert "vazio" in str(exc)
     else:
         raise AssertionError("deveria reprovar prompt vazio")
+
+
+def test_corta_faixa_da_marca_pollinations(tmp_path):
+    import subprocess
+    arquivo = tmp_path / "cena.jpg"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+                    "-i", "color=blue:s=200x400:d=0.1", "-frames:v", "1",
+                    str(arquivo)], check=True)
+    imagens._cortar_faixa_da_marca(arquivo)
+    saida = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "stream=height",
+         "-of", "csv=p=0", str(arquivo)],
+        capture_output=True, text=True, check=True).stdout.strip()
+    assert saida == "360"

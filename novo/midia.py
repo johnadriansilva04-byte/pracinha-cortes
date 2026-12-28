@@ -1136,9 +1136,9 @@ def montar(corte, voz, leg, destino: Path, pasta: Path, teto=300, serie=""):
         # dele não muda nada, o compressor come a diferença.
         "[musd]volume='1+{salto}*min(max((t-{cta})/0.6\\,0)\\,1)':eval=frame,"
         "afade=t=out:st={fade}:d=1,asplit=2[stem][musmix];"
-        "[3:a]aformat=sample_rates=44100:channel_layouts=stereo[fx];"
+        "[3:a]aformat=sample_rates=48000:channel_layouts=stereo[fx];"
         "[voz][musmix][fx]amix=inputs=3:duration=first:normalize=0,"
-        "loudnorm=I=-14:TP=-1.5:LRA=11[aout]"
+        "loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000,aformat=channel_layouts=stereo[aout]"
     ).format(t=total, salto=SALTO_CTA, cta=max(total - 3.0, 0),
              fade=max(total - 1.0, 0), musica_gain=ganho_musica)
     rodar(["ffmpeg", "-y", "-v", "error",
@@ -1154,7 +1154,7 @@ def montar(corte, voz, leg, destino: Path, pasta: Path, teto=300, serie=""):
            # na frente o upload demora a começar a tocar.
            "-pix_fmt", "yuv420p", "-profile:v", "high",
            "-movflags", "+faststart",
-           "-c:a", "aac", "-b:a", "160k", "-shortest", str(destino),
+           "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2", "-shortest", str(destino),
            "-map", "[stem]", "-c:a", "pcm_s16le", str(stem)], teto, "montagem")
     _registrar_uso(trilha)
     return {"arquivo": str(destino), "duracao_s": duracao(destino),
@@ -1243,7 +1243,7 @@ def montar_kids(corte, leg, destino: Path, pasta: Path, teto=300):
            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
            "-threads", "2", "-pix_fmt", "yuv420p", "-profile:v", "high",
            "-movflags", "+faststart",
-           "-c:a", "aac", "-b:a", "160k", "-shortest", str(destino),
+           "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2", "-shortest", str(destino),
            "-map", "[stem]", "-c:a", "pcm_s16le", str(stem)],
           teto, "montagem kids")
     try:
@@ -1409,13 +1409,14 @@ def conferir(roteiro, filme, montagem, cap, destino_quadros: Path):
     """Conferência item a item; reprova alto se qualquer item falhar."""
     arquivo = montagem["arquivo"]
     r = rodar(["ffprobe", "-v", "error", "-show_entries",
-               "stream=codec_type,width,height", "-show_entries", "format=duration",
+               "stream=codec_type,width,height,sample_rate,channels", "-show_entries", "format=duration",
                "-of", "json", arquivo], 60, "conferencia")
     dados = json.loads(r.stdout)
     video = next((s for s in dados["streams"] if s["codec_type"] == "video"), {})
     trilhas_audio = sum(1 for s in dados["streams"]
                         if s["codec_type"] == "audio")
     tem_audio = trilhas_audio >= 1
+    audio = next((s for s in dados["streams"] if s["codec_type"] == "audio"), {})
     d = float(dados["format"]["duration"])
     stem_db = _media_db(montagem["stem"])
     loud = _loudness(arquivo)
@@ -1429,6 +1430,8 @@ def conferir(roteiro, filme, montagem, cap, destino_quadros: Path):
         "resolucao_720x1280": (video.get("width"), video.get("height")) == (720, 1280),
         "audio_presente": tem_audio,
         "uma_trilha_audio_mixada": trilhas_audio == 1,
+        "audio_estereo_48k": (str(audio.get("sample_rate")) == "48000"
+                              and int(audio.get("channels") or 0) == 2),
         "sem_silencio_inicial": silencio_inicial < 0.25,
         "trechos_melhores_aprovados": bool(
             montagem.get("trechos_aprovados")),

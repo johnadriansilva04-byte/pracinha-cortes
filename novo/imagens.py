@@ -12,6 +12,7 @@ alto; o Muse retenta com outro prompt em vez de esperar muda.
 import hashlib
 import json
 import random
+import subprocess
 import time
 import urllib.parse
 import urllib.request
@@ -104,6 +105,21 @@ def _subir(cfg, arquivo: Path, nome: str, tipo: str) -> str:
     raise RuntimeError(f"upload da imagem falhou {nome}: {ultimo}")
 
 
+def _cortar_faixa_da_marca(arquivo: Path) -> None:
+    """Pollinations carimba a marca no canto inferior mesmo com
+    nologo=true (conferencia 28/12, Personagens). Corta a faixa de
+    baixo (10%) da imagem gerada antes de qualquer uso."""
+    tmp = arquivo.with_suffix(".limpa.jpg")
+    r = subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-i", str(arquivo),
+         "-vf", "crop=iw:ih*0.90:0:0", "-frames:v", "1", str(tmp)],
+        capture_output=True, text=True, timeout=120)
+    if r.returncode == 0 and tmp.exists() and tmp.stat().st_size > 0:
+        tmp.replace(arquivo)
+    else:
+        tmp.unlink(missing_ok=True)
+
+
 def gerar(prompt: str, cfg, largura: int = 1080, altura: int = 1920,
           seed: int | None = None, modelo: str = "flux",
           assunto: str = "", cena: str = "", subir: bool = True) -> dict:
@@ -144,6 +160,7 @@ def gerar(prompt: str, cfg, largura: int = 1080, altura: int = 1920,
                         s in str(exc) for s in ("402", "429", "503")):
                     raise
                 time.sleep(50)
+    _cortar_faixa_da_marca(destino)
     dados = destino.read_bytes()
     if not _parece_imagem(dados):
         destino.unlink(missing_ok=True)
