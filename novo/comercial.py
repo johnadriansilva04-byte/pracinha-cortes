@@ -195,19 +195,28 @@ def gerar(cfg, registro, pedido: dict, subir) -> dict:
     sobra = max(0.0, total - soma)
     pad = (f",tpad=stop_mode=clone:stop_duration={sobra:.3f}"
            if sobra > 0.05 else "")
+    # Mesma limpeza do curto (midia.montar): o comercial ficou pra
+    # trás com música crua a 0.45 e chiado de 78 rpm audível atrás
+    # da voz (reclamação do dono 28/12, medido 2-8 kHz nas pausas).
+    musica_gain = midia._gain_musica(musica)
     filtro = (
         f"{vrefs}concat=n={n}:v=1:a=0,format=yuv420p{pad},"
         f"subtitles='{ass.as_posix()}'[vout];"
-        f"[{n}:a]aformat=sample_rates=44100:channel_layouts=stereo,"
+        f"[{n}:a]afftdn=nr=10:nf=-38,"
+        "agate=threshold=0.006:ratio=2:range=0.04,"
+        "aformat=sample_rates=48000:channel_layouts=stereo,"
         "asplit=2[vozduck][voz];"
-        f"[{n + 1}:a]aformat=sample_rates=44100:channel_layouts=stereo,"
-        f"aloop=loop=-1:size=2e9,atrim=0:{soma + sobra:.3f},volume=0.45[mus];"
+        f"[{n + 1}:a]aloop=loop=-1:size=2e9,"
+        f"atrim=0:{soma + sobra:.3f},volume={musica_gain:.3f},"
+        "afftdn=nr=14:nf=-42,highpass=f=70,lowpass=f=5200,"
+        "aformat=sample_rates=48000:channel_layouts=stereo[mus];"
         "[mus][vozduck]sidechaincompress=threshold=0.06:ratio=3:"
         "attack=15:release=350[musd];"
         f"[musd]afade=t=out:st={max(soma + sobra - 2.0, 0):.3f}:d=1.5,"
         "asplit=2[stem][musmix];"
         "[voz][musmix]amix=inputs=2:duration=first:normalize=0,"
-        "loudnorm=I=-14:TP=-1.5:LRA=11[aout]")
+        "loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000,"
+        "aformat=channel_layouts=stereo[aout]")
     midia.rodar(
         ["ffmpeg", "-y", "-v", "error"] + entradas +
         ["-filter_complex", filtro,
@@ -215,7 +224,7 @@ def gerar(cfg, registro, pedido: dict, subir) -> dict:
          "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
          "-threads", "2", "-pix_fmt", "yuv420p", "-profile:v", "high",
          "-movflags", "+faststart",
-         "-c:a", "aac", "-b:a", "160k",
+         "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2",
          "-t", f"{soma + sobra + 0.5:.3f}", str(destino),
          "-map", "[stem]", "-c:a", "pcm_s16le", str(stem)],
         cfg.teto_render * 2, "montagem-comercial")
