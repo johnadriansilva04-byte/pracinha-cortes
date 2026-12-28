@@ -1,6 +1,7 @@
-"""Horário Kids (ordem do dono 28/12/2026): desenho antigo já vem
-com fala — corte 9:16 com áudio original e legenda, sem narração
-por cima, sem voz do Pracinha e sem música sobre o desenho.
+"""Horário Kids: corte 9:16 com som original do desenho e
+narração INTERCALADA do Pracinha (gancho adulto, desenho solo,
+pergunta do filho no meio, desenho solo, fecho CTA aplicativo).
+Sem música sobre o desenho; original abaixa só na fala (ducking).
 """
 from pathlib import Path
 
@@ -25,12 +26,35 @@ def test_corte_kids_leva_audio_original():
     assert "concat=n={n}:v=1:a=1" in fonte
 
 
-def test_montar_kids_sem_voz_nem_musica():
+def test_montar_kids_ducking_sem_musica():
     import inspect
     fonte = inspect.getsource(midia.montar_kids)
     assert "loudnorm=I=-14" in fonte
-    assert "narrar" not in fonte
+    assert "sidechaincompress" in fonte  # desenho abaixa na fala
     assert "_trilha" not in fonte
+
+
+def test_falas_kids_trinca_adulto():
+    falas = midia.falas_kids({
+        "cta": "KIDS",
+        "roteiro": "Você sabe o nome desse desenho? Era assim que a "
+                   "criançada ria. Comenta a palavra KIDS que eu te "
+                   "mando o aplicativo no direct."})
+    assert len(falas) == 3
+    assert "nome desse desenho" in falas[0]
+    assert "filho" in falas[1] and "século" in falas[1]
+    assert "Comenta a palavra KIDS" in falas[2]
+
+
+def test_linha_tempo_kids_desenho_respira():
+    linha = midia.linha_tempo_kids([5.0, 5.0, 5.0], 44.0)
+    assert linha[0]["inicio"] == 0.3
+    assert linha[1]["inicio"] - linha[0]["fim"] >= 3.5
+    assert linha[2]["inicio"] - linha[1]["fim"] >= 3.5
+    assert linha[2]["fim"] <= 44.0
+    import pytest
+    with pytest.raises(RuntimeError):
+        midia.linha_tempo_kids([15.0, 15.0, 15.0], 44.0)
 
 
 def test_montar_kids_loudnorm_medida_e_correcao():

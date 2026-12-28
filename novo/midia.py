@@ -844,7 +844,7 @@ def legenda(roteiro, voz, nome_serie, destino: Path):
         "Format: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, BackColour, Bold, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV",
         # Sombra (BackColour 60% preto) e contorno garantem leitura sobre céu
         # claro; MarginV 190 tira a legenda de baixo da barra do Reels.
-        "Style: Legenda,DejaVu Sans,34,&H00FFFFFF,&H00101010,&H96000000,1,1,2,1,2,28,28,190",
+        "Style: Legenda,DejaVu Sans,46,&H00FFFFFF,&H00101010,&H96000000,1,1,2,1,2,28,28,190",
         "Style: Serie,DejaVu Sans,24,&H00FFFFFF,&H00101010,&H96000000,1,1,2,1,8,28,28,40",
         "", "[Events]",
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
@@ -1167,10 +1167,74 @@ def montar(corte, voz, leg, destino: Path, pasta: Path, teto=300, serie=""):
             "aprovado": True}
 
 
-def legenda_kids(roteiro, duracao_s, nome_serie, destino: Path):
-    """Legenda queimada do Horário Kids: selo da série, tema no
-    começo e CTA no fim. Sem narração, não há fala pra legendar
-    palavra por palavra — quem fala é o desenho."""
+def falas_kids(roteiro):
+    """Trinca falada do Horário Kids (dono 28/12/2026): narração
+    INTERCALADA, nunca o vídeo inteiro. Gancho pro adulto, desenho
+    solo com som original, pergunta do filho no meio, desenho solo,
+    fecho CTA pro aplicativo. Roteiro pode trazer kids_gancho/
+    kids_meio/kids_fecho; sem isso, deriva do texto do roteiro."""
+    palavra = str(roteiro.get("cta") or "KIDS").strip().upper()
+    frases = [f.strip() for f in re.findall(r"[^.!?]+[.!?]",
+              str(roteiro.get("roteiro") or "")) if f.strip()]
+    def curta(t, teto=22):
+        w = str(t or "").split()
+        return " ".join(w[:teto]).strip()
+    gancho = curta(roteiro.get("kids_gancho") or next(
+        (f for f in frases if "?" in f), frases[0] if frases else
+        "Você lembra como era bom esses desenhos?"))
+    meio = curta(roteiro.get("kids_meio") or next(
+        (f for f in frases if "filho" in f.lower()),
+        "Já imaginou teu filho consumindo esse tipo de conteúdo "
+        "agora no século vinte e um?"))
+    fecho = curta(roteiro.get("kids_fecho") or next(
+        (f for f in frases if "comenta a palavra" in f.lower()), ""),
+        teto=26)
+    if "comenta a palavra" not in fecho.lower():
+        fecho = (fecho + " " if fecho else "") + (
+            f"Comenta a palavra {palavra} que eu te mando o "
+            "aplicativo no direct.")
+    return [gancho, meio, fecho]
+
+
+def linha_tempo_kids(duracoes, total):
+    """Onde cada fala entra: gancho no começo, meio no miolo, fecho
+    fechando. Entre falas, desenho solo com som original por pelo
+    menos 3,5s — fala demais ou gap curto reprova alto."""
+    if len(duracoes) != 3:
+        raise RuntimeError("kids: trinca de falas incompleta")
+    if sum(duracoes) > 0.6 * total:
+        raise RuntimeError(
+            f"kids: narração {sum(duracoes):.1f}s passa de 60% de "
+            f"{total:.1f}s — desenho tem que respirar solo")
+    inicios = [0.3, max(total * 0.45, 0.3 + duracoes[0] + 3.5),
+               total - 0.3 - duracoes[2]]
+    for i in range(2):
+        gap = inicios[i + 1] - (inicios[i] + duracoes[i])
+        if gap < 3.5:
+            raise RuntimeError(
+                f"kids: desenho solo de {gap:.1f}s entre falas, "
+                "mínimo 3,5s")
+    return [{"inicio": round(i, 3), "fim": round(i + d, 3)}
+            for i, d in zip(inicios, duracoes)]
+
+
+def narrar_kids(roteiro, pasta: Path, modelo):
+    """Grava a trinca falada, uma fala por arquivo, voz limpa do
+    motor (Kokoro Santa/edge). Quem posiciona e abaixa o desenho
+    embaixo da fala é montar_kids (ducking)."""
+    falas = []
+    for i, texto in enumerate(falas_kids(roteiro)):
+        voz = narrar_longo(texto, pasta / f"voz-kids-{i}.wav", modelo)
+        falas.append({"texto": texto, "arquivo": voz["arquivo"],
+                      "duracao_s": voz["duracao_s"]})
+    return {"falas": falas, "aprovado": True}
+
+
+
+def legenda_kids(roteiro, duracao_s, nome_serie, destino: Path, falas=None):
+    """Legenda queimada do Horário Kids: selo da série e, com a
+    trinca falada, cada fala grande na tela na sua janela. Sem
+    falas, tema no começo e CTA no fim (legado)."""
     tema = str(roteiro.get("tema") or "").strip()
     palavra = str(roteiro.get("cta") or "KIDS").strip().upper()
     linhas = [
@@ -1178,12 +1242,21 @@ def legenda_kids(roteiro, duracao_s, nome_serie, destino: Path):
         "PlayResY: 1280", "ScaledBorderAndShadow: yes", "",
         "[V4+ Styles]",
         "Format: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, BackColour, Bold, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV",
-        "Style: Legenda,DejaVu Sans,34,&H00FFFFFF,&H00101010,&H96000000,1,1,2,1,2,28,28,190",
+        "Style: Legenda,DejaVu Sans,46,&H00FFFFFF,&H00101010,&H96000000,1,1,2,1,2,28,28,190",
         "Style: Serie,DejaVu Sans,24,&H00FFFFFF,&H00101010,&H96000000,1,1,2,1,8,28,28,40",
         "", "[Events]",
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
         f"Dialogue: 0,0:00:00.00,{_tempo(duracao_s)},Serie,,0,0,0,,{nome_serie}",
     ]
+    if falas:
+        for f in falas:
+            texto = str(f["texto"]).replace("{", "(").replace("}", ")")
+            linhas.append(
+                f"Dialogue: 0,{_tempo(f['inicio'])},{_tempo(f['fim'])},"
+                f"Legenda,,0,0,0,,{{\\fad(90,60)}}{texto}")
+        destino.write_text("\n".join(linhas), encoding="utf-8")
+        return {"arquivo": str(destino), "trechos": len(falas),
+                "ancorada": True, "aprovado": True}
     if tema:
         linhas.append(
             f"Dialogue: 0,0:00:00.30,{_tempo(min(6.0, duracao_s))},"
@@ -1201,10 +1274,13 @@ def legenda_kids(roteiro, duracao_s, nome_serie, destino: Path):
             "ancorada": False, "aprovado": True}
 
 
-def montar_kids(corte, leg, destino: Path, pasta: Path, teto=300):
-    """Montagem do Horário Kids: corte 9:16 com a fala original do
-    desenho, legenda queimada, sem voz do Pracinha e sem música
-    por cima. Áudio normalizado pra -14 LUFS, estéreo 48 kHz."""
+def montar_kids(corte, leg, destino: Path, pasta: Path, teto=300, voz=None):
+    """Montagem do Horário Kids: corte 9:16 com som original do
+    desenho e narração INTERCALADA do Pracinha (gancho/meio/fecho,
+    dono 28/12/2026). O desenho abaixa só enquanto ele fala
+    (ducking sidechain) e volta inteiro nos trechos solo. Sem
+    música por cima. -14 LUFS, estéreo 48 kHz, voz limpa sem
+    chiado (afftdn+gate, mesma cadeia dos curtos)."""
     for nome, parte in (("corte", corte), ("legenda", leg)):
         if not parte.get("aprovado"):
             raise RuntimeError(f"montagem kids: {nome} nao aprovado")
@@ -1241,13 +1317,43 @@ def montar_kids(corte, leg, destino: Path, pasta: Path, teto=300):
                       f":offset={d['target_offset']}:linear=true")
     except Exception:
         medido = ""
-    filtro = (
-        f"[0:v]trim=0:{total:.3f},setsar=1,subtitles={leg['arquivo']}[vout];"
-        f"[0:a]{base},"
-        f"loudnorm=I=-14:TP=-1.5:LRA=11{medido},"
-        "aresample=48000,aformat=channel_layouts=stereo,"
-        "asplit=2[aout][stem]")
-    rodar(["ffmpeg", "-y", "-v", "error", "-i", corte["arquivo"],
+    entradas = ["-i", corte["arquivo"]]
+    linha = []
+    if voz and voz.get("falas"):
+        linha = linha_tempo_kids(
+            [f["duracao_s"] for f in voz["falas"]], total)
+        partes = []
+        for i, (f, t) in enumerate(zip(voz["falas"], linha), start=1):
+            entradas += ["-i", f["arquivo"]]
+            ms = int(t["inicio"] * 1000)
+            partes.append(
+                f"[{i}:a]afftdn=nr=10:nf=-38,"
+                "agate=threshold=0.006:ratio=2:range=0.04,"
+                f"aresample=48000,aformat=channel_layouts=stereo,"
+                f"adelay={ms}|{ms},apad=whole_dur={total:.3f}[v{i}]")
+        mix = "".join(f"[v{i}]" for i in range(1, len(linha) + 1))
+        filtro = (
+            f"[0:v]trim=0:{total:.3f},setsar=1,subtitles={leg['arquivo']}[vout];"
+            + ";".join(partes) + ";"
+            f"{mix}amix=inputs={len(linha)}:duration=first:normalize=0,"
+            "asplit=2[voz][vozsc];"
+            f"[0:a]{base},apad=whole_dur={total:.3f}[orig];"
+            # Ducking: desenho abaixa ~-12dB só na fala e volta
+            # inteiro no solo (release curto, sem bombear).
+            "[orig][vozsc]sidechaincompress=threshold=0.02:ratio=8:"
+            "attack=20:release=400[origd];"
+            "[origd]asplit=2[stem][origmix];"
+            "[voz][origmix]amix=inputs=2:duration=first:normalize=0,"
+            "loudnorm=I=-14:TP=-1.5:LRA=11,"
+            "aresample=48000,aformat=channel_layouts=stereo[aout]")
+    else:
+        filtro = (
+            f"[0:v]trim=0:{total:.3f},setsar=1,subtitles={leg['arquivo']}[vout];"
+            f"[0:a]{base},"
+            f"loudnorm=I=-14:TP=-1.5:LRA=11{medido},"
+            "aresample=48000,aformat=channel_layouts=stereo,"
+            "asplit=2[aout][stem]")
+    rodar(["ffmpeg", "-y", "-v", "error"] + entradas + [
            "-filter_complex", filtro,
            "-map", "[vout]", "-map", "[aout]",
            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
@@ -1285,7 +1391,9 @@ def montar_kids(corte, leg, destino: Path, pasta: Path, teto=300):
     return {"arquivo": str(destino), "duracao_s": duracao(destino),
             "musica": None, "stem": str(stem), "efeitos": [],
             "trechos_aprovados": bool(corte.get("trechos")),
-            "sem_narracao": True, "aprovado": True}
+            "narracao_intercalada": bool(linha),
+            "falas_kids": linha,
+            "sem_narracao": not linha, "aprovado": True}
 
 
 def capa(corte, montagem, destino: Path, teto=120):

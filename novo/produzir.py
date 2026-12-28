@@ -329,8 +329,10 @@ class Motor:
         self.registro.gravar("produzir", "INICIO",
                              f"{serie} {vaga['quando']}", chave)
         roteiro = midia.aprovar_roteiro(roteiro)
-        # Horário Kids: desenho já vem com fala — corte 9:16 com
-        # áudio original e legenda, sem narração por cima.
+        # Horário Kids: corte 9:16 com som original do desenho e
+        # narração INTERCALADA (gancho/meio/fecho, dono 28/12/2026):
+        # fala, para e deixa o desenho, volta no meio, fecho CTA.
+        # sem_narracao aqui = áudio original do desenho no corte.
         sem_narracao = bool(roteiro.get("sem_narracao")
                             or serie == "kids")
         if sem_narracao:
@@ -376,10 +378,19 @@ class Motor:
             raise RuntimeError(
                 f"{serie}: nenhuma fonte livre do tema com trecho aprovado")
         if sem_narracao:
+            voz_kids = midia.narrar_kids(roteiro, pasta,
+                                         self.cfg.piper_model)
+            linha = midia.linha_tempo_kids(
+                [f["duracao_s"] for f in voz_kids["falas"]],
+                corte["duracao_s"])
+            falas_leg = [{**f, **t} for f, t in
+                         zip(voz_kids["falas"], linha)]
             leg = midia.legenda_kids(roteiro, corte["duracao_s"],
-                                     vaga["nome"], pasta / "legenda.ass")
+                                     vaga["nome"], pasta / "legenda.ass",
+                                     falas=falas_leg)
             montagem = midia.montar_kids(corte, leg, pasta / "video.mp4",
-                                         pasta, teto=self.cfg.teto_render)
+                                         pasta, teto=self.cfg.teto_render,
+                                         voz=voz_kids)
         else:
             voz = midia.narrar(roteiro, pasta / "voz.wav", self.cfg.piper_model)
             # Imagem do motor na palavra: cada cena ilustra a frase que
