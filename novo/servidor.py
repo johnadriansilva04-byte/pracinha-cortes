@@ -114,12 +114,19 @@ def servir():
             pass
 
         def _responder(self, status, corpo):
+            # Cliente que caiu no meio (deploy/timeout do bot) nao
+            # transforma render pronto em erro: Broken pipe aqui e
+            # so a resposta sem destinatario, o trabalho ja foi
+            # feito e a trava solta no finally (28/12/2026).
             dados = json.dumps(corpo, ensure_ascii=False).encode("utf-8")
-            self.send_response(status)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(dados)))
-            self.end_headers()
-            self.wfile.write(dados)
+            try:
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(dados)))
+                self.end_headers()
+                self.wfile.write(dados)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
 
         def _autorizado(self) -> bool:
             if not cfg.cortes_chave:
