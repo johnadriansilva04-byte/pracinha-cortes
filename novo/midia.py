@@ -353,7 +353,8 @@ def selecionar(filme, segundos=44, roteiro=None, teto=300):
     }
 
 
-def cortar(filme, destino: Path, segundos=52, teto=300, roteiro=None):
+def cortar(filme, destino: Path, segundos=52, teto=300, roteiro=None,
+           audio_original=False):
     """Melhores partes do filme, cena a cena, em 9:16.
 
     Nada de inicio fixo: melhores.selecionar mede movimento, nitidez,
@@ -374,11 +375,23 @@ def cortar(filme, destino: Path, segundos=52, teto=300, roteiro=None):
             f"[{i}:v]fps=30,eq=brightness=0.10:contrast=1.08[cin{i}];"
             + clipes.filtro_enquadrar(f"cin{i}", f"v{i}",
                                       prefixo=f"c{i}"))
-    filtros.append("".join(f"[v{i}]" for i in range(len(selecao["trechos"])))
-                   + f"concat=n={len(selecao['trechos'])}:v=1:a=0[vout]")
+        if audio_original:
+            # Horário Kids: o desenho já vem com fala; o corte leva
+            # o áudio original junto, sem narração por cima.
+            filtros.append(f"[{i}:a]aresample=48000[a{i}]")
+    n = len(selecao["trechos"])
+    if audio_original:
+        filtros.append("".join(f"[v{i}][a{i}]" for i in range(n))
+                       + f"concat=n={n}:v=1:a=1[vout][aout]")
+        saida_audio = ["-map", "[aout]", "-c:a", "aac", "-b:a", "160k"]
+    else:
+        filtros.append("".join(f"[v{i}]" for i in range(n))
+                       + f"concat=n={n}:v=1:a=0[vout]")
+        saida_audio = ["-an"]
     rodar(["ffmpeg", "-y", "-v", "error"] + entradas +
-          ["-filter_complex", ";".join(filtros), "-map", "[vout]",
-           "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+          ["-filter_complex", ";".join(filtros), "-map", "[vout]"]
+          + saida_audio +
+          ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
            "-threads", "2", str(destino)], teto, "corte")
     # Movimento provado no corte final: sem congelamento >=2s.
     r = subprocess.run(
@@ -1107,6 +1120,66 @@ def montar(corte, voz, leg, destino: Path, pasta: Path, teto=300, serie=""):
             "aprovado": True}
 
 
+def legenda_kids(roteiro, duracao_s, nome_serie, destino: Path):
+    """Legenda queimada do Horário Kids: selo da série, tema no
+    começo e CTA no fim. Sem narração, não há fala pra legendar
+    palavra por palavra — quem fala é o desenho."""
+    tema = str(roteiro.get("tema") or "").strip()
+    palavra = str(roteiro.get("cta") or "KIDS").strip().upper()
+    linhas = [
+        "[Script Info]", "ScriptType: v4.00+", "PlayResX: 720",
+        "PlayResY: 1280", "ScaledBorderAndShadow: yes", "",
+        "[V4+ Styles]",
+        "Format: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, BackColour, Bold, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV",
+        "Style: Legenda,DejaVu Sans,34,&H00FFFFFF,&H00101010,&H96000000,1,1,2,1,2,28,28,190",
+        "Style: Serie,DejaVu Sans,24,&H00FFFFFF,&H00101010,&H96000000,1,1,2,1,8,28,28,40",
+        "", "[Events]",
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+        f"Dialogue: 0,0:00:00.00,{_tempo(duracao_s)},Serie,,0,0,0,,{nome_serie}",
+    ]
+    if tema:
+        linhas.append(
+            f"Dialogue: 0,0:00:00.30,{_tempo(min(6.0, duracao_s))},"
+            f"Legenda,,0,0,0,,{{\\fad(90,60)}}{tema}")
+    linhas.append(
+        f"Dialogue: 0,{_tempo(max(duracao_s - 4.0, 0))},"
+        f"{_tempo(duracao_s)},Legenda,,0,0,0,,"
+        f"{{\\fad(90,60)}}Comenta a palavra {palavra}")
+    destino.write_text("\n".join(linhas), encoding="utf-8")
+    return {"arquivo": str(destino), "trechos": 2,
+            "ancorada": False, "aprovado": True}
+
+
+def montar_kids(corte, leg, destino: Path, pasta: Path, teto=300):
+    """Montagem do Horário Kids: corte 9:16 com a fala original do
+    desenho, legenda queimada, sem voz do Pracinha e sem música
+    por cima. Áudio normalizado pra -14 LUFS, estéreo 48 kHz."""
+    for nome, parte in (("corte", corte), ("legenda", leg)):
+        if not parte.get("aprovado"):
+            raise RuntimeError(f"montagem kids: {nome} nao aprovado")
+    total = corte["duracao_s"]
+    if not 30 <= total <= 46:
+        raise RuntimeError(f"montagem kids: total {total:.1f}s fora de 30-46s")
+    stem = pasta / "audio-original-stem.wav"
+    filtro = (
+        f"[0:v]trim=0:{total:.3f},setsar=1,subtitles={leg['arquivo']}[vout];"
+        "[0:a]aresample=48000,aformat=channel_layouts=stereo,"
+        "loudnorm=I=-14:TP=-1.5:LRA=11,asplit=2[aout][stem]")
+    rodar(["ffmpeg", "-y", "-v", "error", "-i", corte["arquivo"],
+           "-filter_complex", filtro,
+           "-map", "[vout]", "-map", "[aout]",
+           "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+           "-threads", "2", "-pix_fmt", "yuv420p", "-profile:v", "high",
+           "-movflags", "+faststart",
+           "-c:a", "aac", "-b:a", "160k", "-shortest", str(destino),
+           "-map", "[stem]", "-c:a", "pcm_s16le", str(stem)],
+          teto, "montagem kids")
+    return {"arquivo": str(destino), "duracao_s": duracao(destino),
+            "musica": None, "stem": str(stem), "efeitos": [],
+            "trechos_aprovados": bool(corte.get("trechos")),
+            "sem_narracao": True, "aprovado": True}
+
+
 def capa(corte, montagem, destino: Path, teto=120):
     """Quadro mais nítido do próprio vídeo, sem arte/texto.
 
@@ -1279,9 +1352,12 @@ def conferir(roteiro, filme, montagem, cap, destino_quadros: Path):
         "abertura_filme_movimento": abertura["aprovada"],
         "filme_movimento_real": movimento["aprovado"],
         "musica_audivel_stem": stem_db > -40,
+        # Kids sem narração: quem fala é o desenho; pausa de cena
+        # de até 2,5s é do filme, não silêncio morto de montagem.
+
         "audio_lufs_-14_aprox": -16.5 <= loud["lufs"] <= -11.5,
         "pico_sem_clipping": loud["pico_tp"] <= -0.3,
-        "sem_silencio_morto": maior_pausa < 1.0,
+        "sem_silencio_morto": maior_pausa < (2.5 if roteiro.get("sem_narracao") else 1.0),
         "roteiro_aprovado": bool(roteiro.get("aprovado")),
         "filme_com_licenca": bool(filme.get("licenca")),
         "capa_do_video": Path(cap["arquivo"]).exists(),

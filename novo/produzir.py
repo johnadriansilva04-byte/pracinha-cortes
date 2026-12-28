@@ -327,6 +327,12 @@ class Motor:
         self.registro.gravar("produzir", "INICIO",
                              f"{serie} {vaga['quando']}", chave)
         roteiro = midia.aprovar_roteiro(roteiro)
+        # Horário Kids: desenho já vem com fala — corte 9:16 com
+        # áudio original e legenda, sem narração por cima.
+        sem_narracao = bool(roteiro.get("sem_narracao")
+                            or serie == "kids")
+        if sem_narracao:
+            roteiro = {**roteiro, "sem_narracao": True}
 
         filme = corte = None
         banidos = fontes.carregar_banidos(self.cfg, self.registro)
@@ -338,9 +344,11 @@ class Motor:
                 # Melhores partes ja aqui: filme fora do tema ou sem
                 # trecho bom reprova alto e pula pro proximo candidato,
                 # nunca entrega torto em silencio.
-                corte = midia.cortar(filme, pasta / "corte-916.mp4",
-                                     teto=self.cfg.teto_render,
-                                     roteiro=roteiro)
+                corte = midia.cortar(
+                    filme, pasta / "corte-916.mp4",
+                    segundos=44 if sem_narracao else 52,
+                    teto=self.cfg.teto_render, roteiro=roteiro,
+                    audio_original=sem_narracao)
                 break
             except Exception as exc:
                 filme = corte = None
@@ -349,14 +357,20 @@ class Motor:
         if not filme or not corte:
             raise RuntimeError(
                 f"{serie}: nenhuma fonte livre do tema com trecho aprovado")
-        voz = midia.narrar(roteiro, pasta / "voz.wav", self.cfg.piper_model)
-        # Imagem do motor na palavra: cada cena ilustra a frase que
-        # fala daquele assunto, intercalada com o filme (26/12/2026).
-        corte = midia.acoplar_imagens(corte, roteiro, voz, pasta,
-                                      cfg=self.cfg)
-        leg = midia.legenda(roteiro, voz, vaga["nome"], pasta / "legenda.ass")
-        montagem = midia.montar(corte, voz, leg, pasta / "video.mp4", pasta,
-                                teto=self.cfg.teto_render, serie=serie)
+        if sem_narracao:
+            leg = midia.legenda_kids(roteiro, corte["duracao_s"],
+                                     vaga["nome"], pasta / "legenda.ass")
+            montagem = midia.montar_kids(corte, leg, pasta / "video.mp4",
+                                         pasta, teto=self.cfg.teto_render)
+        else:
+            voz = midia.narrar(roteiro, pasta / "voz.wav", self.cfg.piper_model)
+            # Imagem do motor na palavra: cada cena ilustra a frase que
+            # fala daquele assunto, intercalada com o filme (26/12/2026).
+            corte = midia.acoplar_imagens(corte, roteiro, voz, pasta,
+                                          cfg=self.cfg)
+            leg = midia.legenda(roteiro, voz, vaga["nome"], pasta / "legenda.ass")
+            montagem = midia.montar(corte, voz, leg, pasta / "video.mp4", pasta,
+                                    teto=self.cfg.teto_render, serie=serie)
         cap = midia.capa(corte, montagem, pasta / "capa.jpg")
         conferencia = midia.conferir(roteiro, filme, montagem, cap,
                                      pasta / "quadros.jpg")
