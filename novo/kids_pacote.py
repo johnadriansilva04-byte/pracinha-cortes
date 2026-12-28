@@ -1,4 +1,4 @@
-"""Pracinha em Ação x Horário Kids: uma história, 30 dias, viva.
+"""Pracinha Kids x Horário Kids: uma história, 30 dias, viva.
 
 Desenho do dono (28/12/2026):
 - NÃO produzir os 30 dias de uma vez. Produz-se o ROTEIRO do arco
@@ -51,7 +51,7 @@ MEIOS = [
 ]
 FECHOS = [
     "Comenta KIDS que eu te mando o aplicativo do Pracinha pra ele brincar.",
-    "Comenta KIDS e eu te passo o Pracinha em Ação no direct.",
+    "Comenta KIDS e eu te passo o Pracinha Kids no direct.",
     "Quer o app pra teu filho? Comenta KIDS.",
     "Comenta KIDS que o link do aplicativo vai pro teu direct.",
 ]
@@ -194,7 +194,7 @@ def montar_arco(roteiro: dict, inicio: date) -> dict:
         "versao": 1,
         "chave": f"kids-arco-{chave}",   # Lei 1: conferir antes de repetir
         "historia": {"id": roteiro.get("id") or "pracinha-em-acao",
-                     "title": roteiro.get("titulo") or "Pracinha em Ação",
+                     "title": roteiro.get("titulo") or "Pracinha Kids",
                      "description": roteiro.get("descricao") or "",
                      "theme": roteiro.get("tema") or ""},
         "inicio": inicio.isoformat(),

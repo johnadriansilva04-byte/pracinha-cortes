@@ -1,4 +1,4 @@
-# Pracinha em Ação x Horário Kids — ciclo de 30 dias
+# Pracinha Kids x Horário Kids — ciclo de 30 dias
 
 Uma história só, 30 dias, viva. **Não produzir tudo de uma vez:**
 roteiro do arco inteiro escrito, fabricação um dia por vez
