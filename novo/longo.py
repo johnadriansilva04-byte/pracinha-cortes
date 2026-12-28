@@ -35,7 +35,12 @@ PAUSA_FLAG = ".pausar-render"           # em cfg.data_dir: standby entre cenas
 # 4 = chiado/marca/freeze conferidos + ganho de música -30/teto 2
 # (28/12): estoque de versão velha reconfere antes de publicar e,
 # reprovando, regera — nunca publica torto pra proteger a vaga.
-FORMATO_VERSAO = 4
+# 5 = Henrietta reprovou 5x sem_chiado+sem_congelamento (28/12):
+# cama do longo com lowpass duplo 1400 (mais que o curto) e efeito
+# da pontuação filtrado (whoosh varre até 3,2 kHz bem na pausa
+# medida), deslize sutil contínuo na montagem pra cena/foto parada
+# não congelar — cartão preto de ~1,1s segue legítimo (<2s).
+FORMATO_VERSAO = 5
 
 
 def _linha_tempo(tomadas):
@@ -181,11 +186,18 @@ def _pretear(linha, fronteiras, total, perguntas=None):
 
 
 def _mexer(fronteiras):
-    """Tremida curta da tela na virada de cena (crop andando)."""
-    if not fronteiras:
-        return "scale=1280:720"
-    x = ["16"]
-    y = ["9"]
+    """Deslize sutil contínuo + tremida curta na virada de cena.
+
+    Cena de fonte parada (foto de laboratório, documento, microscópio
+    da Henrietta) congelava >=2s e reprovava o longo inteiro no fim
+    do render — e a retomada reusava a mesma tomada, reprovando de
+    novo. O deslize anda dentro da margem do crop que já existia
+    (1312x738 -> 1280x720, sem zoom novo nem borda a mais): foto
+    parada mexe de verdade, filme em movimento só ganha respiro.
+    Cartão preto (~1,1s) entra depois e segue freeze legítimo <2s.
+    """
+    x = ["16+9*sin(2*PI*t/7)"]
+    y = ["9+5*cos(2*PI*t/9)"]
     for f in fronteiras:
         x.append(f"5*sin(36*t)*exp(-6*max(t-{f:.3f}\\,0))"
                  f"*between(t\\,{f:.3f}\\,{f + 0.45:.3f})")
@@ -594,12 +606,21 @@ def _montar(tomadas, voz_total: Path, destino: Path, pasta: Path,
         f"[{n + 1}:a]aformat=sample_rates=48000:channel_layouts=stereo,"
         f"aloop=loop=-1:size=2e9,atrim=0:{total:.3f},"
         f"volume={ganho_musica:.3f},afftdn=nr=18:nf=-45,"
-        "highpass=f=70,lowpass=f=1800[mus];"
+        # Longo filtra mais que o curto (lowpass simples 1800): a
+        # pausa dramática é longa, a cama sobe sem ducking e o
+        # chiado 2-8 kHz da gravação antiga domina a janela quieta
+        # medida. Duplo 1400 derruba a fração sem enterrar a cama
+        # (ganho segue -30/teto 2, stem audível acima de -40 dB).
+        "highpass=f=70,lowpass=f=1400,lowpass=f=1400[mus];"
         "[mus][vozduck]sidechaincompress=threshold=0.06:ratio=3:"
         "attack=15:release=350[musd];"
         f"[musd]volume='1+0.8*min(max((t-{fade_ini:.3f})/0.8\\,0)\\,1)':eval=frame,"
         f"afade=t=out:st={max(total - 2.0, 0):.3f}:d=1.5,asplit=2[stem][musmix];"
-        f"[{n + 2}:a]aformat=sample_rates=48000:channel_layouts=stereo[fx];"
+        # Efeito também filtrado no longo: whoosh varre até 3,2 kHz
+        # e cai em toda pontuação, bem na pausa que a conferência
+        # mede — sozinho ele empurrava a fração 2-8 kHz pro limiar.
+        f"[{n + 2}:a]aformat=sample_rates=48000:channel_layouts=stereo,"
+        "lowpass=f=1600,lowpass=f=1600[fx];"
         "[voz][musmix][fx]amix=inputs=3:duration=first:normalize=0,"
         "loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000,"
         "aformat=channel_layouts=stereo[aout]")
@@ -703,9 +724,15 @@ def _conferir(roteiro, montagem, capa_path: Path,
         "trilhas_audio": trilhas, "quadros": str(destino_quadros),
         "aprovado": aprovado}
     if not aprovado:
+        # Número junto do item: reprovar 5x sem dizer quanto faltou
+        # (Henrietta, 28/12) obriga a adivinhar a causa.
         raise RuntimeError(
             "conferencia longa reprovou: " +
-            ", ".join(k for k, v in itens.items() if not v))
+            ", ".join(k for k, v in itens.items() if not v) +
+            f" (chiado_pausas={chiado['fracao_pausas']}, "
+            f"chiado_stem={chiado['fracao_stem']}, "
+            f"stem_db={chiado['stem_db']}, "
+            f"freeze={congelamento['maior_s']}s)")
     return resultado
 
 

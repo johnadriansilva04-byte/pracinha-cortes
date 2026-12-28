@@ -305,3 +305,93 @@ def test_perguntas_frequentes_na_tela_preta(tmp_path):
     filtros = longo._pretear(linha, [40.0], 240.0, perguntas)
     assert "1.00*max(0" in filtros[0]  # preto de verdade no cartão
     assert longo.FORMATO_VERSAO >= 3
+
+
+def test_montagem_longa_filtra_cama_e_efeito_mais_que_curto(
+        tmp_path, monkeypatch):
+    """Henrietta 28/12: sem_chiado reprovava 5x. Cama do longo leva
+    lowpass duplo 1400 (curto: simples 1800) e o whoosh da pontuação
+    — que varre até 3,2 kHz bem na pausa medida — também é filtrado.
+    Deslize contínuo entra mesmo sem fronteira de cena."""
+    voz = tmp_path / "voz-total.wav"; voz.write_bytes(b"")
+    comandos = []
+    monkeypatch.setattr(longo.midia, "_trilha", lambda serie: "epica")
+    monkeypatch.setattr(longo.midia, "_musica",
+                        lambda pasta, trilha, teto=180: tmp_path / "m.mp3")
+    monkeypatch.setattr(longo.midia, "duracao", lambda p: 60.0)
+    monkeypatch.setattr(longo.midia, "rodar",
+                        lambda cmd, *a, **k: comandos.append(cmd))
+    tomadas = [{"video": str(tmp_path / "a.mp4")}]
+    longo._montar(tomadas, voz, tmp_path / "v.mp4", tmp_path, "doc",
+                  teto=60)
+    filtro = comandos[0][comandos[0].index("-filter_complex") + 1]
+    assert "lowpass=f=1400,lowpass=f=1400[mus]" in filtro
+    assert "lowpass=f=1600,lowpass=f=1600[fx]" in filtro
+    assert "sin(2*PI*t/7)" in filtro  # deslize contínuo anti-freeze
+    assert "sin(2*PI*t/7)" in longo._mexer([])
+
+
+def test_longo_cena_parada_e_chiado_aprovam_na_trava(
+        tmp_path, monkeypatch):
+    """Regressão Henrietta (28/12): cena de foto parada + cama de
+    gravação antiga chiada + whoosh em cada pausa reprovavam
+    sem_congelamento e sem_chiado 5x, sem afrouxar limiar nenhum.
+    A montagem de verdade tem que passar nas duas travas, com a
+    música ainda audível no stem (>-40 dB)."""
+    import shutil
+    import subprocess
+
+    if not shutil.which("ffmpeg"):
+        pytest.skip("sem ffmpeg no ambiente")
+    from novo import midia
+
+    def rodar(cmd):
+        subprocess.run(cmd, check=True, capture_output=True, timeout=300)
+
+    # Cena parada: foto de laboratório segurada 14s.
+    rodar(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i",
+           "testsrc2=size=1280x720:rate=1:duration=1", "-frames:v", "1",
+           str(tmp_path / "foto.jpg")])
+    cena = tmp_path / "cena.mp4"
+    rodar(["ffmpeg", "-y", "-v", "error", "-loop", "1", "-t", "14",
+           "-i", str(tmp_path / "foto.jpg"), "-vf", "fps=30,scale=1280:720",
+           "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+           "-pix_fmt", "yuv420p", str(cena)])
+    # Voz com pausa dramática longa a cada frase (2,2s fala, 0,8s respiro).
+    voz = tmp_path / "voz.wav"
+    rodar(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i",
+           "sine=frequency=250:duration=14:sample_rate=48000",
+           "-af", "volume='0.18*lt(mod(t,3),2.2)':eval=frame",
+           "-ac", "1", str(voz)])
+    # Cama 78 rpm: tom grave sob chiado branco forte.
+    musica = tmp_path / "musica.wav"
+    rodar(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i",
+           "sine=frequency=330:duration=14:sample_rate=48000",
+           "-f", "lavfi", "-i", "anoisesrc=d=14:c=white:a=0.5:r=48000",
+           "-filter_complex",
+           # Chiado de 78 rpm nao e branco ate 24 kHz: a gravacao
+           # antiga ja nasce limitada, o chiado mora em 2-8 kHz.
+           "[0:a]volume=0.30[m];"
+           "[1:a]highpass=f=1800,lowpass=f=8000,volume=0.50[n];"
+           "[m][n]amix=inputs=2:normalize=0[a]",
+           "-map", "[a]", "-ac", "2", str(musica)])
+    monkeypatch.setattr(longo.midia, "_trilha", lambda serie: "epica")
+    monkeypatch.setattr(longo.midia, "_musica",
+                        lambda pasta, trilha, teto=180: musica)
+    monkeypatch.setattr(longo.midia, "_registrar_uso",
+                        lambda trilha: None)
+    # Frase longa unica: legenda fica parada segundos (era o trecho
+    # que congelava), respiro da voz segue a cada 3s no audio.
+    trechos = ["Ela entrou no hospital e ninguem sabia o nome dela."]
+    tomadas = [{"video": str(cena), "pergunta": "",
+                "voz": {"duracao_s": 14.0, "trechos_texto": trechos,
+                        "frases_tempo": [
+                            {"inicio": 0.0, "fim": 13.5}]}}]
+    montagem = longo._montar(tomadas, voz, tmp_path / "video.mp4",
+                             tmp_path, "documentario", teto=300)
+    chiado = midia._medir_chiado(montagem["arquivo"], montagem["stem"])
+    assert chiado["aprovado"] is True, chiado
+    congelamento = midia._congelamento(montagem["arquivo"])
+    assert congelamento["aprovado"] is True, congelamento
+    assert chiado["fracao_pausas"] <= midia.CHIADO_LIMIAR_PAUSAS
+    assert chiado["stem_db"] > -40  # cama filtrada, mas audível
