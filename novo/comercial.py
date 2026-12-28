@@ -325,7 +325,7 @@ def gerar(cfg, registro, pedido: dict, subir) -> dict:
         "asplit=2[vozduck][voz];"
         f"[{n + 1}:a]aloop=loop=-1:size=2e9,"
         f"atrim=0:{soma + sobra:.3f},volume={musica_gain:.3f},"
-        "afftdn=nr=14:nf=-42,highpass=f=70,lowpass=f=5200,"
+        "afftdn=nr=14:nf=-42,highpass=f=70,lowpass=f=1800,"
         "aformat=sample_rates=48000:channel_layouts=stereo[mus];"
         "[mus][vozduck]sidechaincompress=threshold=0.06:ratio=3:"
         "attack=15:release=350[musd];"

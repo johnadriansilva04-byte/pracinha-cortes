@@ -1131,7 +1131,7 @@ def montar(corte, voz, leg, destino: Path, pasta: Path, teto=300, serie=""):
         # entre 2 e 8 kHz. Afftdn e o lowpass tiram o chiado e deixam a
         # faixa só como cama, sem competir com a voz.
         "[2:a]aloop=loop=-1:size=2e9,atrim=0:{t},volume={musica_gain:.3f},"
-        "afftdn=nr=14:nf=-42,highpass=f=70,lowpass=f=5200,afade=t=in:d=0.8[mus];"
+        "afftdn=nr=14:nf=-42,highpass=f=70,lowpass=f=1800,afade=t=in:d=0.8[mus];"
         # Ducking suave (ratio 3): ratio 5 com threshold baixo enterrava a
         # música a -40dB e reprovava a conferência.
         "[mus][vozsc]sidechaincompress=threshold=0.06:ratio=3:attack=15:release=350[musd];"
@@ -1825,6 +1825,10 @@ def conferir(roteiro, filme, montagem, cap, destino_quadros: Path):
                  "filme": filme.get("identificador") or "",
                  "quadros": str(destino_quadros), "aprovado": aprovado}
     if not aprovado:
+        detalhe = ""
+        if not itens.get("sem_chiado"):
+            detalhe = f" (chiado_pausas={chiado['fracao_pausas']}, chiado_stem={chiado['fracao_stem']}, stem_db={chiado['stem_db']})"
         raise RuntimeError("conferencia reprovou: " +
-                           ", ".join(k for k, v in itens.items() if not v))
+                           ", ".join(k for k, v in itens.items() if not v)
+                           + detalhe)
     return resultado

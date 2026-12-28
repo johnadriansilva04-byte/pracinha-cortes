@@ -594,7 +594,7 @@ def _montar(tomadas, voz_total: Path, destino: Path, pasta: Path,
         f"[{n + 1}:a]aformat=sample_rates=48000:channel_layouts=stereo,"
         f"aloop=loop=-1:size=2e9,atrim=0:{total:.3f},"
         f"volume={ganho_musica:.3f},afftdn=nr=18:nf=-45,"
-        "highpass=f=70,lowpass=f=4500[mus];"
+        "highpass=f=70,lowpass=f=1800[mus];"
         "[mus][vozduck]sidechaincompress=threshold=0.06:ratio=3:"
         "attack=15:release=350[musd];"
         f"[musd]volume='1+0.8*min(max((t-{fade_ini:.3f})/0.8\\,0)\\,1)':eval=frame,"
