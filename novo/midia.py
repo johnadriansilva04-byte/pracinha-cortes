@@ -1458,10 +1458,10 @@ def _loudness(arquivo):
     return {"lufs": float(m.group(1)), "pico_tp": float(m.group(2))}
 
 
-def _gain_musica(arquivo, alvo_db=-30.0, teto=2.0) -> float:
+def _gain_musica(arquivo, alvo_db=-23.0, teto=3.5) -> float:
     """Ganho por faixa: o acervo varia muito de volume e o volume fixo
     reprovava a conferencia nas faixas quietas (musica_audivel_stem).
-    Normaliza a media pra ~-30dB antes do ducking; sem medicao, 0.55.
+    Normaliza a media pra ~-23dB antes do ducking (lowpass 1800 tirou energia da cama; stem caia pra -41dB e reprovava audivel/chiado nas pausas, 28/12); sem medicao, 0.55.
 
     -26dB com teto 4.0 levantava o chiado das gravações antigas junto com
     a música: a faixa quieta ganhava 4x e o chiado vinha no mesmo ganho."""
