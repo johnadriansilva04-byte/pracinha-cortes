@@ -386,3 +386,30 @@ def test_janela_de_duracao_e_uma_so(monkeypatch, tmp_path):
     import pytest
     with pytest.raises(RuntimeError, match="fora de 30-46s"):
         midia.montar(corte, longe, leg, tmp_path / "b.mp4", tmp_path)
+
+
+def test_voz_edge_repete_a_frase_quando_a_conexao_cai(monkeypatch, tmp_path):
+    # 27/12: longo Henrietta morreu com "close code 1006" do edge;
+    # uma frase caída não pode derrubar a cena inteira.
+    tentativas = []
+
+    class R:
+        def __init__(self, rc, err=""):
+            self.returncode = rc
+            self.stderr = err
+
+    def falso_run(cmd, **kw):
+        tentativas.append(cmd)
+        destino = cmd[cmd.index("--write-media") + 1]
+        if len(tentativas) < 3:
+            return R(1, "close code 1006")
+        with open(destino, "wb") as f:
+            f.write(b"mp3")
+        return R(0)
+
+    monkeypatch.setattr(midia.subprocess, "run", falso_run)
+    monkeypatch.setattr(midia.time, "sleep", lambda s: None)
+    mp3 = tmp_path / "frase.mp3"
+    midia._edge_frase("Uma frase qualquer.", mp3, 60)
+    assert len(tentativas) == 3
+    assert mp3.stat().st_size > 0

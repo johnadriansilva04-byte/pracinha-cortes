@@ -550,6 +550,30 @@ def _narrar_uma_vez(py, modelo, frases, destino, escala, teto):
             parte.unlink(missing_ok=True)
 
 
+def _edge_frase(frase, mp3: Path, teto, extras=()):
+    """Uma frase no edge-tts, com nova tentativa em queda de conexão.
+
+    27/12: o longo Henrietta morreu com "close code 1006" — o
+    websocket do edge caiu no meio e uma frase derrubou a cena
+    inteira. Queda transitória se resolve repetindo a frase, não
+    o episódio: até 3 tentativas com respiro, arquivo parcial fora.
+    """
+    ultimo = ""
+    for tentativa in range(3):
+        mp3.unlink(missing_ok=True)
+        r = subprocess.run(
+            [sys.executable, "-m", "edge_tts", "--voice",
+             "pt-BR-AntonioNeural", "--pitch=-6Hz", *extras,
+             "--text", frase, "--write-media", str(mp3)],
+            capture_output=True, text=True, timeout=teto)
+        if r.returncode == 0 and mp3.exists() and mp3.stat().st_size:
+            return
+        ultimo = (r.stderr or "").strip()[-300:]
+        if tentativa < 2:
+            time.sleep(2 * (tentativa + 1))
+    raise RuntimeError(f"voz edge: {ultimo}")
+
+
 def _narrar_edge(roteiro, destino: Path, teto=180):
     """Voz de reserva pelo edge-tts, frase por frase.
 
@@ -573,19 +597,11 @@ def _narrar_edge(roteiro, destino: Path, teto=180):
                 mp3 = pasta / f".{destino.stem}-edge{i}.mp3"
                 wav = pasta / f".{destino.stem}-edge{i}.wav"
                 partes.append((mp3, wav))
-                cmd = [sys.executable, "-m", "edge_tts", "--voice",
-                       "pt-BR-AntonioNeural", "--pitch=-6Hz"]
-                if taxa:
-                    # CLI do edge come o "+" inicial; negativo passa,
-                    # positivo vai como --rate=+N% so se taxa != 0 e
-                    # mesmo assim validado no destino.
-                    cmd.append(f"--rate={sinal}")
-                r = subprocess.run(
-                    cmd + [
-                     "--text", frase, "--write-media", str(mp3)],
-                    capture_output=True, text=True, timeout=teto)
-                if r.returncode != 0:
-                    raise RuntimeError(f"voz edge: {r.stderr.strip()[-300:]}")
+                # CLI do edge come o "+" inicial; negativo passa,
+                # positivo vai como --rate=+N% so se taxa != 0 e
+                # mesmo assim validado no destino.
+                extras = [f"--rate={sinal}"] if taxa else []
+                _edge_frase(frase, mp3, teto, extras)
                 rodar(["ffmpeg", "-y", "-v", "error", "-i", str(mp3),
                        "-ar", "22050", "-ac", "1", str(wav)], 120, "voz-wav")
             tempos = _montar_voz([wav for _, wav in partes], frases, destino, teto)
@@ -663,13 +679,8 @@ def _narrar_edge_livre(texto, destino: Path, teto=900):
             mp3 = pasta / f".{destino.stem}-longo{i}.mp3"
             wav = pasta / f".{destino.stem}-longo{i}.wav"
             partes.append((mp3, wav))
-            r = subprocess.run(
-                [sys.executable, "-m", "edge_tts", "--voice",
-                 "pt-BR-AntonioNeural", "--pitch=-6Hz",  # sem --rate: o CLI come o "+" de +0% e o edge recusa "0%"
-                 "--text", frase, "--write-media", str(mp3)],
-                capture_output=True, text=True, timeout=teto)
-            if r.returncode != 0:
-                raise RuntimeError(f"voz edge: {r.stderr.strip()[-300:]}")
+            # sem --rate: o CLI come o "+" de +0% e o edge recusa "0%"
+            _edge_frase(frase, mp3, teto)
             rodar(["ffmpeg", "-y", "-v", "error", "-i", str(mp3),
                    "-ar", "22050", "-ac", "1", str(wav)], 120, "voz-wav")
         tempos = _montar_voz([wav for _, wav in partes], frases,
