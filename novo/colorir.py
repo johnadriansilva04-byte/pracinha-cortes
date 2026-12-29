@@ -40,15 +40,20 @@ def _dilatar(wall: np.ndarray, vezes: int) -> np.ndarray:
 
 def folha_de_colorir(origem: str | Path, destino: str | Path,
                      espessura: int = 3, limiar_pct: float = 96.0,
-                     desfoque: float = 3.0) -> Path:
+                     desfoque: float = 3.0, cores: int = 8) -> Path:
     """Gera PNG de colorir: fundo branco, traço preto fechado.
 
     origem: cena colorida (jpg/png). destino: PNG da folha.
     espessura: iterações de dilatação do traço (1-4; 2 é o padrão
     pra dedo de criança). limiar_pct: quanto do gradiente vira traço
-    (maior = menos detalhe, mais região fechada).
+    (maior = menos detalhe, mais região fechada). cores: quantização
+    pra poucos tons antes do traço — interior de cor chapada zera o
+    gradiente, então o traço só nasce na fronteira verdadeira entre
+    regiões (é o que fecha o desenho pra criança pequena).
     """
     img = Image.open(origem).convert("RGB")
+    if cores and cores > 0:
+        img = img.quantize(colors=cores, method=Image.Quantize.MEDIANCUT).convert("RGB")
     # leve desfoque mata o ruído de compressão JPG antes do gradiente
     if desfoque:
         img = img.filter(ImageFilter.GaussianBlur(desfoque))
