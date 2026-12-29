@@ -118,7 +118,7 @@ def buscar(roteiro, registro, banidos_ids=(), serie=""):
         q = urllib.parse.urlencode(
             {"q": f"{termo} AND mediatype:movies",
              "fl[]": ["identifier", "title", "description", "licenseurl", "collection", "date"],
-             "rows": 10, "output": "json"}, doseq=True)
+             "rows": 25, "output": "json"}, doseq=True)
         try:
             docs = _get_json(f"https://archive.org/advancedsearch.php?{q}")["response"]["docs"]
         except Exception as exc:
@@ -490,10 +490,16 @@ def _baixar_archive(candidato, destino_dir: Path, registro, teto=240,
             raise RuntimeError(
                 f"{ident}: filme fora do tema (titulo/descricao nao "
                 "casam com o roteiro) - reprovado antes de baixar")
+    # Rosalind 29/12 cena 6: menor mp4 passava de 600 MB e o
+    # download morria no teto do disco. Arquivo acima do teto nem
+    # tenta: pula a fonte na hora e a cena busca a proxima.
+    teto_bytes = disco.TETO_MB * 1024 * 1024
     mp4s = [f for f in meta.get("files", [])
-            if f["name"].lower().endswith(".mp4") and int(f.get("size") or 0) > 100_000]
+            if f["name"].lower().endswith(".mp4")
+            and 100_000 < int(f.get("size") or 0) <= teto_bytes]
     if not mp4s:
-        raise RuntimeError(f"{ident}: sem mp4 aproveitavel")
+        raise RuntimeError(
+            f"{ident}: sem mp4 aproveitavel ate {disco.TETO_MB} MB")
     arquivo = min(mp4s, key=lambda f: int(f.get("size") or 0))
     destino_dir.mkdir(parents=True, exist_ok=True)
     destino = destino_dir / f"{ident}.mp4"

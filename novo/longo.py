@@ -361,9 +361,14 @@ def _mini_roteiro(cena: dict, cenas: int) -> dict:
     busca = [str(t).strip() for t in (cena.get("busca") or [])
              if str(t).strip()]
     termos = [str(t).lower().strip() for t in
-              (cena.get("termos") or busca) if str(t).strip()]
+              (cena.get("termos") or []) if str(t).strip()]
     if not termos:
-        termos = [b.lower() for b in busca]
+        # Rosalind 29/12: busca e frase ("students science classroom
+        # dna poster") e termos=frase inteira nunca casa no titulo/
+        # descricao -> pontos 0, sobra candidato fora do tema que
+        # morre 401/sem mp4 e a cena soma 0s. Termo e palavra.
+        termos = [w.lower() for b in busca
+                  for w in re.split(r"[^A-Za-z0-9]+", b) if len(w) > 3]
     return {
         "tema": str(cena.get("tema") or ""),
         "busca": busca,
@@ -378,7 +383,8 @@ def _mini_roteiro(cena: dict, cenas: int) -> dict:
 
 
 def _cobrir_cena(cfg, registro, cena, indice, preciso: float,
-                 pasta: Path, banidos, total_cenas: int) -> dict:
+                 pasta: Path, banidos, total_cenas: int,
+                 serie: str = "ciencia") -> dict:
     """Monta a cena somando trechos de fontes do tema até cobrir.
 
     Conserto 26/12/2026 (Henrietta Lacks, cena 1/6, 40s): antes cada
@@ -414,7 +420,8 @@ def _cobrir_cena(cfg, registro, cena, indice, preciso: float,
     for mini_rodada in rodadas:
         if coberto >= preciso:
             break
-        candidatos = [c for c in fontes.buscar(mini_rodada, registro, banidos)
+        candidatos = [c for c in fontes.buscar(
+            mini_rodada, registro, banidos, serie=serie)
                       if str(c.get("identifier") or "?") not in vistos]
         precisa = preciso + 8
         curtos, demais = [], []
@@ -888,8 +895,12 @@ def gerar(cfg, registro, pedido: dict) -> dict:
             cena["fala"], pasta / f"{nome}-voz.wav",
             cfg.piper_model, teto=900)
         preciso = float(voz["duracao_s"]) + PAUSA_CENA_S
+        serie_longo = str(pedido.get("serie") or "ciencia")
+        if serie_longo not in fontes.TERMOS_ATUAIS:
+            serie_longo = "ciencia"
         video = _cobrir_cena(cfg, registro, cena, i, preciso, pasta,
-                             banidos, len(roteiro["cenas"]))
+                             banidos, len(roteiro["cenas"]),
+                             serie=serie_longo)
         video["voz"] = voz
         video["fala"] = cena["fala"]
         video["pergunta"] = str(cena.get("pergunta") or "")

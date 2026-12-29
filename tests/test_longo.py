@@ -395,3 +395,32 @@ def test_longo_cena_parada_e_chiado_aprovam_na_trava(
     assert congelamento["aprovado"] is True, congelamento
     assert chiado["fracao_pausas"] <= midia.CHIADO_LIMIAR_PAUSAS
     assert chiado["stem_db"] > -40  # cama filtrada, mas audível
+
+
+def test_mini_roteiro_termos_sao_palavras_da_busca():
+    """Rosalind 29/12: termos=frase inteira nunca casava, cena 5/6
+    somou 0s com fonte 401 fora do tema."""
+    mini = longo._mini_roteiro(
+        {"busca": ["students science classroom dna poster"]}, 3)
+    assert "science" in mini["termos"] and "dna" not in mini["termos"]
+    assert all(" " not in t for t in mini["termos"])
+
+
+def test_archive_mp4_acima_do_teto_pula_sem_baixar(monkeypatch, tmp_path):
+    """Rosalind 29/12 cena 6: menor mp4 >600MB morria no download."""
+    from novo import fontes
+    monkeypatch.setattr(fontes, "_get_json", lambda url, teto=30: {
+        "metadata": {"title": "laboratory"},
+        "files": [{"name": "grande.mp4", "size": 700 * 1024 * 1024}]})
+    chamado = []
+    monkeypatch.setattr(fontes.disco, "baixar",
+                        lambda *a, **k: chamado.append(a))
+    class Reg:
+        def gravar(self, *a): pass
+    try:
+        fontes._baixar_archive(
+            {"identifier": "grande", "licenca": "cc"}, tmp_path, Reg())
+        raise AssertionError("devia pular fonte acima do teto")
+    except RuntimeError as exc:
+        assert "sem mp4 aproveitavel" in str(exc)
+    assert not chamado
