@@ -100,6 +100,7 @@ class Motor:
                     "pontos": c.get("pontos"),
                     "url_item": c.get("url_item") or f"https://archive.org/details/{c.get('identifier')}",
                     "fonte": c.get("fonte"),
+                    "termos_casados": c.get("termos_casados") or [],
                     "arquivo_url": c.get("arquivo_url"),
                     "duracao_s": c.get("duracao_s"),
                 }
@@ -235,7 +236,8 @@ class Motor:
                 campo="identificador",
                 acao="chame /cortar com esse identificador antes de /editar")
         filme = dados.get("filme") or {}
-        roteiro = midia.aprovar_roteiro(roteiro)
+        roteiro = {**midia.aprovar_roteiro(roteiro),
+                   "serie": serie or roteiro.get("serie") or ""}
         pasta = self._pasta_extensao(identificador)
         pedacos = self._escolhidos(dados.get("clipes") or [], escolhidos)
         voz = midia.narrar(roteiro, pasta / "voz.wav", self.cfg.piper_model)
@@ -328,7 +330,7 @@ class Motor:
         pasta.mkdir(parents=True, exist_ok=True)
         self.registro.gravar("produzir", "INICIO",
                              f"{serie} {vaga['quando']}", chave)
-        roteiro = midia.aprovar_roteiro(roteiro)
+        roteiro = {**midia.aprovar_roteiro(roteiro), "serie": serie}
         # Horário Kids: corte 9:16 com som original do desenho e
         # narração INTERCALADA (gancho/meio/fecho, dono 28/12/2026):
         # fala, para e deixa o desenho, volta no meio, fecho CTA.

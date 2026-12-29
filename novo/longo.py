@@ -406,7 +406,10 @@ def _cobrir_cena(cfg, registro, cena, indice, preciso: float,
     # cobrir. Nunca somar 0 e desistir com fonte no acervo.
     vistos = set()
     rodadas = [mini]
-    larga = dict(mini, termos_obrigatorios=[], termos_proibidos=[])
+    # Alargar e so busca/termos: obrigatorio/proibido da cena vale
+    # em TODA rodada. Zerar os dois (era assim) deixava a rodada
+    # larga aprovar filme fora do tema pra fechar a cena (29/12).
+    larga = dict(mini)
     rodadas.append(larga)
     palavras = []
     for b in mini["busca"]:
@@ -512,6 +515,8 @@ def _cobrir_cena(cfg, registro, cena, indice, preciso: float,
         "licenca": primeira.get("licenca") or "",
         "url_fonte": primeira.get("url_item") or "",
         "fontes_somadas": len(fontes_usadas),
+        "termos_casados": sorted({t for f in fontes_usadas
+                                  for t in f.get("termos_casados") or []}),
     }
 
 

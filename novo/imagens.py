@@ -116,31 +116,70 @@ def _altura(arquivo: Path) -> int:
         return 0
 
 
+def _aresta_canto(arquivo: Path) -> tuple[float, float]:
+    """Aresta (letra de alto contraste) do canto inferior direito
+    da imagem e do quadro inteiro, na mesma escala da conferencia
+    do video final (180px de largura)."""
+    r = subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", str(arquivo),
+         "-vf", "scale=180:-2", "-frames:v", "1",
+         "-f", "rawvideo", "-pix_fmt", "gray", "-"],
+        capture_output=True, timeout=120)
+    larg = 180
+    alt = len(r.stdout) // larg
+    if alt < 40:
+        raise RuntimeError("imagem: sem quadro pra medir o canto")
+    q = r.stdout[:larg * alt]
+
+    def aresta(xa, ya):
+        soma, conta = 0, 0
+        for y in range(ya, alt):
+            linha = q[y * larg + xa:(y + 1) * larg]
+            soma += sum(abs(a - b) for a, b in zip(linha, linha[1:]))
+            conta += max(len(linha) - 1, 1)
+        return soma / conta
+
+    return aresta(int(larg * 0.76), int(alt * 0.91)), aresta(0, 0)
+
+
 def _cortar_faixa_da_marca(arquivo: Path, altura_pedida: int = 0) -> None:
     """Pollinations carimba a marca no canto inferior mesmo com
     nologo=true (conferencia 28/12, Personagens). Corta a faixa de
-    baixo (10%) da imagem gerada antes de qualquer uso.
+    baixo (10%) da imagem gerada antes de qualquer uso e REMEDE o
+    canto: carimbo residual corta mais 8%; persistindo, reprova.
 
-    Falha do corte REPROVA alto (28/12): antes o erro era engolido e
-    a imagem com carimbo entrava no vídeo. Imagem de cache já
-    cortada (altura <=92% da pedida) não corta de novo."""
-    antes = _altura(arquivo)
-    if altura_pedida and antes and antes <= altura_pedida * 0.92:
+    Prova de corte e arquivo-marcador ao lado da imagem, nao
+    heuristica de altura: imagem de cache gerada menor que o
+    pedido era dada como ja cortada e o carimbo entrava com
+    sem_marca_fonte=True (29/12). Falha do corte REPROVA alto."""
+    marcador = arquivo.with_name(arquivo.name + ".sem-marca")
+    if marcador.exists():
         return
-    tmp = arquivo.with_suffix(".limpa.jpg")
-    r = subprocess.run(
-        ["ffmpeg", "-y", "-v", "error", "-i", str(arquivo),
-         "-vf", "crop=iw:ih*0.90:0:0", "-frames:v", "1", str(tmp)],
-        capture_output=True, text=True, timeout=120)
-    depois = _altura(tmp) if tmp.exists() else 0
-    if (r.returncode != 0 or not tmp.exists()
-            or tmp.stat().st_size == 0
-            or (antes and not depois <= antes * 0.92)):
-        tmp.unlink(missing_ok=True)
-        raise RuntimeError(
-            "imagem: corte da faixa da marca (Pollinations) falhou; "
-            f"imagem com carimbo nao entra ({r.stderr.strip()[-200:]})")
-    tmp.replace(arquivo)
+    for fracao in (0.90, 0.82):
+        antes = _altura(arquivo)
+        tmp = arquivo.with_suffix(".limpa.jpg")
+        r = subprocess.run(
+            ["ffmpeg", "-y", "-v", "error", "-i", str(arquivo),
+             "-vf", f"crop=iw:ih*{fracao}:0:0", "-frames:v", "1",
+             str(tmp)],
+            capture_output=True, text=True, timeout=120)
+        depois = _altura(tmp) if tmp.exists() else 0
+        if (r.returncode != 0 or not tmp.exists()
+                or tmp.stat().st_size == 0
+                or (antes and not depois <= antes * (fracao + 0.02))):
+            tmp.unlink(missing_ok=True)
+            raise RuntimeError(
+                "imagem: corte da faixa da marca (Pollinations) falhou; "
+                f"imagem com carimbo nao entra ({r.stderr.strip()[-200:]})")
+        tmp.replace(arquivo)
+        canto, inteiro = _aresta_canto(arquivo)
+        if not (canto > 5.5 and canto > 1.5 * inteiro):
+            marcador.write_text("corte da faixa confirmado\n",
+                                encoding="utf-8")
+            return
+    raise RuntimeError(
+        "imagem: carimbo da fonte persiste no canto inferior apos "
+        "dois cortes; imagem nao entra")
 
 
 def gerar(prompt: str, cfg, largura: int = 1080, altura: int = 1920,

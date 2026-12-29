@@ -11,7 +11,9 @@ archive.org continua valendo sozinho.
 """
 import json
 import os
+import re
 import subprocess
+import unicodedata
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -51,18 +53,138 @@ def _licenca(doc):
     return ""
 
 
-def _tema_confere(roteiro, texto):
-    """Filme fora do tema reprova aqui, antes de baixar/enfileirar.
+# Termo generico casa com meio acervo: "scientist/laboratory/
+# experiment" aprovou filme de golfinho com LSD pro Oswaldo Cruz
+# (29/12), "modern" aprovou cafe/atletas pro Brasil do radio e
+# entrevista generica pra Voz das Maquinas. Generico pontua pra
+# ordenar, nunca aprova sozinho: aprovacao exige termo FORTE do
+# tema (nome, objeto, lugar, acao especifica) no titulo/descricao.
+GENERICOS = frozenset("""
+modern moderno moderna people person pessoa pessoas man woman men women
+homem mulher working work worker workers trabalho cidade city street rua
+traffic transito office escritorio history historia historical historico
+science ciencia scientist cientista laboratory laboratorio research pesquisa
+experiment experimento brazil brasil brazilian brasileiro brasileira video
+film filme footage documentary documentario interview entrevista talking
+story famous famoso famosa first primeiro primeira new novo nova old
+vintage archive arquivo public publico domain free world mundo country
+pais culture cultura society sociedade education escola school students
+alunos life vida day dia time tempo year years ano anos century seculo
+war guerra battle batalha technology tecnologia digital future futuro
+data dados group grupo team equipe young happy smiling walking sitting
+standing view aerial closeup
+""".split())
 
-    termos_obrigatorios: pelo menos um tem que estar no titulo ou na
-    descricao. termos_proibidos: nenhum pode estar. Sem os campos,
-    vale o casamento de termos de sempre (pontos > 0 em buscar).
-    """
-    obrigatorios = [t.lower() for t in roteiro.get("termos_obrigatorios") or []]
-    proibidos = [t.lower() for t in roteiro.get("termos_proibidos") or []]
-    if obrigatorios and not any(t in texto for t in obrigatorios):
+# Serie com objeto obrigatorio no quadro: Voz das Maquinas sem
+# robo/maquina no titulo/descricao/tag e entrevista generica
+# disfarcada (29/12) — reprova mesmo se outro termo casar.
+TERMOS_SERIE = {
+    "maquinas": ("robot", "robo", "machine", "maquina",
+                 "artificial intelligence", "inteligencia artificial",
+                 "computer", "computador", "server", "servidor",
+                 "automation", "automacao", "android", "cyborg", "ai"),
+    "voz": ("robot", "robo", "machine", "maquina",
+            "artificial intelligence", "inteligencia artificial",
+            "computer", "computador", "server", "servidor",
+            "automation", "automacao", "android", "cyborg", "ai"),
+}
+
+
+def _tokens(texto):
+    """Minuscula sem acento, so palavra inteira: 'radio' nao casa
+    'radiology', 'cruz' nao casa dentro de outra palavra."""
+    limpo = unicodedata.normalize("NFKD", str(texto or "").lower())
+    limpo = "".join(c for c in limpo if not unicodedata.combining(c))
+    return re.findall(r"[a-z0-9]+", limpo)
+
+
+def _casa(termo, tokens):
+    """Termo (palavra ou frase) presente como palavra(s) inteira(s),
+    com plural simples: vaccine~vaccines, robo~robos."""
+    alvo = _tokens(termo)
+    if not alvo:
         return False
-    return not any(t in texto for t in proibidos)
+    if len(alvo) == 1:
+        t = alvo[0]
+        formas = {t, t + "s", t + "es"}
+        if t.endswith("s"):
+            formas.add(t[:-1])
+        return any(tok in formas for tok in tokens)
+    n = len(alvo)
+    return any(tokens[i:i + n] == alvo
+               for i in range(len(tokens) - n + 1))
+
+
+def _termos_roteiro(roteiro):
+    termos = [str(t).strip() for t in roteiro.get("termos") or []
+              if str(t).strip()]
+    if not termos:
+        # Sem termos declarados, deriva das palavras da busca/tema:
+        # roteiro sem vocabulario do tema nao aprova candidato nenhum
+        # por inercia (era pontos>0 com substring de palavra solta).
+        vistos = []
+        for fonte in list(roteiro.get("busca") or []) + \
+                [roteiro.get("tema") or ""]:
+            for tok in _tokens(fonte):
+                if len(tok) > 3 and tok not in vistos:
+                    vistos.append(tok)
+        termos = vistos
+    return termos
+
+
+def avaliar_tema(roteiro, texto, serie=""):
+    """Casamento filme x tema, provado no titulo/descricao/tag.
+
+    Devolve (aprovado, pontos, casados, motivo). Aprovacao exige:
+    nenhum termo_proibido; termo_obrigatorio presente quando
+    declarado; objeto da serie presente (Voz: robo/maquina); e
+    pelo menos um termo FORTE do roteiro casado — generico
+    (modern/scientist/city...) so ordena, nunca aprova. Roteiro
+    so com termos genericos e defeito do roteiro: ai exige 2+
+    casados e o motivo registra, em vez de aprovar com 1 palavra.
+    """
+    tokens = _tokens(texto)
+    proibidos = [t for t in roteiro.get("termos_proibidos") or []
+                 if _casa(t, tokens)]
+    if proibidos:
+        return False, 0, [], f"termo proibido: {proibidos[0]}"
+    obrigatorios = [str(t) for t in
+                    roteiro.get("termos_obrigatorios") or []]
+    if obrigatorios and not any(_casa(t, tokens) for t in obrigatorios):
+        return False, 0, [], ("sem termo obrigatorio "
+                              f"({', '.join(obrigatorios[:3])})")
+    serie_norm = "-".join(_tokens(serie or roteiro.get("serie") or ""))
+    exigidos = TERMOS_SERIE.get(serie_norm) or (
+        TERMOS_SERIE["maquinas"] if "maquina" in serie_norm else ())
+    if exigidos and not any(_casa(t, tokens) for t in exigidos):
+        return False, 0, [], f"serie {serie_norm} sem robo/maquina"
+    termos = _termos_roteiro(roteiro)
+    casados = [t for t in termos if _casa(t, tokens)]
+    fortes = [t for t in termos
+              if not all(tok in GENERICOS for tok in _tokens(t))]
+    fortes_casados = [t for t in casados if t in fortes]
+    pontos = 10 * len(fortes_casados) + 2 * (len(casados)
+                                             - len(fortes_casados))
+    obrigatorio_casado = any(_casa(t, tokens) for t in obrigatorios)
+    if obrigatorio_casado:
+        # Obrigatorio e declaracao explicita do tema pelo roteiro:
+        # casado, ele mesmo e o termo forte (mesmo sendo generico
+        # solto, tipo brazil/brasil num roteiro so de obrigatorios).
+        pontos += 10
+        return True, pontos, casados, ""
+    if fortes and not fortes_casados:
+        return False, pontos, casados, (
+            "so termo generico casou "
+            f"({', '.join(casados) or 'nenhum'}); falta termo forte "
+            f"do tema ({', '.join(fortes[:4])})")
+    if not fortes and len(casados) < 2:
+        return False, pontos, casados, (
+            "roteiro sem termo forte e menos de 2 termos casados")
+    return True, pontos, casados, ""
+
+
+def _tema_confere(roteiro, texto, serie=""):
+    return avaliar_tema(roteiro, texto, serie=serie)[0]
 
 
 def carregar_banidos(cfg, registro):
@@ -127,26 +249,33 @@ def buscar(roteiro, registro, banidos_ids=(), serie=""):
         for doc in docs:
             ident = doc.get("identifier", "")
             texto = (ident + " " + (doc.get("title") or "") + " "
-                     + str(doc.get("description") or "")).lower()
-            if not _tema_confere(roteiro, texto):
-                continue
+                     + str(doc.get("description") or ""))
             if ident.lower() in set(banidos_ids):
                 continue
-            if any(b in texto for b in BANIDOS):
+            if any(b in texto.lower() for b in BANIDOS):
+                continue
+            if any(p in texto.lower() for p in PARADO):
                 continue
             lic = _licenca(doc)
             if not lic:
                 continue
-            pontos = sum(5 for t in roteiro["termos"] if t in texto)
-            if pontos <= 0:
+            aprovado, pontos, casados, _motivo = avaliar_tema(
+                roteiro, texto, serie=serie)
+            if not aprovado:
                 continue
             doc["licenca"] = lic
             doc["pontos"] = max(pontos, candidatos.get(ident, {}).get("pontos", 0))
+            doc["texto_tema"] = texto
+            doc["termos_casados"] = casados
+            doc["tema_aprovado"] = True
             candidatos[ident] = doc
     for termo in buscas:
-        _candidatos_pexels(termo, roteiro, registro, banidos_ids, candidatos)
-        _candidatos_pixabay(termo, roteiro, registro, banidos_ids, candidatos)
-        _candidatos_youtube(termo, roteiro, registro, banidos_ids, candidatos)
+        _candidatos_pexels(termo, roteiro, registro, banidos_ids,
+                           candidatos, serie=serie)
+        _candidatos_pixabay(termo, roteiro, registro, banidos_ids,
+                            candidatos, serie=serie)
+        _candidatos_youtube(termo, roteiro, registro, banidos_ids,
+                            candidatos, serie=serie)
     ordenados = sorted(candidatos.values(), key=lambda d: -d["pontos"])
     registro.gravar("fontes", "OK", f"{len(ordenados)} candidatos com licenca")
     return ordenados
@@ -173,7 +302,7 @@ def _arquivo_pexels(video):
                * int(f.get("height") or 0)).get("link", "")
 
 
-def _candidatos_pexels(termo, roteiro, registro, banidos_ids, saida):
+def _candidatos_pexels(termo, roteiro, registro, banidos_ids, saida, serie=""):
     chave = (os.environ.get("PEXELS_KEY") or "").strip()
     if not chave:
         return
@@ -193,12 +322,9 @@ def _candidatos_pexels(termo, roteiro, registro, banidos_ids, saida):
         if ident.lower() in set(banidos_ids) or any(
                 b in texto for b in BANIDOS):
             continue
-        if not _tema_confere(roteiro, texto):
-            continue
-        pontos = sum(5 for t in roteiro["termos"] if t in texto)
-        if any(palavra in texto for palavra in termo.lower().split() if len(palavra) > 3):
-            pontos = max(pontos, 5)
-        if pontos <= 0:
+        aprovado, pontos, casados, _motivo = avaliar_tema(
+            roteiro, texto, serie=serie)
+        if not aprovado:
             continue
         duracao = float(video.get("duration") or 0)
         arquivo = _arquivo_pexels(video)
@@ -218,12 +344,14 @@ def _candidatos_pexels(termo, roteiro, registro, banidos_ids, saida):
             "duracao_s": duracao,
             "licenca": LICENCA_PEXELS,
             "pontos": max(pontos, saida.get(ident, {}).get("pontos", 0)),
+            "texto_tema": texto,
+            "termos_casados": casados,
             "tema_aprovado": True,
             "aprovado": True,
         }
 
 
-def _candidatos_pixabay(termo, roteiro, registro, banidos_ids, saida):
+def _candidatos_pixabay(termo, roteiro, registro, banidos_ids, saida, serie=""):
     chave = (os.environ.get("PIXABAY_KEY") or "").strip()
     if not chave:
         return
@@ -242,12 +370,9 @@ def _candidatos_pixabay(termo, roteiro, registro, banidos_ids, saida):
         if ident.lower() in set(banidos_ids) or any(
                 b in texto for b in BANIDOS):
             continue
-        if not _tema_confere(roteiro, texto):
-            continue
-        pontos = sum(5 for t in roteiro["termos"] if t in texto)
-        if any(palavra in texto for palavra in termo.lower().split() if len(palavra) > 3):
-            pontos = max(pontos, 5)
-        if pontos <= 0:
+        aprovado, pontos, casados, _motivo = avaliar_tema(
+            roteiro, texto, serie=serie)
+        if not aprovado:
             continue
         duracao = float(video.get("duration") or 0)
         videos = video.get("videos") or {}
@@ -272,6 +397,8 @@ def _candidatos_pixabay(termo, roteiro, registro, banidos_ids, saida):
             "duracao_s": duracao,
             "licenca": LICENCA_PIXABAY,
             "pontos": max(pontos, saida.get(ident, {}).get("pontos", 0)),
+            "texto_tema": texto,
+            "termos_casados": casados,
             "tema_aprovado": True,
             "aprovado": True,
         }
@@ -287,7 +414,7 @@ def _duracao_iso8601(texto):
     return float(h * 3600 + m * 60 + s)
 
 
-def _candidatos_youtube(termo, roteiro, registro, banidos_ids, saida):
+def _candidatos_youtube(termo, roteiro, registro, banidos_ids, saida, serie=""):
     """YouTube Data API v3: só videoLicense=creativeCommon — o mesmo
     filtro de licença declarada das outras fontes. A chave é de API
     (busca pública), não OAuth."""
@@ -330,12 +457,11 @@ def _candidatos_youtube(termo, roteiro, registro, banidos_ids, saida):
         if ident.lower() in set(banidos_ids) or any(
                 b in texto for b in BANIDOS):
             continue
-        if not _tema_confere(roteiro, texto):
-            continue
         if any(p in texto for p in PARADO):
             continue
-        pontos = sum(5 for t in roteiro["termos"] if t in texto)
-        if pontos <= 0:
+        aprovado, pontos, casados, _motivo = avaliar_tema(
+            roteiro, texto, serie=serie)
+        if not aprovado:
             continue
         duracao = _duracao_iso8601(
             (info.get("contentDetails") or {}).get("duration"))
@@ -352,9 +478,30 @@ def _candidatos_youtube(termo, roteiro, registro, banidos_ids, saida):
             "duracao_s": duracao,
             "licenca": LICENCA_YOUTUBE,
             "pontos": max(pontos, saida.get(ident, {}).get("pontos", 0)),
+            "texto_tema": texto,
+            "termos_casados": casados,
             "tema_aprovado": True,
             "aprovado": True,
         }
+
+
+def _provar_tema(candidato, roteiro, texto_extra=""):
+    """Reavalia o tema no download: candidato escolhido a mao ou
+    cache velho nao entra com carimbo tema_aprovado fixo (29/12:
+    golfinho/cafe/entrevista aprovados sem relacao). Sem roteiro,
+    vale a prova que a busca gravou no candidato."""
+    texto = " ".join(str(x or "") for x in (
+        candidato.get("texto_tema"), candidato.get("title"),
+        candidato.get("titulo"), texto_extra))
+    if roteiro is None:
+        return texto, list(candidato.get("termos_casados") or [])
+    aprovado, _pontos, casados, motivo = avaliar_tema(
+        roteiro, texto, serie=str(roteiro.get("serie") or ""))
+    if not aprovado:
+        raise RuntimeError(
+            f"{candidato.get('identifier')}: filme fora do tema "
+            f"({motivo}) - reprovado antes de baixar")
+    return texto, casados
 
 
 def _baixar_youtube(candidato, destino_dir: Path, registro, teto=240,
@@ -363,6 +510,7 @@ def _baixar_youtube(candidato, destino_dir: Path, registro, teto=240,
     confirmada não baixa: creativeCommon foi filtrado na busca e o
     status.license é reconferido aqui antes de gastar banda."""
     ident = candidato["identifier"]
+    texto_tema, casados = _provar_tema(candidato, roteiro)
     vid = ident.split(":", 1)[-1]
     chave = (os.environ.get("YOUTUBE_KEY") or "").strip()
     if chave:
@@ -421,6 +569,8 @@ def _baixar_youtube(candidato, destino_dir: Path, registro, teto=240,
         "arquivo": str(destino),
         "duracao_s": duracao,
         "pontos": candidato["pontos"],
+        "texto_tema": texto_tema,
+        "termos_casados": casados,
         "tema_aprovado": True,
         "aprovado": True,
     }
@@ -440,9 +590,10 @@ def _provar_video(destino, registro, identificador):
 
 def _baixar_stock(candidato, destino_dir: Path, registro, teto=240,
                   roteiro=None):
-    """Stock não tem metadado pra rechecar tema: a licença já veio
-    declarada e os termos casaram na busca. Baixa e prova o stream."""
+    """Stock recheca tema pelo texto gravado na busca (url/tags):
+    sem termo forte casado, nem baixa. Depois prova o stream."""
     ident = candidato["identifier"]
+    texto_tema, casados = _provar_tema(candidato, roteiro)
     destino_dir.mkdir(parents=True, exist_ok=True)
     destino = destino_dir / f"{ident.replace(':', '_')}.mp4"
     if not destino.exists():
@@ -459,6 +610,8 @@ def _baixar_stock(candidato, destino_dir: Path, registro, teto=240,
         "arquivo": str(destino),
         "duracao_s": duracao,
         "pontos": candidato["pontos"],
+        "texto_tema": texto_tema,
+        "termos_casados": casados,
         "tema_aprovado": True,
         "aprovado": True,
     }
@@ -481,15 +634,11 @@ def _baixar_archive(candidato, destino_dir: Path, registro, teto=240,
     """Baixa o menor mp4 do item; prova stream com ffprobe."""
     ident = candidato["identifier"]
     meta = _get_json(f"https://archive.org/metadata/{ident}", teto=30)
-    if roteiro is not None:
-        md = meta.get("metadata") or {}
-        texto = (ident + " " + str(md.get("title") or "") + " "
-                 + str(md.get("description") or "") + " "
-                 + str(candidato.get("title") or "")).lower()
-        if not _tema_confere(roteiro, texto):
-            raise RuntimeError(
-                f"{ident}: filme fora do tema (titulo/descricao nao "
-                "casam com o roteiro) - reprovado antes de baixar")
+    md = meta.get("metadata") or {}
+    texto_tema, casados = _provar_tema(
+        candidato, roteiro,
+        texto_extra=(ident + " " + str(md.get("title") or "") + " "
+                     + str(md.get("description") or "")))
     # Rosalind 29/12 cena 6: menor mp4 passava de 600 MB e o
     # download morria no teto do disco. Arquivo acima do teto nem
     # tenta: pula a fonte na hora e a cena busca a proxima.
@@ -523,6 +672,8 @@ def _baixar_archive(candidato, destino_dir: Path, registro, teto=240,
         "arquivo": str(destino),
         "duracao_s": float(dados["format"]["duration"]),
         "pontos": candidato["pontos"],
+        "texto_tema": texto_tema,
+        "termos_casados": casados,
         "tema_aprovado": True,
         "aprovado": True,
     }

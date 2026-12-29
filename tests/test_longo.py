@@ -191,7 +191,7 @@ def test_cena_alarga_busca_ate_cobrir(tmp_path, monkeypatch):
     """Cena 4 da Henrietta somou 0s: primeiros candidatos falham,
     busca alarga e a cena cobre em vez de desistir."""
     chamadas = {"n": 0}
-    def buscar(mini, registro, banidos):
+    def buscar(mini, registro, banidos, serie=""):
         chamadas["n"] += 1
         if chamadas["n"] == 1:
             return [{"identifier": f"ruim{i}"} for i in range(10)]

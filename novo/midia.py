@@ -19,7 +19,7 @@ from pathlib import Path
 
 from . import disco
 
-from . import clipes, erros, fala, melhores, sfx
+from . import clipes, erros, fala, fontes, melhores, sfx
 
 # Acervo de trilha: som gravado até 1926 é domínio público nos Estados
 # Unidos (Music Modernization Act), então o Great 78 Project do archive.org
@@ -1620,21 +1620,23 @@ def _sem_marca_fonte(arquivo, imagens=None):
     Duas provas: (1) toda imagem gerada que entrou declara o corte
     da faixa da marca confirmado na fonte — imagem sem essa prova
     reprova; (2) o canto inferior direito do vídeo pronto é
-    remedido: carimbo de marca é desenho de alto contraste parado
-    no canto enquanto o resto do quadro mexe. Foto de produto
-    deslizando mexe o quadro inteiro junto, legenda fica fora do
-    canto extremo — nenhum dos dois é carimbo."""
+    remedido QUADRO A QUADRO: carimbo é letra de alto contraste no
+    canto (aresta do canto bem acima da do quadro inteiro). A
+    mediana de ~8 quadros diluía a cena gerada curta (~5s de 40s)
+    e aprovou marca visível (29/12); agora 2+ quadros com carimbo
+    reprovam, deslizando junto com a cena ou parados. Legenda fica
+    acima (MarginV 190) e fora do canto extremo."""
     for imagem in imagens or []:
         if isinstance(imagem, dict) and not imagem.get("sem_marca_fonte"):
             return {"aprovado": False, "motivo": "imagem gerada sem "
                     "corte da faixa da marca confirmado",
                     "canto": None}
-    # ~8 quadros espalhados, seja curto, comercial ou longo:
-    # fps fixo deixava vídeo curto sem quadro pra medir o canto.
+    # Quadro a cada ~2s (teto 60): cena gerada de 5s aparece em
+    # 2-3 quadros, nao some na mediana do episodio inteiro.
     try:
-        passo = max(1.0, duracao(arquivo) / 8.0)
+        passo = min(2.0, max(0.5, duracao(arquivo) / 60.0))
     except Exception:
-        passo = 4.0
+        passo = 2.0
     cmd = ["ffmpeg", "-v", "error", "-i", str(arquivo),
            "-vf", f"fps=1/{passo:g},scale=180:320", "-f", "rawvideo",
            "-pix_fmt", "gray", "-"]
@@ -1646,43 +1648,37 @@ def _sem_marca_fonte(arquivo, imagens=None):
     if len(quadros) < 3:
         return {"aprovado": False, "motivo": "sem quadro pra medir "
                 "o canto inferior", "canto": None}
-    # Canto inferior direito: x 76-100%, y 91-100% (abaixo da legenda).
+    # Canto inferior direito: x 76-100%, y 91-100% (abaixo da legenda;
+    # x maior dilui a letra do carimbo na cena, medido no sintetico).
     x0, y0 = int(larg * 0.76), int(alt * 0.91)
 
-    def canto(q):
-        return b"".join(q[y * larg + x0:(y + 1) * larg]
-                        for y in range(y0, alt))
-
-    cantos = [canto(q) for q in quadros]
-    # Aresta do canto (letra/logo tem borda dura) e contraste.
-    arestas = []
-    for c in cantos:
-        largura_canto = larg - x0
+    def aresta(q, xa, ya):
         soma, conta = 0, 0
-        for y in range(alt - y0):
-            linha = c[y * largura_canto:(y + 1) * largura_canto]
+        for y in range(ya, alt):
+            linha = q[y * larg + xa:(y + 1) * larg]
             soma += sum(abs(a - b) for a, b in zip(linha, linha[1:]))
             conta += max(len(linha) - 1, 1)
-        arestas.append(soma / conta)
-    aresta = sorted(arestas)[len(arestas) // 2]
-    # Parado no canto enquanto o quadro mexe = carimbo sobreposto.
-    diffs_canto, diffs_quadro = [], []
-    for a, b, ca, cb in zip(quadros, quadros[1:], cantos, cantos[1:]):
-        diffs_canto.append(
-            sum(abs(x - y) for x, y in zip(ca[::7], cb[::7]))
-            / len(ca[::7]))
-        diffs_quadro.append(
-            sum(abs(x - y) for x, y in zip(a[::37], b[::37]))
-            / len(a[::37]))
-    diff_canto = sorted(diffs_canto)[len(diffs_canto) // 2]
-    diff_quadro = sorted(diffs_quadro)[len(diffs_quadro) // 2]
-    carimbo = aresta > 6.0 and diff_canto < 1.5 and diff_quadro > 1.0
+        return soma / conta
+
+    # Calibrado no sintetico de test_chiado_capa_marca: carimbo
+    # aresta_canto 6,6-8,6 e 1,65-2,2x a do quadro; limpo <=6,2
+    # isolado e <=1,6x. Quadro com carimbo: aresta alta E bem
+    # acima do quadro inteiro (letra pequena, nao cena detalhada).
+    com_carimbo = 0
+    pior = 0.0
+    for q in quadros:
+        canto = aresta(q, x0, y0)
+        inteiro = aresta(q, 0, 0)
+        pior = max(pior, canto)
+        if canto > 5.5 and canto > 1.5 * inteiro:
+            com_carimbo += 1
+    carimbo = com_carimbo >= 2
     return {"aprovado": not carimbo,
-            "motivo": "carimbo parado no canto inferior" if carimbo else "",
-            "canto": {"aresta": round(aresta, 2),
-                      "diff_canto": round(diff_canto, 2),
-                      "diff_quadro": round(diff_quadro, 2),
-                      "quadros": len(quadros)}}
+            "motivo": "carimbo no canto inferior em "
+                      f"{com_carimbo} quadros" if carimbo else "",
+            "canto": {"quadros": len(quadros),
+                      "quadros_com_carimbo": com_carimbo,
+                      "pior_aresta_canto": round(pior, 2)}}
 
 
 def _fracao_cartao(arquivo, duracao_s):
@@ -1776,6 +1772,11 @@ def conferir(roteiro, filme, montagem, cap, destino_quadros: Path):
                            stem_musica=not kids)
     marca = _sem_marca_fonte(arquivo, montagem.get("imagens"))
     congelamento = _congelamento(arquivo)
+    tema_filme = fontes.avaliar_tema(
+        roteiro,
+        " ".join(str(filme.get(k) or "") for k in
+                 ("texto_tema", "titulo", "title", "descricao")),
+        serie=str(roteiro.get("serie") or ""))
     capa_existe = Path(cap["arquivo"]).exists()
     itens = {
         "duracao_ok": DUR_MIN_S <= d <= DUR_MAX_S,
@@ -1787,7 +1788,10 @@ def conferir(roteiro, filme, montagem, cap, destino_quadros: Path):
         "sem_silencio_inicial": silencio_inicial < 0.25,
         "trechos_melhores_aprovados": bool(
             montagem.get("trechos_aprovados")),
-        "filme_do_tema": bool(filme.get("tema_aprovado")),
+        # Reavaliado aqui no titulo/descricao do filme: carimbo
+        # tema_aprovado fixo aprovou golfinho/cafe/entrevista
+        # fora do tema (29/12). Sem texto de prova, reprova.
+        "filme_do_tema": tema_filme[0],
         "sem_cartao_texto": fracao_cartao <= 0.2,
         "abertura_filme_movimento": abertura["aprovada"],
         "filme_movimento_real": movimento["aprovado"],
@@ -1822,6 +1826,8 @@ def conferir(roteiro, filme, montagem, cap, destino_quadros: Path):
                  "trilhas_audio": trilhas_audio,
                  "fracao_cartao": round(fracao_cartao, 2),
                  "abertura": abertura, "movimento": movimento,
+                 "tema_filme": {"casados": tema_filme[2],
+                                "motivo": tema_filme[3]},
                  "filme": filme.get("identificador") or "",
                  "quadros": str(destino_quadros), "aprovado": aprovado}
     if not aprovado:

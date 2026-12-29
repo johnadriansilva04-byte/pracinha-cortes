@@ -115,6 +115,27 @@ def test_marca_no_canto_inferior_reprova_carimbo(videos):
     assert midia._sem_marca_fonte(videos / "limpo.mp4")["aprovado"] is True
 
 
+def test_marca_em_cena_curta_nao_some_na_mediana(videos):
+    # Regressao 29/12: cena gerada de ~5s com carimbo pollinations.ai
+    # num episodio de 40s aprovava porque a conferencia usava a
+    # mediana de ~8 quadros. Quadro a quadro tem que reprovar.
+    destino = videos / "marca-curta.mp4"
+    _rodar(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i",
+            "testsrc2=size=720x1280:rate=15:duration=40",
+            "-vf",
+            "drawbox=x=560:y=1180:w=140:h=70:color=white:t=fill:"
+            "enable='between(t,15,20)',"
+            "drawbox=x=575:y=1195:w=110:h=12:color=black:t=fill:"
+            "enable='between(t,15,20)',"
+            "drawbox=x=575:y=1220:w=80:h=12:color=black:t=fill:"
+            "enable='between(t,15,20)'",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "28",
+            str(destino)])
+    resultado = midia._sem_marca_fonte(destino)
+    assert resultado["aprovado"] is False
+    assert resultado["canto"]["quadros_com_carimbo"] >= 2
+
+
 def test_marca_imagem_gerada_sem_prova_de_corte_reprova(videos):
     sem_prova = midia._sem_marca_fonte(
         videos / "limpo.mp4", imagens=[{"descricao": "cena"}])
