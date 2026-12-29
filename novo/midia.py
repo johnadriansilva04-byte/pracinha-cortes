@@ -1110,7 +1110,7 @@ def montar(corte, voz, leg, destino: Path, pasta: Path, teto=300, serie=""):
         raise RuntimeError(f"montagem: total {total:.1f}s fora de 30-46s")
     trilha = _trilha(serie)
     musica = _musica(pasta, trilha)
-    ganho_musica = _gain_musica(musica)
+    ganho_musica = _gain_musica(musica) * 1.5
     stem = pasta / "musica-stem.wav"
     gancho = min(GANCHO_S, total / 3)
     efeitos = sfx.faixa(_eventos_reel(voz, gancho, total), total,
@@ -1131,7 +1131,7 @@ def montar(corte, voz, leg, destino: Path, pasta: Path, teto=300, serie=""):
         # entre 2 e 8 kHz. Afftdn e o lowpass tiram o chiado e deixam a
         # faixa só como cama, sem competir com a voz.
         "[2:a]aloop=loop=-1:size=2e9,atrim=0:{t},volume={musica_gain:.3f},"
-        "afftdn=nr=20:nf=-45,highpass=f=70,lowpass=f=1200,lowpass=f=1200,afade=t=in:d=0.8[mus];"
+        "afftdn=nr=20:nf=-45,highpass=f=70,lowpass=f=1000,lowpass=f=1000,afade=t=in:d=0.8[mus];"
         # Ducking suave (ratio 3): ratio 5 com threshold baixo enterrava a
         # música a -40dB e reprovava a conferência.
         "[mus][vozsc]sidechaincompress=threshold=0.06:ratio=3:attack=15:release=350[musd];"
