@@ -1125,13 +1125,13 @@ def montar(corte, voz, leg, destino: Path, pasta: Path, teto=300, serie=""):
         f"[gv][cv]concat=n=2:v=1:a=0,subtitles={leg['arquivo']}[vout];"
         # Voz: afftdn de segurança caso a fala venha de outro motor, e gate
         # fechando o piso entre frases — era o chiado ouvido atrás da voz.
-        "[1:a]afftdn=nr=10:nf=-38,agate=threshold=0.006:ratio=2:range=0.04,"
+        "[1:a]silenceremove=start_periods=1:start_threshold=-45dB,afftdn=nr=10:nf=-38,agate=threshold=0.006:ratio=2:range=0.04,"
         "adelay=50|50,apad=whole_dur={t},asplit=2[voz][vozsc];"
         # Cama: o acervo é gravação de 78 rpm (domínio público), com chiado
         # entre 2 e 8 kHz. Afftdn e o lowpass tiram o chiado e deixam a
         # faixa só como cama, sem competir com a voz.
         "[2:a]aloop=loop=-1:size=2e9,atrim=0:{t},volume={musica_gain:.3f},"
-        "afftdn=nr=14:nf=-42,highpass=f=70,lowpass=f=1800,afade=t=in:d=0.8[mus];"
+        "afftdn=nr=20:nf=-45,highpass=f=70,lowpass=f=1200,lowpass=f=1200,afade=t=in:d=0.8[mus];"
         # Ducking suave (ratio 3): ratio 5 com threshold baixo enterrava a
         # música a -40dB e reprovava a conferência.
         "[mus][vozsc]sidechaincompress=threshold=0.06:ratio=3:attack=15:release=350[musd];"
