@@ -830,6 +830,31 @@ def gerar(cfg, registro, pedido: dict) -> dict:
         # vale o guardado; reprovou, cai pra regeração abaixo e,
         # se regerar falhar, erro alto — nunca publica torto.
         if salvo.get("pronto"):
+            # Publicar estoque na vaga nao reconfere pesado nem
+            # regera: conferencia aprovada na producao + formato
+            # vigente ja provam; reconferir no arquivo as 22h
+            # travou Rosalind 29/12 (motor ocupado >1h, grade
+            # atrasada). So reconfere se formato/conferencia velhos.
+            conf_salva = salvo.get("conferencia") or {}
+            if (publicar and salvo.get("formato_versao") == FORMATO_VERSAO
+                    and conf_salva.get("aprovado")):
+                descricao = _descricao(roteiro)
+                publicacao = youtube.publicar(
+                    pasta / "video.mp4", roteiro["titulo"], descricao,
+                    capa=str(pasta / "capa.jpg")
+                    if (pasta / "capa.jpg").exists() else None)
+                resultado = {**salvo, "ok": True, "pronto": False,
+                             "youtube": publicacao["url"],
+                             "video_id": publicacao["id"],
+                             "legenda": descricao}
+                (pasta / "resultado.json").write_text(
+                    json.dumps(resultado, ensure_ascii=False, indent=1),
+                    encoding="utf-8")
+                guardado.unlink(missing_ok=True)
+                registro.gravar("longo", "PUBLICOU",
+                                f"estoque pronto -> {publicacao['url']}",
+                                chave)
+                return resultado
             try:
                 conferencia = _reconferir_estoque(pasta, roteiro, salvo)
             except Exception as exc:
