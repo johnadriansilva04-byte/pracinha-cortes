@@ -326,6 +326,14 @@ class Motor:
 
     def produzir(self, vaga, chave, roteiro):
         serie = vaga["serie"]
+        def _pausa_urgente():
+            bandeira = Path(self.cfg.data_dir) / ".pausar-render"
+            if vaga.get("urgente"):
+                bandeira.unlink(missing_ok=True); return
+            if bandeira.exists():
+                bandeira.unlink(missing_ok=True)
+                raise erros.Pausado("pausado: urgente na frente")
+        _pausa_urgente()
         pasta = self.cfg.data_dir / "episodios" / chave
         pasta.mkdir(parents=True, exist_ok=True)
         self.registro.gravar("produzir", "INICIO",
@@ -355,6 +363,7 @@ class Motor:
         # (kids 09:00 em 28/12/2026), bloqueando deploy e grade.
         prazo = time.monotonic() + 1200
         for candidato in candidatos[:5]:
+            _pausa_urgente()
             if time.monotonic() > prazo:
                 self.registro.gravar("fontes", "PRAZO",
                                      "20min de candidatos, paro alto", chave)
@@ -379,6 +388,7 @@ class Motor:
         if not filme or not corte:
             raise RuntimeError(
                 f"{serie}: nenhuma fonte livre do tema com trecho aprovado")
+        _pausa_urgente()
         if sem_narracao:
             voz_kids = midia.narrar_kids(roteiro, pasta,
                                          self.cfg.piper_model)
