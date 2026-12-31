@@ -11,6 +11,7 @@ import time
 import uuid
 
 import httpx
+from pathlib import Path
 
 
 def chave() -> tuple[str, str]:
@@ -53,12 +54,56 @@ def reserva_se_preciso(timeout: float = 8) -> bool:
     return True
 
 
+
+
+_ULTIMO_OK_NUVEM = [0.0]
+
+
+def _espelho(cofre: str, objeto: str) -> "Path":
+    base = Path(os.environ.get("DATA_DIR")
+                or Path(__file__).resolve().parent / "dados")
+    c = cofre.replace("..", "_").strip("/")
+    o = objeto.replace(chr(92), "/").replace("..", "_").lstrip("/")
+    return base / "cofre-espelho" / c / o
+
+
+def _gravar_espelho(cofre: str, objeto: str, dados) -> bool:
+    try:
+        alvo = _espelho(cofre, objeto)
+        alvo.parent.mkdir(parents=True, exist_ok=True)
+        tmp = alvo.with_name(alvo.name + ".tmp")
+        tmp.write_text(json.dumps(dados, ensure_ascii=False),
+                       encoding="utf-8")
+        tmp.replace(alvo)
+        return True
+    except Exception:
+        return False
+
+
+def _ler_espelho(cofre: str, objeto: str, tipo: type):
+    try:
+        alvo = _espelho(cofre, objeto)
+        if not alvo.exists():
+            return None
+        dados = json.loads(alvo.read_text(encoding="utf-8"))
+        return dados if isinstance(dados, tipo) else None
+    except Exception:
+        return None
+
+
+def _apagar_espelho(cofre: str, objeto: str) -> None:
+    try:
+        _espelho(cofre, objeto).unlink(missing_ok=True)
+    except Exception:
+        pass
+
 def ler(cofre: str, objeto: str, tipo: type = dict, padrao=None, timeout: float = 30):
     """O JSON do objeto, ou `padrao` quando a nuvem não responde."""
     vazio = padrao if padrao is not None else tipo()
     url, chave_ = chave()
     if not (url and chave_):
-        return vazio
+        esp = _ler_espelho(cofre, objeto, tipo)
+        return esp if esp is not None else vazio
     try:
         resposta = httpx.get(
             f"{url}/storage/v1/object/{cofre}/{objeto}",
@@ -69,20 +114,43 @@ def ler(cofre: str, objeto: str, tipo: type = dict, padrao=None, timeout: float 
         if resposta.status_code == 200:
             dados = resposta.json()
             if isinstance(dados, tipo):
+                esp_path = _espelho(cofre, objeto)
+                try:
+                    pendente = esp_path.exists() and esp_path.stat().st_mtime > _ULTIMO_OK_NUVEM[0]
+                except Exception:
+                    pendente = False
+                if pendente:
+                    local = _ler_espelho(cofre, objeto, tipo)
+                    if local is not None:
+                        gravar(cofre, objeto, local)
+                        return local
+                _gravar_espelho(cofre, objeto, dados)
+                _ULTIMO_OK_NUVEM[0] = time.time()
                 return dados
             print(f"[cofre] {objeto}: tipo inesperado, usando vazio", flush=True)
-        elif resposta.status_code != 404:
+        elif resposta.status_code == 404:
+            _apagar_espelho(cofre, objeto)
+        else:
             print(f"[cofre] ler {objeto}: HTTP {resposta.status_code}", flush=True)
+            esp = _ler_espelho(cofre, objeto, tipo)
+            if esp is not None:
+                print(f"[cofre] {objeto}: nuvem falhou, espelho local", flush=True)
+                return esp
     except Exception as exc:
         print(f"[cofre] ler {objeto} falhou: {type(exc).__name__} {exc}", flush=True)
+        esp = _ler_espelho(cofre, objeto, tipo)
+        if esp is not None:
+            print(f"[cofre] {objeto}: nuvem falhou, espelho local", flush=True)
+            return esp
     return vazio
 
 
 def gravar(cofre: str, objeto: str, dados, timeout: float = 30) -> bool:
-    """Sobe o JSON. `True` quando a nuvem aceitou; sem nuvem, `False`."""
+    """Sobe o JSON. `True` quando o dado ficou guardado (nuvem ou espelho)."""
+    local_ok = _gravar_espelho(cofre, objeto, dados)
     url, chave_ = chave()
     if not (url and chave_):
-        return False
+        return local_ok
     try:
         resposta = httpx.post(
             f"{url}/storage/v1/object/{cofre}/{objeto}",
@@ -95,9 +163,12 @@ def gravar(cofre: str, objeto: str, dados, timeout: float = 30) -> bool:
             content=json.dumps(dados, ensure_ascii=False).encode(),
             timeout=timeout,
         )
-        if resposta.status_code >= 300:
-            print(f"[cofre] gravar {objeto}: HTTP {resposta.status_code}", flush=True)
-        return resposta.status_code < 300
+        if resposta.status_code < 300:
+            _ULTIMO_OK_NUVEM[0] = time.time()
+            return True
+        print(f"[cofre] gravar {objeto}: HTTP {resposta.status_code}", flush=True)
     except Exception as exc:
         print(f"[cofre] gravar {objeto} falhou: {type(exc).__name__} {exc}", flush=True)
-        return False
+    if not local_ok:
+        print(f"[cofre] gravar {objeto}: nem nuvem nem espelho", flush=True)
+    return local_ok
