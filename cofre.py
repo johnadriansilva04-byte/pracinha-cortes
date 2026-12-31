@@ -39,7 +39,7 @@ def reserva_se_preciso(timeout: float = 8) -> bool:
             headers={"apikey": key, "Authorization": f"Bearer {key}"},
             timeout=min(timeout, 10),
         )
-        if resposta.status_code < 500:
+        if resposta.status_code == 200:
             return False
     except Exception:
         pass
