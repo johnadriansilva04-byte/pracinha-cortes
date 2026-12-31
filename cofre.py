@@ -34,12 +34,16 @@ def reserva_se_preciso(timeout: float = 8) -> bool:
     if not (url and key) or url == rurl:
         return False
     try:
+        # Objeto inexistente de proposito: projeto saudavel responde
+        # 400/404; projeto restrito por cota responde 402 ate em listagem
+        # que passa. O /bucket lista 200 mesmo restrito, entao o ping tem
+        # que bater na superficie que o cofre usa de verdade.
         resposta = httpx.get(
-            f"{url}/storage/v1/bucket",
+            f"{url}/storage/v1/object/docs/__ping__",
             headers={"apikey": key, "Authorization": f"Bearer {key}"},
             timeout=min(timeout, 10),
         )
-        if resposta.status_code == 200:
+        if resposta.status_code not in (402,) and resposta.status_code < 500:
             return False
     except Exception:
         pass
