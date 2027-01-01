@@ -24,11 +24,6 @@ def sem_servicos_reais(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def fila_em_temporario(tmp_path, monkeypatch):
-    import posts
-
-    monkeypatch.setattr(posts, "ARQUIVO", tmp_path / "posts.jsonl")
-    monkeypatch.setattr(posts, "PUBLICADOS", tmp_path / "publicados.jsonl")
-
+def estado_em_temporario(tmp_path, monkeypatch):
     # estado do motor (rodízio de trilha, filmes) fora do repositório
     monkeypatch.setenv("DATA_DIR", str(tmp_path))

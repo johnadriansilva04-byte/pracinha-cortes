@@ -14,8 +14,7 @@ pip install -r requirements.txt   # precisa de ffmpeg no PATH
 python -m novo servidor-motor     # porta 8000
 ```
 
-O `uvicorn worker_cortes:app` é o worker antigo, sem `/pesquisar`, `/baixar`,
-`/cortar` nem `/editar`. Fonte da verdade do deploy:
+Fonte da verdade do deploy:
 [`docs/OPERACAO-LOCAL.md`](https://github.com/johnadriansilva04-byte/pracinha/blob/main/docs/OPERACAO-LOCAL.md).
 
 ## Como testar
@@ -42,19 +41,13 @@ no repo do bot: copiado para cá ele não coleta e a suíte fica vermelha de gra
   busca material licenciado, escolhe o melhor trecho, corta em 3–5s e mexe em
   áudio/vídeo com ffmpeg. `novo/fala.py` normaliza o texto da narração;
   `novo/imagens.py` gera imagem quando o roteiro pede.
-- `coleta.py`, `busca.py`, `baixar.py`, `cinema.py`, `video.py`, `montagem.py`:
-  a geração antiga da coleta e da montagem, ainda usada pelo `worker_cortes.py`.
-- `narracao.py`, `voz_kokoro.py`, `voz_local.py`, `musica.py`, `tema.py`: voz
-  (Kokoro como padrão, edge/piper de reserva), trilha e tema visual.
-- `roteirista.py`, `series.py`, `vitrine.py`, `material_livre.py`: roteiro,
-  catálogo de séries e material de apoio.
-- `editor.py`, `entrega.py`, `worker_cortes.py`: o worker antigo (`/reel`,
-  `/cortar`, `/trabalhar`). Não é o que está no ar.
-- `cofre.py`, `inventario.py`, `posts.py`, `cortes.py`, `vendas.py`: estado no
-  Supabase e a fila. Todo módulo de estado delega para `cofre.py`.
-- `top.py`, `padrao.py`: cópias mortas herdadas do bot (zap, votos e voz
-  já foram removidos).
-  do bot. Não são usadas pelo motor.
+- `cofre.py`: estado no Supabase Storage. Todo módulo de estado delega
+  para ele (`ler`/`gravar`).
+- A geração antiga inteira (`worker_cortes`, `coleta`, `montagem`,
+  `narracao`, `voz_*`, `musica`, `tema`, `vitrine`, `posts`, `vendas`,
+  `inventario`, `modelo` etc.) foi removida na faxina de código morto:
+  nada no `novo/` a importava. Se um recurso antigo precisar voltar,
+  está no histórico do git.
 
 ## Convenções
 
