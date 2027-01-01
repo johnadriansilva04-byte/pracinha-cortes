@@ -28,7 +28,7 @@ class Config:
                              or os.environ.get("SUPABASE_KEY")
                              or os.environ.get("SUPABASE_ANON_KEY") or "").strip()
         self.posts_bucket_publico = os.environ.get("POSTS_BUCKET_PUBLICO", "posts")
-        self.cortes_chave = os.environ.get("CORTES_CHAVE") or ""
+        self.cortes_chave = (os.environ.get("CORTES_CHAVE") or "").strip()
         self.piper_model = os.environ.get("PIPER_MODEL", "")
         self.teto_render = _int("PRACINHA_TETO_RENDER_SEG", 300)
         self.teto_trabalho = _int("PRACINHA_TETO_TRABALHO_SEG", 1800)
