@@ -146,7 +146,7 @@ def test_montagem_de_verdade_gera_um_video_com_uma_trilha(tmp_path, monkeypatch)
     montagem = longo._montar(tomadas, voz, tmp_path / "video.mp4", tmp_path,
                              "documentario", teto=300)
 
-    assert 6.8 <= montagem["duracao_s"] <= 7.2  # corpo + vinheta
+    assert 8.0 <= montagem["duracao_s"] <= 8.5  # corpo+vinheta+fecho-transições
     assert montagem["vinheta_mundo"] is True
     info = subprocess.run(
         ["ffprobe", "-v", "error", "-show_entries",

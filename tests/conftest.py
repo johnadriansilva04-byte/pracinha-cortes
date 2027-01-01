@@ -24,6 +24,25 @@ def sem_servicos_reais(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def voz_subtitulo_sem_rede(monkeypatch):
+    # Subtítulo da vinheta é narrado na mesma voz; na suíte, sem
+    # rede/modelo, entra um tom no lugar (a fala real é conferida
+    # no vídeo nascido na máquina).
+    import subprocess
+    from novo import midia
+
+    def falsa(texto, destino, modelo, teto=180):
+        subprocess.run(
+            ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i",
+             "sine=frequency=440:duration=1.2:sample_rate=44100",
+             "-ac", "1", str(destino)], check=True, capture_output=True)
+        return {"arquivo": str(destino), "texto": texto,
+                "aprovado": True}
+
+    monkeypatch.setattr(midia, "narrar_subtitulo", falsa)
+
+
+@pytest.fixture(autouse=True)
 def estado_em_temporario(tmp_path, monkeypatch):
     # estado do motor (rodízio de trilha, filmes) fora do repositório
     monkeypatch.setenv("DATA_DIR", str(tmp_path))

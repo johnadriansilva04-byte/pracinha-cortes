@@ -267,6 +267,7 @@ class Motor:
         montagem = midia.montar(
             corte, voz, legenda, pasta / "video.mp4", pasta,
             teto=self.cfg.teto_render, serie=serie or nome,
+            roteiro=roteiro, modelo=self.cfg.piper_model,
         )
         montagem = {**montagem, "imagens": corte.get("imagens") or []}
         capa = midia.capa(corte, montagem, pasta / "capa.jpg")
@@ -385,7 +386,8 @@ class Motor:
                     corte, roteiro, voz, pasta, cfg=self.cfg)
                 montagem = midia.montar(
                     corte, voz, leg, pasta / "video.mp4", pasta,
-                    teto=self.cfg.teto_render, serie=serie)
+                    teto=self.cfg.teto_render, serie=serie,
+                    roteiro=roteiro, modelo=self.cfg.piper_model)
                 montagem = {**montagem,
                             "imagens": corte.get("imagens") or []}
                 cap = midia.capa(corte, montagem, pasta / "capa.jpg")

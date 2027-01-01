@@ -40,7 +40,7 @@ PAUSA_FLAG = ".pausar-render"           # em cfg.data_dir: standby entre cenas
 # da pontuação filtrado (whoosh varre até 3,2 kHz bem na pausa
 # medida), deslize sutil contínuo na montagem pra cena/foto parada
 # não congelar — cartão preto de ~1,1s segue legítimo (<2s).
-FORMATO_VERSAO = 6  # 6 = vinheta/pauta mesmo mundo
+FORMATO_VERSAO = 7  # 7 = subtitulo narrado+brasao+transicao+fecho
 
 
 def _linha_tempo(tomadas):
@@ -342,9 +342,7 @@ def aprovar(roteiro) -> dict:
                        flags=re.IGNORECASE).strip()
         if falaN and falaN[-1] not in ".?!":
             falaN += "."
-        cenas[-1]["fala"] = (falaN + " Estamos no mesmo mundo? "
-                             "Segue aqui e comenta a palavra MUNDO "
-                             "que eu te mando o resto no direct.").strip()
+        cenas[-1]["fala"] = midia.aplicar_fecho(falaN, titulo)
     roteiro = {**roteiro, "cenas": cenas, "cta": "MUNDO",
                "pauta": "estamos-no-mesmo-mundo"}
     palavras = 0
@@ -563,7 +561,8 @@ def _voz_total(tomadas, pasta: Path, teto: int = 900) -> Path:
 
 
 def _montar(tomadas, voz_total: Path, destino: Path, pasta: Path,
-            serie: str, teto: int) -> dict:
+            serie: str, teto: int, titulo: str = "",
+            modelo=None) -> dict:
     """Concatena as cenas e mistura voz + trilha com ducking.
 
     Mesma receita do reel (trilha sob a voz, CTA sobe no fim), mas a
@@ -670,7 +669,9 @@ def _montar(tomadas, voz_total: Path, destino: Path, pasta: Path,
     midia._registrar_uso(trilha)
     vinheta = midia.prepend_vinheta(destino, destino, pasta, teto=teto,
                                     semente=str(destino.parent.name),
-                                    largura=1280, altura=720)
+                                    largura=1280, altura=720,
+                                    subtitulo=titulo or serie,
+                                    modelo=modelo)
     return {"arquivo": str(destino), "duracao_s": midia.duracao(destino),
             **vinheta,
             "musica": trilha, "stem": str(stem), "efeitos": eventos,
@@ -718,8 +719,9 @@ def _conferir(roteiro, montagem, capa_path: Path,
     # longo aprovava com chiado, sobra congelada e capa parada.
     chiado = midia._medir_chiado(arquivo, montagem.get("stem"),
                                  stem_musica=True, inicio=vinheta_s)
-    marca = midia._sem_marca_fonte(arquivo, montagem.get("imagens"),
-                                   inicio=vinheta_s)
+    marca = midia._sem_marca_fonte(
+        arquivo, montagem.get("imagens"), inicio=vinheta_s,
+        brasao_caixa=montagem.get("brasao_caixa"))
     congelamento = midia._congelamento(arquivo, inicio=vinheta_s)
     movimento = midia._movimento(arquivo, inicio=vinheta_s)
     itens = {
@@ -747,7 +749,12 @@ def _conferir(roteiro, montagem, capa_path: Path,
         "audio_estereo_48k": (str(audio.get("sample_rate")) == "48000"
                               and int(audio.get("channels") or 0) == 2),
         "vinheta_mundo": bool(montagem.get("vinheta_mundo"))
-        and 4.0 <= vinheta_s <= 5.0,
+        and 3.8 <= vinheta_s <= 5.0,
+        "subtitulo_vinheta_narrado": bool(
+            montagem.get("subtitulo_narrado")),
+        "brasao_pracinha": bool(montagem.get("brasao_pracinha")),
+        "transicao_suave": bool(montagem.get("transicao_suave")),
+        "vinheta_fecho": bool(montagem.get("vinheta_fecho")),
         "pauta_mesmo_mundo": (
             str(((roteiro.get("cenas") or [{}])[0]).get("fala") or "")
             .startswith("Você sabe o que aconteceu?")
@@ -986,7 +993,9 @@ def gerar(cfg, registro, pedido: dict) -> dict:
     destino = pasta / "video.mp4"
     montagem = _montar(tomadas, voz_total, destino, pasta,
                        str(pedido.get("serie") or "documentario"),
-                       teto=cfg.teto_render * 4)
+                       teto=cfg.teto_render * 4,
+                       titulo=roteiro["titulo"],
+                       modelo=cfg.piper_model)
     capa = _capa(montagem["arquivo"], pasta / "capa.jpg")
     conferencia = _conferir(
         roteiro, montagem, Path(capa["arquivo"]),

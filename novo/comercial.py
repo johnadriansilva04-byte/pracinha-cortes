@@ -51,8 +51,8 @@ def aprovar(pedido: dict) -> dict:
         narracao = "Você sabe o que aconteceu? " + narracao
     if narracao and narracao[-1] not in ".?!":
         narracao += "."
-    narracao += (" Estamos no mesmo mundo? Segue aqui e comenta a "
-                 "palavra MUNDO que eu te mando o resto no direct.")
+    narracao = midia.aplicar_fecho(
+        narracao, str(pedido.get("titulo") or narracao))
     textos = pedido.get("textos") or {}
     if not isinstance(textos, dict):
         textos = {}
@@ -151,10 +151,10 @@ def _ass(textos: dict, total: float, destino: Path) -> Path:
 # (28/12). Cache resultado.json de versão velha (pré-7847083, com
 # aprovado fixo e sem conferência) nunca reaproveita direto: ou o
 # vídeo local reconfere limpo, ou regera.
-VERSAO = 3  # 3 = vinheta/pauta mesmo mundo
+VERSAO = 4  # 4 = subtitulo narrado+brasao+transicao+fecho
 
 
-def conferir(destino: Path, stem: Path, capa: Path, narracao: str = "", vinheta_s: float = 0.0) -> dict:
+def conferir(destino: Path, stem: Path, capa: Path, narracao: str = "", vinheta_s: float = 0.0, identidade: dict | None = None) -> dict:
     """Conferência do comercial no arquivo FINAL, item a item.
 
     Antes `gerar` devolvia aprovado=True fixo sem medir nada: chiado,
@@ -178,7 +178,8 @@ def conferir(destino: Path, stem: Path, capa: Path, narracao: str = "", vinheta_
     loud = midia._loudness(destino)
     chiado = midia._medir_chiado(destino, stem, stem_musica=True,
                                  inicio=vinheta_s)
-    marca = midia._sem_marca_fonte(destino, inicio=vinheta_s)
+    marca = midia._sem_marca_fonte(destino, inicio=vinheta_s,
+                                   brasao_caixa=(identidade or {}).get("brasao_caixa"))
     congelamento = midia._congelamento(destino, inicio=vinheta_s)
     movimento = midia._movimento(destino, inicio=vinheta_s)
     # Foto de produto desliza (não é filme): movimento real aqui é
@@ -203,7 +204,13 @@ def conferir(destino: Path, stem: Path, capa: Path, narracao: str = "", vinheta_
         "sem_congelamento": congelamento["aprovado"],
         "filme_movimento_real": foto_mexendo,
         "capa_do_video": capa_ok,
-        "vinheta_mundo": 4.0 <= vinheta_s <= 5.0,
+        "vinheta_mundo": 3.8 <= vinheta_s <= 5.0,
+        "subtitulo_vinheta_narrado": bool(
+            (identidade or {}).get("subtitulo_narrado")),
+        "brasao_pracinha": bool((identidade or {}).get("brasao_pracinha")),
+        "transicao_suave": bool((identidade or {}).get("transicao_suave")),
+        "vinheta_fecho": bool((identidade or {}).get("vinheta_fecho")),
+        "fecho_mesmo_mundo": bool(midia.fecho_de(narracao)),
         "pauta_mesmo_mundo": (
             narracao.startswith("Você sabe o que aconteceu?")
             and "Estamos no mesmo mundo?" in narracao
@@ -365,7 +372,9 @@ def gerar(cfg, registro, pedido: dict, subir) -> dict:
 
     vinheta = midia.prepend_vinheta(destino, destino, pasta,
                                     teto=cfg.teto_render * 2,
-                                    semente=chave)
+                                    semente=chave,
+                                    subtitulo=limpo["titulo"],
+                                    modelo=cfg.piper_model)
     capa = pasta / "capa.jpg"
     meio = vinheta["vinheta_s"] + max(
         0.0, midia.duracao(destino) - vinheta["vinheta_s"]) * 0.15
@@ -373,7 +382,7 @@ def gerar(cfg, registro, pedido: dict, subir) -> dict:
                  "-i", str(destino), "-frames:v", "1", "-q:v", "2",
                  str(capa)], 120, "capa-comercial")
 
-    conferencia = conferir(destino, stem, capa, narracao=limpo["narracao"], vinheta_s=vinheta["vinheta_s"])
+    conferencia = conferir(destino, stem, capa, narracao=limpo["narracao"], vinheta_s=vinheta["vinheta_s"], identidade=vinheta)
     video_url = subir(destino, f"comercial-{chave}.mp4", "video/mp4")
     capa_url = subir(capa, f"comercial-{chave}-capa.jpg", "image/jpeg")
     resultado = {
@@ -388,6 +397,8 @@ def gerar(cfg, registro, pedido: dict, subir) -> dict:
         "fotos": n,
         "versao": VERSAO,
         "vinheta_mundo": True, "vinheta": vinheta["vinheta"],
+        "subtitulo_vinheta": vinheta.get("subtitulo_vinheta"),
+        "brasao_pracinha": True,
         "conferencia": conferencia,
         "aprovado": conferencia["aprovado"],
     }

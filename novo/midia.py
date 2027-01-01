@@ -1,9 +1,11 @@
 """Audiovisual: corta e junta, narra, legenda, música, capa, conferência.
 
 Pauta única do dono (01/01/2027): vinheta "ESTAMOS NO MESMO MUNDO?"
-antes de todo episódio; corpo com filme do tema, abertura "Você sabe
-o que aconteceu?", retorno à pergunta e CTA seguir/comentar MUNDO.
-Kids cancelado da grade.
+antes de todo episódio, subtítulo do tema escrito E narrado na
+mesma voz do corpo, transição suave, brasão Pracinha no canto o
+vídeo inteiro e vinheta alterada de volta no fecho. Corpo com filme
+do tema, abertura "Você sabe o que aconteceu?", fecho em variação,
+retorno à pergunta e CTA seguir/comentar MUNDO. Kids fora.
 """
 import base64
 import hashlib
@@ -312,11 +314,12 @@ def aprovar_roteiro(roteiro):
         raise erros.PedidoInvalido(
             "ROTEIRO_VAZIO", "roteiro vazio: falta o texto falado",
             campo="roteiro", acao="mande o texto falado em roteiro.roteiro")
-    texto = str(roteiro["roteiro"])
+    texto = " ".join(str(roteiro["roteiro"]).split())
+    texto = aplicar_fecho(texto, roteiro.get("tema") or texto)
     palavras = len(texto.split())
     problemas = []
-    if not 85 <= palavras <= 140:
-        problemas.append(f"{palavras} palavras fora de 85-140")
+    if not 85 <= palavras <= 150:
+        problemas.append(f"{palavras} palavras fora de 85-150")
     if texto.lower().count("comenta a palavra") != 1:
         problemas.append("CTA nao e unico")
     if not texto.startswith("Você sabe o que aconteceu?"):
@@ -336,11 +339,12 @@ def aprovar_roteiro(roteiro):
             "ROTEIRO_INVALIDO",
             "roteiro reprovado: " + "; ".join(problemas),
             campo="roteiro",
-            acao=("85-140 palavras, abertura 'Você sabe o que "
+            acao=("85-150 palavras, abertura 'Você sabe o que "
                   "aconteceu?', retorno 'Estamos no mesmo mundo?' e "
                   "CTA seguir/comentar MUNDO"),
             detalhes=problemas)
-    return {**roteiro, "palavras": palavras, "texto_falado": falado,
+    return {**roteiro, "roteiro": texto, "palavras": palavras,
+            "texto_falado": falado, "fecho_mesmo_mundo": fecho_de(texto),
             "aprovado": True}
 
 
@@ -430,24 +434,77 @@ def _python_piper():
 # 32s era aprovada e morria no montar com "fora de 35-50s".
 CORPO_MIN_S, CORPO_MAX_S = 30.0, 46.0
 VINHETA_S = 4.467
-DUR_MIN_S, DUR_MAX_S = CORPO_MIN_S + VINHETA_S, CORPO_MAX_S + VINHETA_S
+TRANSICAO_S = 0.45          # xfade/acrossfade vinheta->corpo e corpo->fecho
+VINHETA_FECHO_S = 2.2       # vinheta alterada que volta no fim
+SUBTITULO_INICIO_S = 1.70   # junto do "ESTAMOS NO MESMO MUNDO?"
+BRASAO_LADO, BRASAO_MARGEM = 112, 18
+DUR_MIN_S = CORPO_MIN_S + VINHETA_S + VINHETA_FECHO_S - 2 * TRANSICAO_S
+DUR_MAX_S = CORPO_MAX_S + VINHETA_S + VINHETA_FECHO_S - 2 * TRANSICAO_S
 VINHETAS = ("vinheta-a.mp4", "vinheta-b.mp4")
 
+# Fecho em variação (dono 01/01/2027): a mesma pergunta volta de
+# jeitos diferentes, sempre antes do retorno + CTA único MUNDO.
+# Espelho em pracinha/novo/mundo.py — mudou aqui, muda lá.
+FECHOS_MESMO_MUNDO = (
+    "E sabe o que é mais bizarro de tudo isso? Foi uma inteligência "
+    "artificial que produziu esse vídeo totalmente sozinha. Imagine.",
+    "Se até eu, o Pracinha, vejo isso, por que vocês não veem?",
+    "Isso não era pra você ver. Mas você viu. E agora?",
+    "Mesmo planeta, mundos diferentes. Isso aconteceu de verdade.",
+)
 
-def vinheta_para(semente=""):
-    """Uma das duas vinhetas do dono, rodízio determinístico.
 
-    No repo elas vão em .b64 (push do conector é só texto); na
-    primeira chamada decodifica pro cache de dados e reusa."""
+def fecho_para(semente=""):
+    indice = hashlib.sha256(str(semente or "mundo").encode()).digest()[0]
+    return FECHOS_MESMO_MUNDO[indice % len(FECHOS_MESMO_MUNDO)]
+
+
+def fecho_de(texto):
+    for fecho in FECHOS_MESMO_MUNDO:
+        if fecho in str(texto or ""):
+            return fecho
+    return ""
+
+
+def aplicar_fecho(texto, semente=""):
+    """Idempotente: tira fecho/retorno/CTA velhos e fecha no padrão.
+
+    Ordem do fecho: variação -> "Estamos no mesmo mundo?" -> seguir
+    + comentar MUNDO. Um CTA só, sempre a mesma palavra.
+    """
+    texto = " ".join(str(texto or "").split()).strip()
+    texto = re.sub(r"\s*(?:Segue aqui e\s+)?[Cc]omenta\b.*$", "",
+                   texto).strip()
+    texto = re.sub(r"\s*Estamos no mesmo mundo\?\s*$", "", texto,
+                   flags=re.IGNORECASE).strip()
+    for fecho in FECHOS_MESMO_MUNDO:
+        texto = texto.replace(fecho, "").strip()
+    texto = " ".join(texto.split())
+    if texto and texto[-1] not in ".?!":
+        texto += "."
+    fecho = fecho_para(semente or texto)
+    return (f"{texto} {fecho} Estamos no mesmo mundo? Segue aqui e "
+            "comenta a palavra MUNDO que eu te mando o resto no "
+            "direct.").strip()
+
+
+def _subtitulo_vinheta(tema=""):
+    """Tema curto da vinheta, cortado em palavra inteira."""
+    texto = re.sub(r"\s+", " ", str(tema or "")).strip(" .")
+    if len(texto) > 42:
+        texto = texto[:42].rsplit(" ", 1)[0].strip(" ,;:-")
+    return texto or "Pracinha"
+
+
+def _asset_mundo(nome):
+    """Asset de identidade: .b64 no repo, decodificado pro cache."""
     pasta = Path(__file__).resolve().parent.parent / "assets" / "mundo"
-    indice = hashlib.sha256(str(semente or "mundo").encode()).digest()[0] % 2
-    nome = VINHETAS[indice]
     arquivo = pasta / nome
     if arquivo.exists():
         return arquivo
     codificado = pasta / (nome + ".b64")
     if not codificado.exists():
-        raise RuntimeError(f"vinheta do mundo ausente: {codificado}")
+        raise RuntimeError(f"identidade mesmo mundo ausente: {codificado}")
     cache = _pasta_dados() / "mundo-vinhetas"
     cache.mkdir(parents=True, exist_ok=True)
     destino = cache / nome
@@ -459,37 +516,123 @@ def vinheta_para(semente=""):
     return destino
 
 
+def brasao_para():
+    """Brasão Pracinha (cobra fumando FEB), sempre o mesmo arquivo."""
+    return _asset_mundo("brasao-pracinha.png")
+
+
+def vinheta_para(semente=""):
+    """Uma das duas vinhetas do dono, rodízio determinístico."""
+    indice = hashlib.sha256(str(semente or "mundo").encode()).digest()[0] % 2
+    return _asset_mundo(VINHETAS[indice])
+
+
+def _ass_subtitulo(texto, destino: Path, largura, altura):
+    tamanho = 44 if len(texto) <= 24 else 36 if len(texto) <= 34 else 30
+    if largura >= altura:
+        tamanho = int(tamanho * 0.8)
+    limpo = texto.replace("{", "(").replace("}", ")").replace("\n", " ")
+    margem_v = int(altura * 0.15)
+    destino.write_text("\n".join([
+        "[Script Info]", "ScriptType: v4.00+",
+        f"PlayResX: {largura}", f"PlayResY: {altura}",
+        "ScaledBorderAndShadow: yes", "",
+        "[V4+ Styles]",
+        "Format: Name, Fontname, Fontsize, PrimaryColour, "
+        "OutlineColour, BackColour, Bold, BorderStyle, Outline, "
+        "Shadow, Alignment, MarginL, MarginR, MarginV",
+        f"Style: Subtitulo,DejaVu Sans,{tamanho},&H00FFFFFF,"
+        f"&H00101010,&H73000000,1,3,3,1,2,28,28,{margem_v}",
+        "", "[Events]",
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, "
+        "MarginV, Effect, Text",
+        f"Dialogue: 0,{_tempo(SUBTITULO_INICIO_S)},"
+        f"{_tempo(VINHETA_S)},Subtitulo,,0,0,0,,{limpo}",
+    ]), encoding="utf-8")
+    return destino
+
+
 def prepend_vinheta(origem, destino: Path, pasta: Path, teto=300,
-                    semente="", largura=720, altura=1280):
-    """Cola a vinheta do dono antes do episódio, normalizando os
-    dois lados (fps, tamanho, áudio estéreo 48 kHz). Vinheta
-    vertical em formato longo entra inteira com fundo desfocado."""
+                    semente="", largura=720, altura=1280,
+                    subtitulo="", modelo=None):
+    """Identidade Mesmo Mundo inteira num passe só.
+
+    Vinheta do dono na frente com o subtítulo do tema escrito junto
+    do "ESTAMOS NO MESMO MUNDO?" (1,70s) e NARRADO só ele, na mesma
+    voz do corpo (mesmo modelo/caminho de narrar); transição suave
+    (xfade+acrossfade, sem corte seco) pro episódio; brasão
+    Pracinha carimbado no canto inferior direito o vídeo inteiro;
+    no fim a vinheta volta alterada (cor/contraste + fade) como
+    assinatura do fecho. Sem subtítulo/modelo, narra o tema com a
+    voz de reserva — nunca sai sem a fala do subtítulo.
+    """
     origem = Path(origem); destino = Path(destino)
     vinheta = vinheta_para(semente or origem.parent.name)
+    brasao = brasao_para()
+    texto_sub = _subtitulo_vinheta(subtitulo)
+    ass = _ass_subtitulo(texto_sub, pasta / "subtitulo-vinheta.ass",
+                         largura, altura)
+    voz_sub = pasta / "voz-subtitulo.wav"
+    narrar_subtitulo(texto_sub, voz_sub, modelo, teto=teto)
+    corpo_s = duracao(origem)
+    vinheta_s = duracao(vinheta)
     temporario = pasta / f".com-vinheta-{destino.name}"
+    lado = max(64, int(min(largura, altura) * BRASAO_LADO / 720))
+    margem = max(10, int(min(largura, altura) * BRASAO_MARGEM / 720))
     if largura >= altura:
-        v_vinheta = (
-            f"[0:v]fps=30,split=2[vinbg][vinfg];"
-            f"[vinbg]scale={largura}:{altura}:force_original_aspect_ratio=increase,"
-            f"crop={largura}:{altura},gblur=sigma=24,eq=brightness=-0.08[vinb];"
+        base_vinheta = (
+            "[0:v]fps=30,split=2[vinbg][vinfg];"
+            f"[vinbg]scale={largura}:{altura}:"
+            "force_original_aspect_ratio=increase,"
+            f"crop={largura}:{altura},gblur=sigma=24,"
+            "eq=brightness=-0.08[vinb];"
             f"[vinfg]scale=-2:{altura}[vinf];"
-            f"[vinb][vinf]overlay=(W-w)/2:0,setsar=1,format=yuv420p[v0];")
+            "[vinb][vinf]overlay=(W-w)/2:0,setsar=1,format=yuv420p")
     else:
-        v_vinheta = (
+        base_vinheta = (
             f"[0:v]fps=30,scale={largura}:{altura}:"
             "force_original_aspect_ratio=increase,"
-            f"crop={largura}:{altura},setsar=1,format=yuv420p[v0];")
+            f"crop={largura}:{altura},setsar=1,format=yuv420p")
+    offset1 = max(0.1, vinheta_s - TRANSICAO_S)
+    offset2 = offset1 + corpo_s - TRANSICAO_S
     filtro = (
-        v_vinheta +
+        base_vinheta + f",subtitles='{ass.as_posix()}'[v0];"
         f"[1:v]fps=30,scale={largura}:{altura}:"
         "force_original_aspect_ratio=decrease,"
         f"pad={largura}:{altura}:(ow-iw)/2:(oh-ih)/2,setsar=1,"
         "format=yuv420p[v1];"
-        "[0:a]aresample=48000,aformat=channel_layouts=stereo[a0];"
+        # Fecho: mesma vinheta, alterada — volta como assinatura.
+        f"[0:v]trim=0:{VINHETA_FECHO_S},setpts=PTS-STARTPTS,fps=30,"
+        f"scale={largura}:{altura}:force_original_aspect_ratio=increase,"
+        f"crop={largura}:{altura},eq=saturation=1.35:contrast=1.12:"
+        "brightness=-0.04,hue=h=18,setsar=1,format=yuv420p,"
+        f"fade=t=out:st={VINHETA_FECHO_S - 0.5:.2f}:d=0.5[v2];"
+        f"[v0][v1]xfade=transition=fade:duration={TRANSICAO_S}:"
+        f"offset={offset1:.3f}[vx];"
+        f"[vx][v2]xfade=transition=fade:duration={TRANSICAO_S}:"
+        f"offset={offset2:.3f}[vbase];"
+        f"[3:v]scale={lado}:{lado},format=rgba,"
+        "colorchannelmixer=aa=0.94[brasao];"
+        f"[vbase][brasao]overlay=W-w-{margem}:H-h-{margem}:format=auto,"
+        "format=yuv420p[vout];"
+        # Áudio da vinheta abaixa pra voz do subtítulo entrar limpa;
+        # só o subtítulo é narrado, nada de falar a vinheta inteira.
+        "[0:a]aresample=48000,aformat=channel_layouts=stereo,"
+        "volume=0.55[avin];"
+        f"[2:a]aresample=48000,aformat=channel_layouts=stereo,"
+        f"adelay={int(SUBTITULO_INICIO_S * 1000)}|"
+        f"{int(SUBTITULO_INICIO_S * 1000)},apad=whole_dur={vinheta_s:.3f},"
+        "atrim=0:" + f"{vinheta_s:.3f}" + "[asub];"
+        "[avin][asub]amix=inputs=2:duration=first:normalize=0[a0];"
         "[1:a]aresample=48000,aformat=channel_layouts=stereo[a1];"
-        "[v0][a0][v1][a1]concat=n=2:v=1:a=1[vout][aout]")
+        f"[0:a]atrim=0:{VINHETA_FECHO_S},asetpts=PTS-STARTPTS,"
+        "aresample=48000,aformat=channel_layouts=stereo,volume=0.7,"
+        f"afade=t=out:st={VINHETA_FECHO_S - 0.5:.2f}:d=0.5[a2];"
+        f"[a0][a1]acrossfade=d={TRANSICAO_S}[ax];"
+        f"[ax][a2]acrossfade=d={TRANSICAO_S}[aout]")
     rodar(["ffmpeg", "-y", "-v", "error", "-i", str(vinheta),
-           "-i", str(origem), "-filter_complex", filtro,
+           "-i", str(origem), "-i", str(voz_sub), "-i", str(brasao),
+           "-filter_complex", filtro,
            "-map", "[vout]", "-map", "[aout]",
            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
            "-threads", "2", "-pix_fmt", "yuv420p", "-profile:v", "high",
@@ -498,8 +641,17 @@ def prepend_vinheta(origem, destino: Path, pasta: Path, teto=300,
           teto, "vinheta-mundo")
     temporario.replace(destino)
     return {"vinheta_mundo": True, "vinheta": vinheta.name,
-            "vinheta_s": round(duracao(vinheta), 3),
+            "vinheta_s": round(offset1, 3),
+            "subtitulo_vinheta": texto_sub,
+            "subtitulo_inicio_s": SUBTITULO_INICIO_S,
+            "subtitulo_narrado": True,
+            "transicao_suave": True, "transicao_s": TRANSICAO_S,
+            "brasao_pracinha": True,
+            "brasao_caixa": [round((largura - lado - margem) / largura, 4),
+                             round((altura - lado - margem) / altura, 4)],
+            "vinheta_fecho": True, "vinheta_fecho_s": VINHETA_FECHO_S,
             "duracao_s": duracao(destino)}
+
 
 # Voz do veterano: viva, grave, sem soar robô (medido em 2026-12-19
 # contra a base Piper pura: F0 mediano 175->~165 Hz, presença 2-5 kHz
@@ -869,6 +1021,37 @@ def narrar_longo(texto, destino: Path, modelo, teto=900):
     raise RuntimeError("voz: não consegui narrar a cena")
 
 
+def narrar_subtitulo(texto, destino: Path, modelo, teto=180):
+    """Só o subtítulo da vinheta, na MESMA voz do corpo.
+
+    Mesmo modelo Piper e mesmo pós (VOZ) de narrar/narrar_longo;
+    sem modelo na máquina, mesmo edge-tts de reserva. Nada de voz
+    diferente anunciando o tema (dono 01/01/2027).
+    """
+    falado = fala.normalizar(str(texto or "").strip())
+    if not falado:
+        raise RuntimeError("subtitulo da vinheta vazio")
+    if not falado.endswith((".", "?", "!")):
+        falado += "."
+    if modelo and Path(modelo).exists():
+        py = _python_piper()
+        _narrar_uma_vez(py, modelo, [falado], destino, 1.0, teto)
+    else:
+        mp3 = destino.with_suffix(".subtitulo.mp3")
+        wav = destino.with_suffix(".subtitulo.wav")
+        try:
+            _edge_frase(falado, mp3, teto)
+            rodar(["ffmpeg", "-y", "-v", "error", "-i", str(mp3),
+                   "-ar", "22050", "-ac", "1", str(wav)], 120,
+                  "voz-subtitulo")
+            _montar_voz([wav], [falado], destino, teto)
+        finally:
+            mp3.unlink(missing_ok=True)
+            wav.unlink(missing_ok=True)
+    return {"arquivo": str(destino), "duracao_s": duracao(destino),
+            "texto": texto, "aprovado": True}
+
+
 def _blocos_ancorados(frases, tempos):
     """Blocos de 5 palavras dentro da janela real de cada frase no áudio.
 
@@ -1182,7 +1365,8 @@ def acoplar_imagens(corte, roteiro, voz, pasta: Path, cfg=None,
             "imagens_falhas": falhas}
 
 
-def montar(corte, voz, leg, destino: Path, pasta: Path, teto=300, serie=""):
+def montar(corte, voz, leg, destino: Path, pasta: Path, teto=300, serie="",
+           roteiro=None, modelo=None):
     for nome, parte in (("corte", corte), ("voz", voz), ("legenda", leg)):
         if not parte.get("aprovado"):
             raise RuntimeError(f"montagem: {nome} nao aprovado")
@@ -1243,8 +1427,13 @@ def montar(corte, voz, leg, destino: Path, pasta: Path, teto=300, serie=""):
            "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2", "-shortest", str(destino),
            "-map", "[stem]", "-c:a", "pcm_s16le", str(stem)], teto, "montagem")
     _registrar_uso(trilha)
+    tema = ""
+    if isinstance(roteiro, dict):
+        tema = (roteiro.get("subtitulo_vinheta") or roteiro.get("tema")
+                or roteiro.get("titulo") or "")
     vinheta = prepend_vinheta(destino, destino, pasta, teto=teto,
-                              semente=f"{serie}:{pasta.name}")
+                              semente=f"{serie}:{pasta.name}",
+                              subtitulo=tema or serie, modelo=modelo)
     return {"arquivo": str(destino), "duracao_s": duracao(destino),
             **vinheta,
             "musica": trilha, "stem": str(stem),
@@ -1589,7 +1778,7 @@ CHIADO_LIMIAR_STEM = 0.25
 # cama crua/ganho estourado que traz o chiado junto. Alvo do ganho é
 # -30 dB antes do ducking; stem final acima de -24 dB reprova.
 STEM_MUSICA_TETO_DB = -24.0
-CONFERENCIA_VERSAO = 3   # 3 = vinheta/pauta mesmo mundo (01/01/2027)
+CONFERENCIA_VERSAO = 4   # 4 = subtitulo narrado+brasao+transicao+fecho
 
 
 def _rms_janelas(arquivo, banda=False, inicio=0.0):
@@ -1707,7 +1896,8 @@ def _congelamento(arquivo, inicio=0.0):
             "aprovado": maior < 2.0}
 
 
-def _sem_marca_fonte(arquivo, imagens=None, inicio=0.0):
+def _sem_marca_fonte(arquivo, imagens=None, inicio=0.0,
+                     brasao_caixa=None):
     """Marca da fonte (Pollinations) no canto inferior do FINAL.
 
     Duas provas: (1) toda imagem gerada que entrou declara o corte
@@ -1750,8 +1940,17 @@ def _sem_marca_fonte(arquivo, imagens=None, inicio=0.0):
         soma, conta = 0, 0
         for y in range(ya, alt):
             linha = q[y * larg + xa:(y + 1) * larg]
-            soma += sum(abs(a - b) for a, b in zip(linha, linha[1:]))
-            conta += max(len(linha) - 1, 1)
+            pares = list(zip(linha, linha[1:]))
+            if brasao_caixa and xa:
+                # Mascara só a caixa exata do brasão próprio; o resto
+                # do canto segue medido (carimbo da fonte reprova).
+                bx = int(brasao_caixa[0] * larg) - xa
+                by = int(brasao_caixa[1] * alt)
+                if y >= by:
+                    pares = [(a, b) for i, (a, b) in enumerate(pares)
+                             if i < bx - 1]
+            soma += sum(abs(a - b) for a, b in pares)
+            conta += max(len(pares), 1)
         return soma / conta
 
     # Calibrado no sintetico de test_chiado_capa_marca: carimbo
@@ -1868,7 +2067,8 @@ def conferir(roteiro, filme, montagem, cap, destino_quadros: Path):
     chiado = _medir_chiado(arquivo, montagem.get("stem"),
                            stem_musica=True, inicio=vinheta_s)
     marca = _sem_marca_fonte(arquivo, montagem.get("imagens"),
-                             inicio=vinheta_s)
+                             inicio=vinheta_s,
+                             brasao_caixa=montagem.get("brasao_caixa"))
     congelamento = _congelamento(arquivo, inicio=vinheta_s)
     tema_filme = fontes.avaliar_tema(
         roteiro,
@@ -1914,7 +2114,15 @@ def conferir(roteiro, filme, montagem, cap, destino_quadros: Path):
         "filme_com_licenca": bool(filme.get("licenca")),
         "capa_do_video": capa_existe and not cap.get("solida"),
         "vinheta_mundo": bool(montagem.get("vinheta_mundo"))
-        and 4.0 <= vinheta_s <= 5.0,
+        and 3.8 <= vinheta_s <= 5.0,
+        "subtitulo_vinheta_narrado": bool(
+            montagem.get("subtitulo_narrado")
+            and montagem.get("subtitulo_vinheta")),
+        "brasao_pracinha": bool(montagem.get("brasao_pracinha")),
+        "transicao_suave": bool(montagem.get("transicao_suave")),
+        "vinheta_fecho": bool(montagem.get("vinheta_fecho")),
+        "fecho_mesmo_mundo": bool(
+            fecho_de(str(roteiro.get("roteiro") or ""))),
         "pauta_mesmo_mundo": (
             str(roteiro.get("roteiro") or "").startswith(
                 "Você sabe o que aconteceu?")

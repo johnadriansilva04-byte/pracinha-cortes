@@ -28,7 +28,14 @@ def test_vinhetas_do_dono_no_repo():
     assert midia.vinheta_para("a") == midia.vinheta_para("a")
 
 
-def test_prepend_vinheta_curto_e_longo(tmp_path):
+def test_prepend_vinheta_curto_e_longo(tmp_path, monkeypatch):
+    def voz_falsa(texto, destino, modelo, teto=180):
+        subprocess.run(
+            ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i",
+             "sine=frequency=440:duration=1:sample_rate=44100",
+             "-ac", "1", str(destino)], check=True, capture_output=True)
+        return {"arquivo": str(destino), "aprovado": True}
+    monkeypatch.setattr(midia, "narrar_subtitulo", voz_falsa)
     for largura, altura in ((720, 1280), (1280, 720)):
         corpo = tmp_path / f"corpo-{largura}.mp4"
         subprocess.run(
@@ -42,4 +49,6 @@ def test_prepend_vinheta_curto_e_longo(tmp_path):
             corpo, corpo, tmp_path, teto=300, semente=f"s{largura}",
             largura=largura, altura=altura)
         assert resultado["vinheta_mundo"] is True
-        assert 6.2 <= resultado["duracao_s"] <= 6.8
+        assert 7.4 <= resultado["duracao_s"] <= 8.1
+        assert resultado["brasao_pracinha"] is True
+        assert resultado["subtitulo_narrado"] is True
