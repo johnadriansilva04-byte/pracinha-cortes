@@ -95,6 +95,11 @@ def test_montagem_estica_o_video_quando_a_voz_e_maior(tmp_path, monkeypatch):
                         lambda p: 60.0 if str(p) == str(voz) else 25.0)
     monkeypatch.setattr(longo.midia, "rodar",
                         lambda cmd, *a, **k: comandos.append(cmd))
+    monkeypatch.setattr(
+        longo.midia, "prepend_vinheta",
+        lambda origem, destino, pasta, **k: {
+            "vinheta_mundo": True, "vinheta": "vinheta-a.mp4",
+            "vinheta_s": 4.467, "duracao_s": 64.467})
     longo._montar(tomadas, voz, destino, tmp_path, "documentario", teto=60)
 
     filtro = comandos[0][comandos[0].index("-filter_complex") + 1]
@@ -104,7 +109,7 @@ def test_montagem_estica_o_video_quando_a_voz_e_maior(tmp_path, monkeypatch):
     assert "trim=40.000:50.000" in filtro
 
 
-def test_montagem_de_verdade_gera_um_video_com_uma_trilha(tmp_path):
+def test_montagem_de_verdade_gera_um_video_com_uma_trilha(tmp_path, monkeypatch):
     """A montagem longa roda ffmpeg de verdade: a voz entra em dois
     filtros (ducking e mixagem) e cada saída só pode ser usada uma vez.
     Foi assim que o formato longo nunca saiu do lugar."""
@@ -131,10 +136,18 @@ def test_montagem_de_verdade_gera_um_video_com_uma_trilha(tmp_path):
          "sine=frequency=220:duration=2.5", "-ar", "44100", "-ac", "1",
          str(voz)], check=True)
 
+    musica = tmp_path / "musica.mp3"
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i",
+         "sine=frequency=110:duration=4", "-c:a", "libmp3lame",
+         str(musica)], check=True)
+    monkeypatch.setattr(longo.midia, "_musica",
+                        lambda pasta, trilha, teto=180: musica)
     montagem = longo._montar(tomadas, voz, tmp_path / "video.mp4", tmp_path,
                              "documentario", teto=300)
 
-    assert 2.4 <= montagem["duracao_s"] <= 2.7
+    assert 6.8 <= montagem["duracao_s"] <= 7.2  # corpo + vinheta
+    assert montagem["vinheta_mundo"] is True
     info = subprocess.run(
         ["ffprobe", "-v", "error", "-show_entries",
          "stream=codec_type,width,height", "-of", "json",
@@ -233,6 +246,11 @@ def test_montagem_longa_usa_ganho_por_faixa(tmp_path, monkeypatch):
     monkeypatch.setattr(longo.midia, "duracao", lambda p: 60.0)
     monkeypatch.setattr(longo.midia, "rodar",
                         lambda cmd, *a, **k: comandos.append(cmd))
+    monkeypatch.setattr(
+        longo.midia, "prepend_vinheta",
+        lambda origem, destino, pasta, **k: {
+            "vinheta_mundo": True, "vinheta": "vinheta-a.mp4",
+            "vinheta_s": 4.467, "duracao_s": 64.467})
     tomadas = [{"video": str(tmp_path / "a.mp4")}]
     longo._montar(tomadas, voz, tmp_path / "v.mp4", tmp_path, "doc", teto=60)
     filtro = comandos[0][comandos[0].index("-filter_complex") + 1]
@@ -321,6 +339,11 @@ def test_montagem_longa_filtra_cama_e_efeito_mais_que_curto(
     monkeypatch.setattr(longo.midia, "duracao", lambda p: 60.0)
     monkeypatch.setattr(longo.midia, "rodar",
                         lambda cmd, *a, **k: comandos.append(cmd))
+    monkeypatch.setattr(
+        longo.midia, "prepend_vinheta",
+        lambda origem, destino, pasta, **k: {
+            "vinheta_mundo": True, "vinheta": "vinheta-a.mp4",
+            "vinheta_s": 4.467, "duracao_s": 64.467})
     tomadas = [{"video": str(tmp_path / "a.mp4")}]
     longo._montar(tomadas, voz, tmp_path / "v.mp4", tmp_path, "doc",
                   teto=60)

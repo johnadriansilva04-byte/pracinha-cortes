@@ -240,6 +240,10 @@ TERMOS_ATUAIS = {
                "people walking city street"],
     "personagens": ["people working modern office", "scientist working laboratory",
                     "engineer working factory"],
+    "mundo": ["archive documents research", "old newspaper archive",
+              "people walking city street", "historical archive film"],
+    "metamorfose": ["archive documents research", "government building people",
+                    "old newspaper archive"],
 }
 # Video parado disfarcado de filme (ilustracao em loop, wallpaper,
 # slideshow): o Comercial de 25/12 nasceu assim. Nem entra.

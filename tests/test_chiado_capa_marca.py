@@ -161,8 +161,12 @@ def test_comercial_conferencia_reprova_chiado_e_aprova_limpo(videos):
             "-i", str(videos / "limpo.mp4"),
             "-map", "0:v", "-map", "1:a", "-c:v", "copy",
             "-c:a", "copy", "-shortest", str(destino)])
-    resultado = comercial.conferir(destino, videos / "stem-limpo.wav",
-                                   videos / "capa.jpg")
+    resultado = comercial.conferir(
+        destino, videos / "stem-limpo.wav", videos / "capa.jpg",
+        narracao=("Você sabe o que aconteceu? Olha isso. Estamos no "
+                  "mesmo mundo? Segue aqui e comenta a palavra MUNDO "
+                  "que eu te mando o resto no direct."),
+        vinheta_s=4.467)
     assert resultado["aprovado"] is True
     assert resultado["itens"]["sem_chiado"] is True
     assert resultado["itens"]["sem_marca_fonte"] is True
@@ -261,6 +265,10 @@ def test_longo_ganho_musica_sem_chiado_menos30_teto2(tmp_path,
     monkeypatch.setattr(longo.midia, "duracao", lambda p: 25.0)
     monkeypatch.setattr(longo.midia, "rodar", lambda cmd, *a, **k: None)
     monkeypatch.setattr(longo.midia, "_registrar_uso", lambda trilha: None)
+    monkeypatch.setattr(longo.midia, "prepend_vinheta",
+                        lambda origem, destino, pasta, **k: {
+                            "vinheta_mundo": True, "vinheta": "vinheta-a.mp4",
+                            "vinheta_s": 4.467, "duracao_s": 29.467})
     tomadas = [{"video": str(tmp_path / "a.mp4"), "voz": {},
                 "fala": "Era uma vez."}]
     longo._montar(tomadas, tmp_path / "voz.wav", tmp_path / "v.mp4",

@@ -338,39 +338,18 @@ class Motor:
         pasta.mkdir(parents=True, exist_ok=True)
         self.registro.gravar("produzir", "INICIO",
                              f"{serie} {vaga['quando']}", chave)
+        if serie == "kids":
+            raise RuntimeError("Kids cancelado da grade em 01/01/2027")
         roteiro = {**midia.aprovar_roteiro(roteiro), "serie": serie}
-        # Horário Kids: corte 9:16 com som original do desenho e
-        # narração INTERCALADA (gancho/meio/fecho, dono 28/12/2026):
-        # fala, para e deixa o desenho, volta no meio, fecho CTA.
-        # sem_narracao aqui = áudio original do desenho no corte.
-        sem_narracao = bool(roteiro.get("sem_narracao")
-                            or serie == "kids")
-        if sem_narracao:
-            roteiro = {**roteiro, "sem_narracao": True}
-
-        # Voz uma vez so, antes dos candidatos: ela nao depende do
-        # filme. O que depende (corte, montagem, conferencia) roda
-        # POR CANDIDATO abaixo.
-        voz = voz_kids = leg = None
-        if sem_narracao:
-            voz_kids = midia.narrar_kids(roteiro, pasta,
-                                         self.cfg.piper_model)
-        else:
-            voz = midia.narrar(roteiro, pasta / "voz.wav",
-                               self.cfg.piper_model)
-            leg = midia.legenda(roteiro, voz, vaga["nome"],
-                                pasta / "legenda.ass")
+        roteiro.pop("sem_narracao", None)
+        voz = midia.narrar(roteiro, pasta / "voz.wav",
+                           self.cfg.piper_model)
+        leg = midia.legenda(roteiro, voz, vaga["nome"],
+                            pasta / "legenda.ass")
 
         filme = corte = montagem = cap = conferencia = None
         banidos = fontes.carregar_banidos(self.cfg, self.registro)
         candidatos = fontes.buscar(roteiro, self.registro, banidos, serie=serie)
-        if sem_narracao:
-            # Kids e desenho antigo de patrimonio aberto: so
-            # archive.org. Stock/YouTube atual nao e desenho de
-            # 1928 e so torra o motor em candidato errado.
-            candidatos = [c for c in candidatos
-                          if not str(c.get("identifier") or "").startswith(
-                              ("pexels:", "pixabay:", "youtube:"))]
         # Teto de tentativas e de tempo: loop de candidato sem
         # limite prendia o motor 25min+ num render duplicado
         # (kids 09:00 em 28/12/2026), bloqueando deploy e grade.
@@ -396,30 +375,17 @@ class Motor:
                 # nunca entrega torto em silencio.
                 corte = midia.cortar(
                     filme, pasta / "corte-916.mp4",
-                    segundos=44 if sem_narracao else 52,
+                    segundos=52,
                     teto=self.cfg.teto_render, roteiro=roteiro,
-                    audio_original=sem_narracao)
-                if sem_narracao:
-                    linha = midia.linha_tempo_kids(
-                        [f["duracao_s"] for f in voz_kids["falas"]],
-                        corte["duracao_s"])
-                    falas_leg = [{**f, **t} for f, t in
-                                 zip(voz_kids["falas"], linha)]
-                    leg_kids = midia.legenda_kids(
-                        roteiro, corte["duracao_s"], vaga["nome"],
-                        pasta / "legenda.ass", falas=falas_leg)
-                    montagem = midia.montar_kids(
-                        corte, leg_kids, pasta / "video.mp4", pasta,
-                        teto=self.cfg.teto_render, voz=voz_kids)
-                else:
-                    # Imagem do motor na palavra: cada cena ilustra a
-                    # frase que fala daquele assunto, intercalada com
-                    # o filme (26/12/2026).
-                    corte = midia.acoplar_imagens(
-                        corte, roteiro, voz, pasta, cfg=self.cfg)
-                    montagem = midia.montar(
-                        corte, voz, leg, pasta / "video.mp4", pasta,
-                        teto=self.cfg.teto_render, serie=serie)
+                    audio_original=False)
+                # Imagem do motor na palavra: cada cena ilustra a
+                # frase que fala daquele assunto, intercalada com
+                # o filme (26/12/2026).
+                corte = midia.acoplar_imagens(
+                    corte, roteiro, voz, pasta, cfg=self.cfg)
+                montagem = midia.montar(
+                    corte, voz, leg, pasta / "video.mp4", pasta,
+                    teto=self.cfg.teto_render, serie=serie)
                 montagem = {**montagem,
                             "imagens": corte.get("imagens") or []}
                 cap = midia.capa(corte, montagem, pasta / "capa.jpg")

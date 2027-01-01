@@ -11,12 +11,11 @@ from novo.servidor import MANIFESTO
 
 
 def _roteiro():
-    texto = (
-        "O Brasil guarda historias que o cinema registrou. " * 12
-    ) + (
-        "Voce ja viu esse filme? Comenta a palavra HISTORIA que eu te "
-        "mando o resto."
-    )
+    texto = ("Você sabe o que aconteceu? "
+             + "O Brasil guarda historias que o cinema registrou. " * 10
+             + "Voce ja viu esse filme? Estamos no mesmo mundo? "
+               "Segue aqui e comenta a palavra MUNDO que eu te "
+               "mando o resto no direct.")
     return {
         "tema": "Teste do Muse",
         "roteiro": texto,
@@ -25,7 +24,7 @@ def _roteiro():
         "termos_obrigatorios": ["brazil"],
         "termos_proibidos": [],
         "cenas": [{"visual": "acao", "descricao": "rua"}],
-        "cta": "HISTORIA",
+        "cta": "MUNDO",
     }
 
 

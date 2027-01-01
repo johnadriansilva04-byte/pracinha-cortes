@@ -171,6 +171,10 @@ def _filtro_de_montagem(monkeypatch, tmp_path, serie=""):
     monkeypatch.setattr(midia, "rodar", lambda cmd, teto, etapa: capturado.update(cmd=cmd))
     monkeypatch.setattr(midia, "duracao", lambda arquivo: 40.8)
     monkeypatch.setattr(midia, "_musica", lambda pasta, trilha, teto=120: tmp_path / "m.mp3")
+    monkeypatch.setattr(midia, "prepend_vinheta",
+                        lambda origem, destino, pasta, **k: {
+                            "vinheta_mundo": True, "vinheta": "vinheta-a.mp4",
+                            "vinheta_s": 4.467, "duracao_s": 45.267})
     corte = {"arquivo": "c.mp4", "trechos": [{}], "aprovado": True}
     voz = {"arquivo": "v.wav", "duracao_s": 40.0, "aprovado": True}
     leg = {"arquivo": "l.ass", "aprovado": True}
@@ -371,11 +375,16 @@ def test_cama_antiga_entra_com_chiado_filtrado(monkeypatch, tmp_path):
 
 def test_janela_de_duracao_e_uma_so(monkeypatch, tmp_path):
     """Voz aceitava 30-46s e a montagem exigia 35-50s: voz de 32s morria."""
-    assert (midia.DUR_MIN_S, midia.DUR_MAX_S) == (30.0, 46.0)
+    assert (midia.CORPO_MIN_S, midia.CORPO_MAX_S) == (30.0, 46.0)
+    assert midia.DUR_MIN_S == 30.0 + midia.VINHETA_S
 
     monkeypatch.setattr(midia, "rodar", lambda cmd, teto, etapa: None)
     monkeypatch.setattr(midia, "duracao", lambda arquivo: 40.8)
     monkeypatch.setattr(midia, "_musica", lambda pasta, trilha, teto=120: tmp_path / "m.mp3")
+    monkeypatch.setattr(midia, "prepend_vinheta",
+                        lambda origem, destino, pasta, **k: {
+                            "vinheta_mundo": True, "vinheta": "vinheta-a.mp4",
+                            "vinheta_s": 4.467, "duracao_s": 45.267})
     corte = {"arquivo": "c.mp4", "trechos": [{}], "aprovado": True}
     leg = {"arquivo": "l.ass", "aprovado": True}
 
@@ -384,7 +393,7 @@ def test_janela_de_duracao_e_uma_so(monkeypatch, tmp_path):
 
     longe = {"arquivo": "v.wav", "duracao_s": 28.0, "aprovado": True}
     import pytest
-    with pytest.raises(RuntimeError, match="fora de 30-46s"):
+    with pytest.raises(RuntimeError, match="corpo .* fora de 30-46s"):
         midia.montar(corte, longe, leg, tmp_path / "b.mp4", tmp_path)
 
 

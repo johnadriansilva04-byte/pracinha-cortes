@@ -1,9 +1,11 @@
 """Audiovisual: corta e junta, narra, legenda, música, capa, conferência.
 
-Cada função confere a entrada aprovada e reprova alto. Padrão do dono:
-35-50s, filme do tema desde o 1º quadro, sem caixa/capa colorida,
-série e legenda pequenas, música audível sob a voz, um CTA só.
+Pauta única do dono (01/01/2027): vinheta "ESTAMOS NO MESMO MUNDO?"
+antes de todo episódio; corpo com filme do tema, abertura "Você sabe
+o que aconteceu?", retorno à pergunta e CTA seguir/comentar MUNDO.
+Kids cancelado da grade.
 """
+import base64
 import hashlib
 import json
 import os
@@ -313,10 +315,16 @@ def aprovar_roteiro(roteiro):
     texto = str(roteiro["roteiro"])
     palavras = len(texto.split())
     problemas = []
-    if not 85 <= palavras <= 125:
-        problemas.append(f"{palavras} palavras fora de 85-125")
-    if texto.count("Comenta a palavra") != 1:
+    if not 85 <= palavras <= 140:
+        problemas.append(f"{palavras} palavras fora de 85-140")
+    if texto.lower().count("comenta a palavra") != 1:
         problemas.append("CTA nao e unico")
+    if not texto.startswith("Você sabe o que aconteceu?"):
+        problemas.append("abertura fora da pauta: falta 'Você sabe o que aconteceu?'")
+    if "Estamos no mesmo mundo?" not in texto:
+        problemas.append("falta retorno 'Estamos no mesmo mundo?'")
+    if "Segue aqui e comenta a palavra MUNDO" not in texto:
+        problemas.append("CTA fora da pauta: seguir + comentar MUNDO")
     if "sim ou não" in texto.lower():
         problemas.append("frase pronta proibida")
     if "?" not in texto:
@@ -328,8 +336,9 @@ def aprovar_roteiro(roteiro):
             "ROTEIRO_INVALIDO",
             "roteiro reprovado: " + "; ".join(problemas),
             campo="roteiro",
-            acao=("85-125 palavras, uma pergunta e um CTA só "
-                  "(\"Comenta a palavra X\")"),
+            acao=("85-140 palavras, abertura 'Você sabe o que "
+                  "aconteceu?', retorno 'Estamos no mesmo mundo?' e "
+                  "CTA seguir/comentar MUNDO"),
             detalhes=problemas)
     return {**roteiro, "palavras": palavras, "texto_falado": falado,
             "aprovado": True}
@@ -419,7 +428,78 @@ def _python_piper():
 # Janela de duração do reel: voz e montagem leem daqui. Em 24/12 a voz
 # passou a aceitar 30-46s e a montagem ficou presa em 35-50s — voz de
 # 32s era aprovada e morria no montar com "fora de 35-50s".
-DUR_MIN_S, DUR_MAX_S = 30.0, 46.0
+CORPO_MIN_S, CORPO_MAX_S = 30.0, 46.0
+VINHETA_S = 4.467
+DUR_MIN_S, DUR_MAX_S = CORPO_MIN_S + VINHETA_S, CORPO_MAX_S + VINHETA_S
+VINHETAS = ("vinheta-a.mp4", "vinheta-b.mp4")
+
+
+def vinheta_para(semente=""):
+    """Uma das duas vinhetas do dono, rodízio determinístico.
+
+    No repo elas vão em .b64 (push do conector é só texto); na
+    primeira chamada decodifica pro cache de dados e reusa."""
+    pasta = Path(__file__).resolve().parent.parent / "assets" / "mundo"
+    indice = hashlib.sha256(str(semente or "mundo").encode()).digest()[0] % 2
+    nome = VINHETAS[indice]
+    arquivo = pasta / nome
+    if arquivo.exists():
+        return arquivo
+    codificado = pasta / (nome + ".b64")
+    if not codificado.exists():
+        raise RuntimeError(f"vinheta do mundo ausente: {codificado}")
+    cache = _pasta_dados() / "mundo-vinhetas"
+    cache.mkdir(parents=True, exist_ok=True)
+    destino = cache / nome
+    dados = base64.b64decode(codificado.read_bytes())
+    if not destino.exists() or destino.stat().st_size != len(dados):
+        temporario = cache / (nome + ".tmp")
+        temporario.write_bytes(dados)
+        temporario.replace(destino)
+    return destino
+
+
+def prepend_vinheta(origem, destino: Path, pasta: Path, teto=300,
+                    semente="", largura=720, altura=1280):
+    """Cola a vinheta do dono antes do episódio, normalizando os
+    dois lados (fps, tamanho, áudio estéreo 48 kHz). Vinheta
+    vertical em formato longo entra inteira com fundo desfocado."""
+    origem = Path(origem); destino = Path(destino)
+    vinheta = vinheta_para(semente or origem.parent.name)
+    temporario = pasta / f".com-vinheta-{destino.name}"
+    if largura >= altura:
+        v_vinheta = (
+            f"[0:v]fps=30,split=2[vinbg][vinfg];"
+            f"[vinbg]scale={largura}:{altura}:force_original_aspect_ratio=increase,"
+            f"crop={largura}:{altura},gblur=sigma=24,eq=brightness=-0.08[vinb];"
+            f"[vinfg]scale=-2:{altura}[vinf];"
+            f"[vinb][vinf]overlay=(W-w)/2:0,setsar=1,format=yuv420p[v0];")
+    else:
+        v_vinheta = (
+            f"[0:v]fps=30,scale={largura}:{altura}:"
+            "force_original_aspect_ratio=increase,"
+            f"crop={largura}:{altura},setsar=1,format=yuv420p[v0];")
+    filtro = (
+        v_vinheta +
+        f"[1:v]fps=30,scale={largura}:{altura}:"
+        "force_original_aspect_ratio=decrease,"
+        f"pad={largura}:{altura}:(ow-iw)/2:(oh-ih)/2,setsar=1,"
+        "format=yuv420p[v1];"
+        "[0:a]aresample=48000,aformat=channel_layouts=stereo[a0];"
+        "[1:a]aresample=48000,aformat=channel_layouts=stereo[a1];"
+        "[v0][a0][v1][a1]concat=n=2:v=1:a=1[vout][aout]")
+    rodar(["ffmpeg", "-y", "-v", "error", "-i", str(vinheta),
+           "-i", str(origem), "-filter_complex", filtro,
+           "-map", "[vout]", "-map", "[aout]",
+           "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+           "-threads", "2", "-pix_fmt", "yuv420p", "-profile:v", "high",
+           "-movflags", "+faststart", "-c:a", "aac", "-b:a", "160k",
+           "-ar", "48000", "-ac", "2", str(temporario)],
+          teto, "vinheta-mundo")
+    temporario.replace(destino)
+    return {"vinheta_mundo": True, "vinheta": vinheta.name,
+            "vinheta_s": round(duracao(vinheta), 3),
+            "duracao_s": duracao(destino)}
 
 # Voz do veterano: viva, grave, sem soar robô (medido em 2026-12-19
 # contra a base Piper pura: F0 mediano 175->~165 Hz, presença 2-5 kHz
@@ -505,9 +585,10 @@ def _texto_falado(roteiro):
     return fala.normalizar(roteiro["roteiro"], cta=roteiro.get("cta") or "")
 
 
-def _maior_pausa(arquivo):
+def _maior_pausa(arquivo, inicio=0.0):
+    entrada = (["-ss", f"{inicio:.3f}"] if inicio else []) + ["-i", str(arquivo)]
     r = subprocess.run(
-        ["ffmpeg", "-i", str(arquivo), "-af", "silencedetect=noise=-45dB:d=0.3",
+        ["ffmpeg"] + entrada + ["-af", "silencedetect=noise=-45dB:d=0.3",
          "-f", "null", "-"], capture_output=True, text=True, timeout=120)
     pausas = [float(v) for v in re.findall(r"silence_duration:\s*([\d.]+)", r.stderr)]
     return max(pausas, default=0.0)
@@ -662,7 +743,7 @@ def _narrar_edge(roteiro, destino: Path, teto=180):
                 mp3.unlink(missing_ok=True)
                 wav.unlink(missing_ok=True)
         d = duracao(destino)
-        if DUR_MIN_S <= d + 0.8 <= DUR_MAX_S:
+        if CORPO_MIN_S <= d + 0.8 <= CORPO_MAX_S:
             pausa = _maior_pausa(destino)
             if pausa > VOZ["maior_pausa_max_s"]:
                 raise RuntimeError(
@@ -673,7 +754,7 @@ def _narrar_edge(roteiro, destino: Path, teto=180):
         taxa = int(min(max(taxa + (d - VOZ["alvo_s"]) / max(d, 1) * 100,
                            -25), 40))
     raise RuntimeError(
-        f"voz reprovada: {d:.1f}s fora da faixa {DUR_MIN_S:.0f}-{DUR_MAX_S:.0f}s")
+        f"voz reprovada: {d:.1f}s fora da faixa do corpo {CORPO_MIN_S:.0f}-{CORPO_MAX_S:.0f}s")
 
 
 def narrar(roteiro, destino: Path, modelo, teto=180):
@@ -696,8 +777,8 @@ def narrar(roteiro, destino: Path, modelo, teto=180):
         total = d + 0.8
         # Aceita de primeira na faixa confortável; na última tentativa,
         # qualquer total dentro do padrão 30-46s.
-        if (DUR_MIN_S + 3) <= total <= (DUR_MAX_S - 4) or (
-                tentativa == 2 and DUR_MIN_S <= total <= DUR_MAX_S):
+        if (CORPO_MIN_S + 3) <= total <= (CORPO_MAX_S - 4) or (
+                tentativa == 2 and CORPO_MIN_S <= total <= CORPO_MAX_S):
             pausa = _maior_pausa(destino)
             if pausa > VOZ["maior_pausa_max_s"]:
                 raise RuntimeError(
@@ -712,7 +793,7 @@ def narrar(roteiro, destino: Path, modelo, teto=180):
         escala = min(max(escala * VOZ["alvo_s"] / max(d, 1),
                          VOZ["escala_min"]), VOZ["escala_max"])
     raise RuntimeError(
-        f"voz reprovada: {d:.1f}s fora da faixa {DUR_MIN_S:.0f}-{DUR_MAX_S:.0f}s")
+        f"voz reprovada: {d:.1f}s fora da faixa do corpo {CORPO_MIN_S:.0f}-{CORPO_MAX_S:.0f}s")
 
 
 def _narrar_edge_livre(texto, destino: Path, teto=900):
@@ -1106,8 +1187,10 @@ def montar(corte, voz, leg, destino: Path, pasta: Path, teto=300, serie=""):
         if not parte.get("aprovado"):
             raise RuntimeError(f"montagem: {nome} nao aprovado")
     total = voz["duracao_s"] + 0.8
-    if not 30 <= total <= 46:
-        raise RuntimeError(f"montagem: total {total:.1f}s fora de 30-46s")
+    if not CORPO_MIN_S <= total <= CORPO_MAX_S:
+        raise RuntimeError(
+            f"montagem: corpo {total:.1f}s fora de "
+            f"{CORPO_MIN_S:.0f}-{CORPO_MAX_S:.0f}s (vinheta entra depois)")
     trilha = _trilha(serie)
     musica = _musica(pasta, trilha)
     ganho_musica = _gain_musica(musica) * 1.5
@@ -1160,7 +1243,10 @@ def montar(corte, voz, leg, destino: Path, pasta: Path, teto=300, serie=""):
            "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2", "-shortest", str(destino),
            "-map", "[stem]", "-c:a", "pcm_s16le", str(stem)], teto, "montagem")
     _registrar_uso(trilha)
+    vinheta = prepend_vinheta(destino, destino, pasta, teto=teto,
+                              semente=f"{serie}:{pasta.name}")
     return {"arquivo": str(destino), "duracao_s": duracao(destino),
+            **vinheta,
             "musica": trilha, "stem": str(stem),
             "efeitos": efeitos["eventos"],
             "trechos_aprovados": bool(corte.get("trechos")),
@@ -1503,10 +1589,10 @@ CHIADO_LIMIAR_STEM = 0.25
 # cama crua/ganho estourado que traz o chiado junto. Alvo do ganho é
 # -30 dB antes do ducking; stem final acima de -24 dB reprova.
 STEM_MUSICA_TETO_DB = -24.0
-CONFERENCIA_VERSAO = 2   # 2 = sem_chiado/sem_marca_fonte/freeze (28/12)
+CONFERENCIA_VERSAO = 3   # 3 = vinheta/pauta mesmo mundo (01/01/2027)
 
 
-def _rms_janelas(arquivo, banda=False):
+def _rms_janelas(arquivo, banda=False, inicio=0.0):
     """RMS (dBFS) por janela de 0,2s, mono 48 kHz. `banda` filtra
     2-8 kHz (a faixa do chiado) antes de medir.
 
@@ -1519,8 +1605,9 @@ def _rms_janelas(arquivo, banda=False):
     filtro += (",aresample=48000,asetnsamples=n=9600,"
                "astats=metadata=1:reset=1,"
                "ametadata=print:key=lavfi.astats.Overall.RMS_level")
-    r = subprocess.run(["ffmpeg", "-v", "info", "-i", str(arquivo),
-                        "-vn", "-af", filtro, "-f", "null", "-"],
+    entrada = (["-ss", f"{inicio:.3f}"] if inicio else []) + ["-i", str(arquivo)]
+    r = subprocess.run(["ffmpeg", "-v", "info"] + entrada +
+                        ["-vn", "-af", filtro, "-f", "null", "-"],
                        capture_output=True, text=True, timeout=300)
     valores = []
     for bruto in re.findall(r"RMS_level=(-?[\d.]+|-inf)", r.stderr):
@@ -1543,7 +1630,7 @@ def _fracao_banda(arquivo):
     return min(1.0, 10 ** ((float(m.group(1)) - total) / 10.0))
 
 
-def _medir_chiado(arquivo, stem=None, stem_musica=True):
+def _medir_chiado(arquivo, stem=None, stem_musica=True, inicio=0.0):
     """Chiado remedido no vídeo FINAL: energia 2-8 kHz nas pausas
     (janelas quietas, onde só sobra cama/chiado) e no stem de música.
 
@@ -1551,8 +1638,8 @@ def _medir_chiado(arquivo, stem=None, stem_musica=True):
     arquivo final é só nas pausas: janela pelo menos 8 dB abaixo da
     mediana e acima do silêncio digital. Sem pausa mensurável, vale
     o quartil mais quieto. Pausa em silêncio de verdade = limpo."""
-    cheio = _rms_janelas(arquivo)
-    banda = _rms_janelas(arquivo, banda=True)
+    cheio = _rms_janelas(arquivo, inicio=inicio)
+    banda = _rms_janelas(arquivo, banda=True, inicio=inicio)
     n = min(len(cheio), len(banda))
     if n < 10:
         raise RuntimeError("conferencia: chiado nao medido (audio curto)")
@@ -1590,14 +1677,15 @@ def _medir_chiado(arquivo, stem=None, stem_musica=True):
             "aprovado": aprovado}
 
 
-def _congelamento(arquivo):
+def _congelamento(arquivo, inicio=0.0):
     """Foto/capa parada no vídeo FINAL: freeze >=2s reprova.
 
     O corte já barrava congelamento, mas comercial (foto deslizando
     ou tpad clonando o último quadro) e longo (sobra congelada no
     fim) nunca eram remedidos depois da montagem."""
+    entrada = (["-ss", f"{inicio:.3f}"] if inicio else []) + ["-i", str(arquivo)]
     r = subprocess.run(
-        ["ffmpeg", "-i", str(arquivo), "-vf",
+        ["ffmpeg"] + entrada + ["-vf",
          "freezedetect=n=-55dB:d=1.5", "-f", "null", "-"],
         capture_output=True, text=True, timeout=300)
     duracoes = [float(v) for v in
@@ -1619,7 +1707,7 @@ def _congelamento(arquivo):
             "aprovado": maior < 2.0}
 
 
-def _sem_marca_fonte(arquivo, imagens=None):
+def _sem_marca_fonte(arquivo, imagens=None, inicio=0.0):
     """Marca da fonte (Pollinations) no canto inferior do FINAL.
 
     Duas provas: (1) toda imagem gerada que entrou declara o corte
@@ -1642,7 +1730,8 @@ def _sem_marca_fonte(arquivo, imagens=None):
         passo = min(2.0, max(0.5, duracao(arquivo) / 60.0))
     except Exception:
         passo = 2.0
-    cmd = ["ffmpeg", "-v", "error", "-i", str(arquivo),
+    entrada = (["-ss", f"{inicio:.3f}"] if inicio else []) + ["-i", str(arquivo)]
+    cmd = ["ffmpeg", "-v", "error"] + entrada + [
            "-vf", f"fps=1/{passo:g},scale=180:320", "-f", "rawvideo",
            "-pix_fmt", "gray", "-"]
     r = subprocess.run(cmd, capture_output=True, timeout=300)
@@ -1686,24 +1775,25 @@ def _sem_marca_fonte(arquivo, imagens=None):
                       "pior_aresta_canto": round(pior, 2)}}
 
 
-def _fracao_cartao(arquivo, duracao_s):
+def _fracao_cartao(arquivo, duracao_s, inicio=0.0):
     """Fração de quadros cartão/créditos no vídeo FINAL, remedida.
 
     A conferência confiava no carimbo trechos_aprovados e deixou
     passar comercial inteiro em tela de texto em inglês (20/12).
     Aqui o arquivo pronto é medido de novo, quadro a quadro.
     """
-    quadros = melhores._quadros(arquivo, 0, duracao_s)
+    quadros = melhores._quadros(arquivo, inicio, duracao_s)
     if not quadros:
         return 1.0
     cartoes = sum(1 for _, q in quadros if melhores.medir(q)["cartao"])
     return cartoes / len(quadros)
 
 
-def _abertura(arquivo):
+def _abertura(arquivo, inicio=0.0):
     """Primeiros 2s remedidos no video FINAL: filme em movimento,
     nunca tela solida/cartao de abertura (Cinema 19/12 abriu bege)."""
-    cmd = ["ffmpeg", "-v", "error", "-i", str(arquivo), "-t", "2",
+    entrada = (["-ss", f"{inicio:.3f}"] if inicio else []) + ["-i", str(arquivo)]
+    cmd = ["ffmpeg", "-v", "error"] + entrada + ["-t", "2",
            "-vf", f"fps=2,scale={melhores.LARG}:{melhores.ALT}",
            "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
     r = subprocess.run(cmd, capture_output=True, timeout=60)
@@ -1720,14 +1810,15 @@ def _abertura(arquivo):
                 sum(m["desvio"] for m in medidas) / len(medidas), 1)}
 
 
-def _movimento(arquivo):
+def _movimento(arquivo, inicio=0.0):
     """Movimento real do video FINAL: diferenca entre quadros.
 
     Ordem do dono em 25/12/2026: episodio so-foto nao passa. O
     Comercial daquele dia era ilustracao parada em loop (mediana de
     diferenca 1,5) e a conferencia aprovou porque so olhava a
     abertura. Filme de verdade mexe o quadro inteiro."""
-    cmd = ["ffmpeg", "-v", "error", "-i", str(arquivo),
+    entrada = (["-ss", f"{inicio:.3f}"] if inicio else []) + ["-i", str(arquivo)]
+    cmd = ["ffmpeg", "-v", "error"] + entrada + [
            "-vf", "fps=2,scale=90:160",
            "-f", "rawvideo", "-pix_fmt", "gray", "-"]
     r = subprocess.run(cmd, capture_output=True, timeout=120)
@@ -1764,19 +1855,21 @@ def conferir(roteiro, filme, montagem, cap, destino_quadros: Path):
     d = float(dados["format"]["duration"])
     stem_db = _media_db(montagem["stem"])
     loud = _loudness(arquivo)
-    maior_pausa = _maior_pausa(arquivo)
+    vinheta_s = float(montagem.get("vinheta_s") or 0.0)
+    maior_pausa = _maior_pausa(arquivo, inicio=vinheta_s)
     silencio_inicial = _silencio_inicial(arquivo)
-    fracao_cartao = _fracao_cartao(arquivo, d)
-    movimento = _movimento(arquivo)
-    abertura = _abertura(arquivo)
+    fracao_cartao = _fracao_cartao(arquivo, d, inicio=vinheta_s)
+    movimento = _movimento(arquivo, inicio=vinheta_s)
+    abertura = _abertura(arquivo, inicio=vinheta_s)
     # Chiado/marca/freeze remedidos no FINAL (28/12): nenhum item
     # media chiado, carimbo da fonte ou foto parada depois da
     # montagem — episódio torto aprovava e ia pra fila.
-    kids = bool(roteiro.get("sem_narracao"))
+    kids = False  # Kids cancelado: nenhum caminho sem narração ativo
     chiado = _medir_chiado(arquivo, montagem.get("stem"),
-                           stem_musica=not kids)
-    marca = _sem_marca_fonte(arquivo, montagem.get("imagens"))
-    congelamento = _congelamento(arquivo)
+                           stem_musica=True, inicio=vinheta_s)
+    marca = _sem_marca_fonte(arquivo, montagem.get("imagens"),
+                             inicio=vinheta_s)
+    congelamento = _congelamento(arquivo, inicio=vinheta_s)
     tema_filme = fontes.avaliar_tema(
         roteiro,
         " ".join(str(filme.get(k) or "") for k in
@@ -1816,10 +1909,18 @@ def conferir(roteiro, filme, montagem, cap, destino_quadros: Path):
 
         "audio_lufs_-14_aprox": -16.5 <= loud["lufs"] <= -11.5,
         "pico_sem_clipping": loud["pico_tp"] <= -0.3,
-        "sem_silencio_morto": maior_pausa < (2.5 if roteiro.get("sem_narracao") else 1.0),
+        "sem_silencio_morto": maior_pausa < 1.0,
         "roteiro_aprovado": bool(roteiro.get("aprovado")),
         "filme_com_licenca": bool(filme.get("licenca")),
         "capa_do_video": capa_existe and not cap.get("solida"),
+        "vinheta_mundo": bool(montagem.get("vinheta_mundo"))
+        and 4.0 <= vinheta_s <= 5.0,
+        "pauta_mesmo_mundo": (
+            str(roteiro.get("roteiro") or "").startswith(
+                "Você sabe o que aconteceu?")
+            and "Estamos no mesmo mundo?" in str(roteiro.get("roteiro") or "")
+            and "Segue aqui e comenta a palavra MUNDO"
+            in str(roteiro.get("roteiro") or "")),
     }
     rodar(["ffmpeg", "-y", "-v", "error", "-i", arquivo,
            "-vf", "fps=1/8,scale=180:320,tile=5x1", "-frames:v", "1",

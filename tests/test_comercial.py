@@ -11,7 +11,9 @@ def test_aprovar_completo():
         "textos": {"titulo": "Fone TWS", "oferta": "R$ 39,90",
                    "cta": "Comenta VITRINE"},
         "chave": "abc"})
-    assert p["narracao"] == "Olha esse fone."
+    assert p["narracao"].startswith("Você sabe o que aconteceu? Olha esse fone.")
+    assert "Estamos no mesmo mundo?" in p["narracao"]
+    assert "comenta a palavra MUNDO" in p["narracao"]
     assert len(p["imagens"]) == 2
     assert p["chave"] == "abc"
 

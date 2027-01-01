@@ -42,6 +42,17 @@ def aprovar(pedido: dict) -> dict:
             "IMAGENS_VAZIAS", "comercial sem foto de produto",
             campo="imagens",
             acao="mande ao menos uma URL de imagem do produto")
+    # Pauta única também no comercial: abertura, retorno e CTA
+    # seguir/comentar MUNDO, mesmo se o pedido veio no padrão velho.
+    import re as _re
+    narracao = _re.sub(r"\s*(?:Segue aqui e\s+)?[Cc]omenta\b.*$",
+                       "", " ".join(narracao.split())).strip()
+    if not narracao.startswith("Você sabe o que aconteceu?"):
+        narracao = "Você sabe o que aconteceu? " + narracao
+    if narracao and narracao[-1] not in ".?!":
+        narracao += "."
+    narracao += (" Estamos no mesmo mundo? Segue aqui e comenta a "
+                 "palavra MUNDO que eu te mando o resto no direct.")
     textos = pedido.get("textos") or {}
     if not isinstance(textos, dict):
         textos = {}
@@ -140,10 +151,10 @@ def _ass(textos: dict, total: float, destino: Path) -> Path:
 # (28/12). Cache resultado.json de versão velha (pré-7847083, com
 # aprovado fixo e sem conferência) nunca reaproveita direto: ou o
 # vídeo local reconfere limpo, ou regera.
-VERSAO = 2
+VERSAO = 3  # 3 = vinheta/pauta mesmo mundo
 
 
-def conferir(destino: Path, stem: Path, capa: Path) -> dict:
+def conferir(destino: Path, stem: Path, capa: Path, narracao: str = "", vinheta_s: float = 0.0) -> dict:
     """Conferência do comercial no arquivo FINAL, item a item.
 
     Antes `gerar` devolvia aprovado=True fixo sem medir nada: chiado,
@@ -165,10 +176,11 @@ def conferir(destino: Path, stem: Path, capa: Path) -> dict:
     d = float(dados["format"]["duration"])
     stem_db = midia._media_db(stem)
     loud = midia._loudness(destino)
-    chiado = midia._medir_chiado(destino, stem, stem_musica=True)
-    marca = midia._sem_marca_fonte(destino)
-    congelamento = midia._congelamento(destino)
-    movimento = midia._movimento(destino)
+    chiado = midia._medir_chiado(destino, stem, stem_musica=True,
+                                 inicio=vinheta_s)
+    marca = midia._sem_marca_fonte(destino, inicio=vinheta_s)
+    congelamento = midia._congelamento(destino, inicio=vinheta_s)
+    movimento = midia._movimento(destino, inicio=vinheta_s)
     # Foto de produto desliza (não é filme): movimento real aqui é
     # deslize mensurável + nenhum freeze, não o limiar do filme.
     foto_mexendo = (movimento["mediana"] >= 0.6
@@ -191,6 +203,11 @@ def conferir(destino: Path, stem: Path, capa: Path) -> dict:
         "sem_congelamento": congelamento["aprovado"],
         "filme_movimento_real": foto_mexendo,
         "capa_do_video": capa_ok,
+        "vinheta_mundo": 4.0 <= vinheta_s <= 5.0,
+        "pauta_mesmo_mundo": (
+            narracao.startswith("Você sabe o que aconteceu?")
+            and "Estamos no mesmo mundo?" in narracao
+            and "Segue aqui e comenta a palavra MUNDO" in narracao),
     }
     aprovado = all(itens.values())
     resultado = {"versao": midia.CONFERENCIA_VERSAO,
@@ -346,13 +363,17 @@ def gerar(cfg, registro, pedido: dict, subir) -> dict:
          "-map", "[stem]", "-c:a", "pcm_s16le", str(stem)],
         cfg.teto_render * 2, "montagem-comercial")
 
+    vinheta = midia.prepend_vinheta(destino, destino, pasta,
+                                    teto=cfg.teto_render * 2,
+                                    semente=chave)
     capa = pasta / "capa.jpg"
-    meio = midia.duracao(destino) * 0.15
+    meio = vinheta["vinheta_s"] + max(
+        0.0, midia.duracao(destino) - vinheta["vinheta_s"]) * 0.15
     midia.rodar(["ffmpeg", "-y", "-v", "error", "-ss", f"{meio:.2f}",
                  "-i", str(destino), "-frames:v", "1", "-q:v", "2",
                  str(capa)], 120, "capa-comercial")
 
-    conferencia = conferir(destino, stem, capa)
+    conferencia = conferir(destino, stem, capa, narracao=limpo["narracao"], vinheta_s=vinheta["vinheta_s"])
     video_url = subir(destino, f"comercial-{chave}.mp4", "video/mp4")
     capa_url = subir(capa, f"comercial-{chave}-capa.jpg", "image/jpeg")
     resultado = {
@@ -366,6 +387,7 @@ def gerar(cfg, registro, pedido: dict, subir) -> dict:
         "voz_s": round(total, 1),
         "fotos": n,
         "versao": VERSAO,
+        "vinheta_mundo": True, "vinheta": vinheta["vinheta"],
         "conferencia": conferencia,
         "aprovado": conferencia["aprovado"],
     }

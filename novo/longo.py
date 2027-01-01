@@ -14,7 +14,7 @@ from pathlib import Path
 
 from . import clipes, erros, fontes, midia, sfx, youtube
 
-DUR_MIN_S, DUR_MAX_S = 170.0, 315.0   # folga em volta dos 3-5 min (ordem do dono 25/12)
+DUR_MIN_S, DUR_MAX_S = 170.0, 320.0  # corpo 3-5min + vinheta   # folga em volta dos 3-5 min (ordem do dono 25/12)
 MIN_CENAS, MAX_CENAS = 6, 7   # ordem do dono: 6-7 cenas
 MAX_PALAVRAS = 950                     # ~5 min de fala
 MIN_PALAVRAS = 550                     # ~3 min de fala
@@ -40,7 +40,7 @@ PAUSA_FLAG = ".pausar-render"           # em cfg.data_dir: standby entre cenas
 # da pontuação filtrado (whoosh varre até 3,2 kHz bem na pausa
 # medida), deslize sutil contínuo na montagem pra cena/foto parada
 # não congelar — cartão preto de ~1,1s segue legítimo (<2s).
-FORMATO_VERSAO = 5
+FORMATO_VERSAO = 6  # 6 = vinheta/pauta mesmo mundo
 
 
 def _linha_tempo(tomadas):
@@ -328,6 +328,25 @@ def aprovar(roteiro) -> dict:
             f"longo: precisa de {MIN_CENAS}-{MAX_CENAS} cenas, "
             f"vieram {len(cenas) if isinstance(cenas, list) else 0}",
             "cenas", f"reescreva com {MIN_CENAS}-{MAX_CENAS} cenas")
+    # Pauta única: primeira cena abre, última volta + CTA MUNDO.
+    cenas = [dict(c) if isinstance(c, dict) else c for c in cenas]
+    if cenas and isinstance(cenas[0], dict):
+        fala0 = " ".join(str(cenas[0].get("fala") or "").split())
+        if fala0 and not fala0.startswith("Você sabe o que aconteceu?"):
+            cenas[0]["fala"] = "Você sabe o que aconteceu? " + fala0
+    if cenas and isinstance(cenas[-1], dict):
+        falaN = " ".join(str(cenas[-1].get("fala") or "").split())
+        falaN = re.sub(r"\s*(?:Segue aqui e\s+)?[Cc]omenta\b.*$",
+                       "", falaN).strip()
+        falaN = re.sub(r"\s*Estamos no mesmo mundo\?\s*$", "", falaN,
+                       flags=re.IGNORECASE).strip()
+        if falaN and falaN[-1] not in ".?!":
+            falaN += "."
+        cenas[-1]["fala"] = (falaN + " Estamos no mesmo mundo? "
+                             "Segue aqui e comenta a palavra MUNDO "
+                             "que eu te mando o resto no direct.").strip()
+    roteiro = {**roteiro, "cenas": cenas, "cta": "MUNDO",
+               "pauta": "estamos-no-mesmo-mundo"}
     palavras = 0
     for i, cena in enumerate(cenas):
         cena = cena if isinstance(cena, dict) else {}
@@ -649,7 +668,11 @@ def _montar(tomadas, voz_total: Path, destino: Path, pasta: Path,
          "-map", "[stem]", "-c:a", "pcm_s16le", str(stem)],
         teto, "montagem-longa")
     midia._registrar_uso(trilha)
+    vinheta = midia.prepend_vinheta(destino, destino, pasta, teto=teto,
+                                    semente=str(destino.parent.name),
+                                    largura=1280, altura=720)
     return {"arquivo": str(destino), "duracao_s": midia.duracao(destino),
+            **vinheta,
             "musica": trilha, "stem": str(stem), "efeitos": eventos,
             "legenda": str(legenda) if legenda else "",
             "trechos": len(linha), "perguntas_tela_preta": perguntas,
@@ -660,6 +683,8 @@ def _montar(tomadas, voz_total: Path, destino: Path, pasta: Path,
 def _capa(video: str, destino: Path) -> dict:
     """Quadro do miolo da história pro thumbnail do YouTube."""
     d = midia.duracao(video)
+    # pula a vinheta: capa é quadro da história, não da TV do dono
+    d = midia.VINHETA_S + max(0.0, d - midia.VINHETA_S)
     midia.rodar(
         ["ffmpeg", "-y", "-v", "error", "-ss", f"{d * 0.12:.2f}",
          "-i", video, "-frames:v", "1", "-q:v", "2", str(destino)],
@@ -686,15 +711,17 @@ def _conferir(roteiro, montagem, capa_path: Path,
     d = float(dados["format"]["duration"])
     stem_db = midia._media_db(montagem["stem"])
     loud = midia._loudness(arquivo)
-    maior_pausa = midia._maior_pausa(arquivo)
+    vinheta_s = float(montagem.get("vinheta_s") or 0.0)
+    maior_pausa = midia._maior_pausa(arquivo, inicio=vinheta_s)
     silencio = midia._silencio_inicial(arquivo)
     # Chiado/marca/freeze/movimento remedidos no FINAL (28/12): o
     # longo aprovava com chiado, sobra congelada e capa parada.
     chiado = midia._medir_chiado(arquivo, montagem.get("stem"),
-                                 stem_musica=True)
-    marca = midia._sem_marca_fonte(arquivo, montagem.get("imagens"))
-    congelamento = midia._congelamento(arquivo)
-    movimento = midia._movimento(arquivo)
+                                 stem_musica=True, inicio=vinheta_s)
+    marca = midia._sem_marca_fonte(arquivo, montagem.get("imagens"),
+                                   inicio=vinheta_s)
+    congelamento = midia._congelamento(arquivo, inicio=vinheta_s)
+    movimento = midia._movimento(arquivo, inicio=vinheta_s)
     itens = {
         "duracao_3a5min": DUR_MIN_S <= d <= DUR_MAX_S,
         "resolucao_1280x720": (video.get("width"),
@@ -719,6 +746,15 @@ def _conferir(roteiro, montagem, capa_path: Path,
             len(montagem.get("perguntas_tela_preta") or []) >= 6,
         "audio_estereo_48k": (str(audio.get("sample_rate")) == "48000"
                               and int(audio.get("channels") or 0) == 2),
+        "vinheta_mundo": bool(montagem.get("vinheta_mundo"))
+        and 4.0 <= vinheta_s <= 5.0,
+        "pauta_mesmo_mundo": (
+            str(((roteiro.get("cenas") or [{}])[0]).get("fala") or "")
+            .startswith("Você sabe o que aconteceu?")
+            and "Estamos no mesmo mundo?" in str(
+                ((roteiro.get("cenas") or [{}])[-1]).get("fala") or "")
+            and "Segue aqui e comenta a palavra MUNDO" in str(
+                ((roteiro.get("cenas") or [{}])[-1]).get("fala") or "")),
     }
     midia.rodar(
         ["ffmpeg", "-y", "-v", "error", "-i", arquivo,
@@ -751,7 +787,12 @@ def _conferir(roteiro, montagem, capa_path: Path,
 def _descricao(roteiro) -> str:
     """Descrição do YouTube: texto do Muse ou montagem das fontes."""
     propria = str(roteiro.get("descricao") or "").strip()
+    chamada = ("Você sabe o que aconteceu? Estamos no mesmo mundo? "
+               "Segue aqui e comenta a palavra MUNDO que eu te mando "
+               "o resto no direct.")
     if propria:
+        if "palavra MUNDO" not in propria:
+            propria = chamada + "\n\n" + propria
         return propria[:5000]
     fontes_usadas = []
     for cena in roteiro.get("cenas") or []:
