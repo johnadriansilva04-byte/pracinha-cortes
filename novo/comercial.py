@@ -151,7 +151,7 @@ def _ass(textos: dict, total: float, destino: Path) -> Path:
 # (28/12). Cache resultado.json de versão velha (pré-7847083, com
 # aprovado fixo e sem conferência) nunca reaproveita direto: ou o
 # vídeo local reconfere limpo, ou regera.
-VERSAO = 4  # 4 = subtitulo narrado+brasao+transicao+fecho
+VERSAO = 5  # 5 = vinheta inteira+titulo sangue/azul+segura
 
 
 def conferir(destino: Path, stem: Path, capa: Path, narracao: str = "", vinheta_s: float = 0.0, identidade: dict | None = None) -> dict:
@@ -204,7 +204,7 @@ def conferir(destino: Path, stem: Path, capa: Path, narracao: str = "", vinheta_
         "sem_congelamento": congelamento["aprovado"],
         "filme_movimento_real": foto_mexendo,
         "capa_do_video": capa_ok,
-        "vinheta_mundo": 3.8 <= vinheta_s <= 5.0,
+        "vinheta_mundo": 5.2 <= vinheta_s <= 6.2,
         "subtitulo_vinheta_narrado": bool(
             (identidade or {}).get("subtitulo_narrado")),
         "brasao_pracinha": bool((identidade or {}).get("brasao_pracinha")),
@@ -374,7 +374,8 @@ def gerar(cfg, registro, pedido: dict, subir) -> dict:
                                     teto=cfg.teto_render * 2,
                                     semente=chave,
                                     subtitulo=limpo["titulo"],
-                                    modelo=cfg.piper_model)
+                                    modelo=cfg.piper_model,
+                                    clima="boa")
     capa = pasta / "capa.jpg"
     meio = vinheta["vinheta_s"] + max(
         0.0, midia.duracao(destino) - vinheta["vinheta_s"]) * 0.15

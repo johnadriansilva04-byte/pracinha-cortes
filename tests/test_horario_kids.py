@@ -49,6 +49,6 @@ def test_prepend_vinheta_curto_e_longo(tmp_path, monkeypatch):
             corpo, corpo, tmp_path, teto=300, semente=f"s{largura}",
             largura=largura, altura=altura)
         assert resultado["vinheta_mundo"] is True
-        assert 7.4 <= resultado["duracao_s"] <= 8.1
+        assert 9.1 <= resultado["duracao_s"] <= 9.7  # corpo+vinheta+segura+fecho
         assert resultado["brasao_pracinha"] is True
         assert resultado["subtitulo_narrado"] is True

@@ -434,12 +434,19 @@ def _python_piper():
 # 32s era aprovada e morria no montar com "fora de 35-50s".
 CORPO_MIN_S, CORPO_MAX_S = 30.0, 46.0
 VINHETA_S = 4.467
-TRANSICAO_S = 0.45          # xfade/acrossfade vinheta->corpo e corpo->fecho
+TRANSICAO_S = 0.45          # xfade/acrossfade corpo->fecho
+# Dono 01/01/2027: vinheta roda INTEIRA (som e imagem), só no fim
+# segura o último quadro um tempinho pro subtítulo ser falado, e a
+# conversão pro vídeo é rápida mas suave (0,70s, sem corte seco).
+TRANSICAO_VINHETA_S = 0.70
+SUBTITULO_SEGURA_S = 2.6    # último quadro da vinheta + título falado
 VINHETA_FECHO_S = 2.2       # vinheta alterada que volta no fim
-SUBTITULO_INICIO_S = 1.70   # junto do "ESTAMOS NO MESMO MUNDO?"
+SUBTITULO_INICIO_S = VINHETA_S  # depois da vinheta inteira, nunca por cima
 BRASAO_LADO, BRASAO_MARGEM = 112, 18
-DUR_MIN_S = CORPO_MIN_S + VINHETA_S + VINHETA_FECHO_S - 2 * TRANSICAO_S
-DUR_MAX_S = CORPO_MAX_S + VINHETA_S + VINHETA_FECHO_S - 2 * TRANSICAO_S
+_IDENTIDADE_S = (VINHETA_S + SUBTITULO_SEGURA_S + VINHETA_FECHO_S
+                 - 2 * TRANSICAO_VINHETA_S - TRANSICAO_S)
+DUR_MIN_S = CORPO_MIN_S + _IDENTIDADE_S
+DUR_MAX_S = CORPO_MAX_S + _IDENTIDADE_S
 VINHETAS = ("vinheta-a.mp4", "vinheta-b.mp4")
 
 # Fecho em variação (dono 01/01/2027): a mesma pergunta volta de
@@ -527,6 +534,88 @@ def vinheta_para(semente=""):
     return _asset_mundo(VINHETAS[indice])
 
 
+
+# Título do subtítulo tem dois climas (dono 01/01/2027): notícia
+# ruim entra com sangue escorrendo do título; notícia boa, azul
+# claro brilhando. Quem escreve o roteiro pode mandar clima=
+# "ruim"/"boa"; sem isso, o motor lê o tema/contexto.
+_CLIMA_RUIM = ("epstein", "crime", "morte", "morreu", "assassin",
+               "guerra", "ataque", "bombardeio", "tragédia", "tragedia",
+               "desastre", "abuso", "violência", "violencia", "preso",
+               "prisão", "prisao", "condenad", "escândalo", "escandalo",
+               "corrup", "fraude", "roubo", "sequestro", "invasão",
+               "invasao", "genocídio", "genocidio", "sangue", "luto",
+               "desaparec", "vítima", "vitima", "terror")
+_CLIMA_BOM = ("conquista", "vitória", "vitoria", "descoberta",
+              "invenção", "invencao", "cura", "salvou", "herói",
+              "heroi", "heroína", "heroina", "prêmio", "premio",
+              "recorde", "esperança", "esperanca", "liberdade",
+              "paz", "milagre", "genial", "primeira", "primeiro")
+
+
+def clima_titulo(texto="", clima="", contexto=""):
+    """'ruim' (sangue) ou 'boa' (azul claro) pro título da vinheta."""
+    pedido = str(clima or "").strip().lower()
+    if pedido in ("ruim", "má", "ma", "negativa", "sangue", "vermelho"):
+        return "ruim"
+    if pedido in ("boa", "bom", "positiva", "azul", "azul-claro"):
+        return "boa"
+    lido = f"{texto} {contexto}".lower()
+    if any(p in lido for p in _CLIMA_RUIM):
+        return "ruim"
+    return "boa"
+
+
+def _titulo_png(texto, clima, destino: Path, largura, altura):
+    """Título transparente: sangue escorrendo (ruim) ou azul claro.
+
+    PNG por cima do último quadro da vinheta; o sangue são filetes
+    e gotas descendo das letras, o azul é brilho suave atrás.
+    """
+    from PIL import Image, ImageDraw, ImageFilter, ImageFont
+    img = Image.new("RGBA", (largura, altura), (0, 0, 0, 0))
+    desenho = ImageDraw.Draw(img)
+    fonte_path = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+    tamanho = 58 if largura >= altura else 64
+    while tamanho > 28:
+        fonte = ImageFont.truetype(fonte_path, tamanho)
+        caixa = desenho.textbbox((0, 0), texto, font=fonte, stroke_width=3)
+        if caixa[2] - caixa[0] <= largura - 64:
+            break
+        tamanho -= 4
+    caixa = desenho.textbbox((0, 0), texto, font=fonte, stroke_width=3)
+    tw, th = caixa[2] - caixa[0], caixa[3] - caixa[1]
+    x = (largura - tw) // 2 - caixa[0]
+    y = int(altura * 0.72) - caixa[1]
+    if clima == "boa":
+        brilho = Image.new("RGBA", (largura, altura), (0, 0, 0, 0))
+        bd = ImageDraw.Draw(brilho)
+        bd.text((x, y), texto, font=fonte, fill=(110, 200, 255, 255),
+                stroke_width=10, stroke_fill=(80, 180, 255, 180))
+        img.alpha_composite(brilho.filter(ImageFilter.GaussianBlur(14)))
+        desenho = ImageDraw.Draw(img)
+        desenho.text((x, y), texto, font=fonte, fill=(190, 230, 255, 255),
+                     stroke_width=3, stroke_fill=(10, 60, 110, 255))
+    else:
+        desenho.text((x, y), texto, font=fonte, fill=(205, 18, 24, 255),
+                     stroke_width=3, stroke_fill=(45, 0, 0, 255))
+        # Sangue escorrendo: filetes determinísticos descendo da
+        # base das letras, com gota na ponta.
+        base = y + caixa[1] + th
+        semente = hashlib.sha256(texto.encode()).digest()
+        for i in range(14):
+            fx = x + caixa[0] + int(tw * (i + 0.5) / 14)
+            comp = 26 + semente[i % len(semente)] % 74
+            larg = 3 + semente[(i + 7) % len(semente)] % 4
+            desenho.line([(fx, base - 6), (fx, base + comp)],
+                         fill=(175, 8, 16, 235), width=larg)
+            r = larg + 2
+            desenho.ellipse([fx - r, base + comp - r, fx + r,
+                             base + comp + r], fill=(190, 10, 18, 240))
+    img.save(destino)
+    return destino
+
+
 def _ass_subtitulo(texto, destino: Path, largura, altura):
     tamanho = 44 if len(texto) <= 24 else 36 if len(texto) <= 34 else 30
     if largura >= altura:
@@ -554,13 +643,16 @@ def _ass_subtitulo(texto, destino: Path, largura, altura):
 
 def prepend_vinheta(origem, destino: Path, pasta: Path, teto=300,
                     semente="", largura=720, altura=1280,
-                    subtitulo="", modelo=None):
+                    subtitulo="", modelo=None, clima="",
+                    contexto=""):
     """Identidade Mesmo Mundo inteira num passe só.
 
-    Vinheta do dono na frente com o subtítulo do tema escrito junto
-    do "ESTAMOS NO MESMO MUNDO?" (1,70s) e NARRADO só ele, na mesma
-    voz do corpo (mesmo modelo/caminho de narrar); transição suave
-    (xfade+acrossfade, sem corte seco) pro episódio; brasão
+    Vinheta do dono INTEIRA na frente (som e imagem intactos, nada
+    falado por cima); no fim dela segura o último quadro
+    SUBTITULO_SEGURA_S com o título do tema (sangue escorrendo se
+    notícia ruim, azul claro se boa) NARRADO só ele, na mesma voz
+    do corpo; conversão rápida e suave (xfade+acrossfade
+    TRANSICAO_VINHETA_S, sem corte seco) pro episódio; brasão
     Pracinha carimbado no canto inferior direito o vídeo inteiro;
     no fim a vinheta volta alterada (cor/contraste + fade) como
     assinatura do fecho. Sem subtítulo/modelo, narra o tema com a
@@ -570,6 +662,10 @@ def prepend_vinheta(origem, destino: Path, pasta: Path, teto=300,
     vinheta = vinheta_para(semente or origem.parent.name)
     brasao = brasao_para()
     texto_sub = _subtitulo_vinheta(subtitulo)
+    clima_sub = clima_titulo(texto_sub, clima, contexto)
+    titulo_png = _titulo_png(texto_sub, clima_sub,
+                             pasta / "titulo-vinheta.png",
+                             largura, altura)
     ass = _ass_subtitulo(texto_sub, pasta / "subtitulo-vinheta.ass",
                          largura, altura)
     voz_sub = pasta / "voz-subtitulo.wav"
@@ -593,10 +689,22 @@ def prepend_vinheta(origem, destino: Path, pasta: Path, teto=300,
             f"[0:v]fps=30,scale={largura}:{altura}:"
             "force_original_aspect_ratio=increase,"
             f"crop={largura}:{altura},setsar=1,format=yuv420p")
-    offset1 = max(0.1, vinheta_s - TRANSICAO_S)
-    offset2 = offset1 + corpo_s - TRANSICAO_S
+    # Linha do tempo: vinheta inteira -> segura título -> corpo ->
+    # fecho. Cada junção perde TRANSICAO_VINHETA_S no xfade.
+    offset1 = max(0.1, vinheta_s - TRANSICAO_VINHETA_S)
+    inicio_corpo = offset1 + SUBTITULO_SEGURA_S - TRANSICAO_VINHETA_S
+    offset2 = inicio_corpo + corpo_s - TRANSICAO_S
     filtro = (
-        base_vinheta + f",subtitles='{ass.as_posix()}'[v0];"
+        base_vinheta + "[v0];"
+        # Segura: último quadro da vinheta escurecido + título.
+        f"[0:v]trim=start={max(vinheta_s - 0.1, 0):.3f},"
+        "setpts=PTS-STARTPTS,fps=30,"
+        f"scale={largura}:{altura}:force_original_aspect_ratio=increase,"
+        f"crop={largura}:{altura},eq=brightness=-0.22:saturation=0.8,"
+        f"tpad=stop_mode=clone:stop_duration={SUBTITULO_SEGURA_S},"
+        f"trim=0:{SUBTITULO_SEGURA_S},setsar=1,format=yuv420p[vseg0];"
+        f"[4:v]scale={largura}:{altura},format=rgba[titulo];"
+        "[vseg0][titulo]overlay=0:0,format=yuv420p[vseg];"
         f"[1:v]fps=30,scale={largura}:{altura}:"
         "force_original_aspect_ratio=decrease,"
         f"pad={largura}:{altura}:(ow-iw)/2:(oh-ih)/2,setsar=1,"
@@ -607,31 +715,33 @@ def prepend_vinheta(origem, destino: Path, pasta: Path, teto=300,
         f"crop={largura}:{altura},eq=saturation=1.35:contrast=1.12:"
         "brightness=-0.04,hue=h=18,setsar=1,format=yuv420p,"
         f"fade=t=out:st={VINHETA_FECHO_S - 0.5:.2f}:d=0.5[v2];"
-        f"[v0][v1]xfade=transition=fade:duration={TRANSICAO_S}:"
-        f"offset={offset1:.3f}[vx];"
+        f"[v0][vseg]xfade=transition=fade:"
+        f"duration={TRANSICAO_VINHETA_S}:offset={offset1:.3f}[vx0];"
+        f"[vx0][v1]xfade=transition=fade:"
+        f"duration={TRANSICAO_VINHETA_S}:offset={inicio_corpo:.3f}[vx];"
         f"[vx][v2]xfade=transition=fade:duration={TRANSICAO_S}:"
         f"offset={offset2:.3f}[vbase];"
         f"[3:v]scale={lado}:{lado},format=rgba,"
         "colorchannelmixer=aa=0.94[brasao];"
         f"[vbase][brasao]overlay=W-w-{margem}:H-h-{margem}:format=auto,"
         "format=yuv420p[vout];"
-        # Áudio da vinheta abaixa pra voz do subtítulo entrar limpa;
-        # só o subtítulo é narrado, nada de falar a vinheta inteira.
-        "[0:a]aresample=48000,aformat=channel_layouts=stereo,"
-        "volume=0.55[avin];"
-        f"[2:a]aresample=48000,aformat=channel_layouts=stereo,"
-        f"adelay={int(SUBTITULO_INICIO_S * 1000)}|"
-        f"{int(SUBTITULO_INICIO_S * 1000)},apad=whole_dur={vinheta_s:.3f},"
-        "atrim=0:" + f"{vinheta_s:.3f}" + "[asub];"
-        "[avin][asub]amix=inputs=2:duration=first:normalize=0[a0];"
+        # Vinheta com o som dela inteiro; na segura, só o subtítulo
+        # falado (mesma voz), sem falar a vinheta.
+        "[0:a]aresample=48000,aformat=channel_layouts=stereo[avin];"
+        "[2:a]aresample=48000,aformat=channel_layouts=stereo,"
+        "adelay=250|250,"
+        f"apad=whole_dur={SUBTITULO_SEGURA_S},"
+        f"atrim=0:{SUBTITULO_SEGURA_S}[asub];"
         "[1:a]aresample=48000,aformat=channel_layouts=stereo[a1];"
         f"[0:a]atrim=0:{VINHETA_FECHO_S},asetpts=PTS-STARTPTS,"
         "aresample=48000,aformat=channel_layouts=stereo,volume=0.7,"
         f"afade=t=out:st={VINHETA_FECHO_S - 0.5:.2f}:d=0.5[a2];"
-        f"[a0][a1]acrossfade=d={TRANSICAO_S}[ax];"
+        f"[avin][asub]acrossfade=d={TRANSICAO_VINHETA_S}[ax0];"
+        f"[ax0][a1]acrossfade=d={TRANSICAO_VINHETA_S}[ax];"
         f"[ax][a2]acrossfade=d={TRANSICAO_S}[aout]")
     rodar(["ffmpeg", "-y", "-v", "error", "-i", str(vinheta),
            "-i", str(origem), "-i", str(voz_sub), "-i", str(brasao),
+           "-loop", "1", "-i", str(titulo_png),
            "-filter_complex", filtro,
            "-map", "[vout]", "-map", "[aout]",
            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
@@ -641,11 +751,15 @@ def prepend_vinheta(origem, destino: Path, pasta: Path, teto=300,
           teto, "vinheta-mundo")
     temporario.replace(destino)
     return {"vinheta_mundo": True, "vinheta": vinheta.name,
-            "vinheta_s": round(offset1, 3),
+            "vinheta_s": round(inicio_corpo, 3),
+            "vinheta_inteira_s": round(vinheta_s, 3),
             "subtitulo_vinheta": texto_sub,
-            "subtitulo_inicio_s": SUBTITULO_INICIO_S,
+            "subtitulo_clima": clima_sub,
+            "subtitulo_inicio_s": round(vinheta_s, 3),
+            "subtitulo_segura_s": SUBTITULO_SEGURA_S,
             "subtitulo_narrado": True,
-            "transicao_suave": True, "transicao_s": TRANSICAO_S,
+            "transicao_suave": True,
+            "transicao_s": TRANSICAO_VINHETA_S,
             "brasao_pracinha": True,
             "brasao_caixa": [round((largura - lado - margem) / largura, 4),
                              round((altura - lado - margem) / altura, 4)],
@@ -1431,9 +1545,15 @@ def montar(corte, voz, leg, destino: Path, pasta: Path, teto=300, serie="",
     if isinstance(roteiro, dict):
         tema = (roteiro.get("subtitulo_vinheta") or roteiro.get("tema")
                 or roteiro.get("titulo") or "")
+    clima = contexto = ""
+    if isinstance(roteiro, dict):
+        clima = str(roteiro.get("clima") or roteiro.get("tom") or "")
+        contexto = str(roteiro.get("roteiro")
+                       or roteiro.get("narracao") or "")
     vinheta = prepend_vinheta(destino, destino, pasta, teto=teto,
                               semente=f"{serie}:{pasta.name}",
-                              subtitulo=tema or serie, modelo=modelo)
+                              subtitulo=tema or serie, modelo=modelo,
+                              clima=clima, contexto=contexto)
     return {"arquivo": str(destino), "duracao_s": duracao(destino),
             **vinheta,
             "musica": trilha, "stem": str(stem),
@@ -1778,7 +1898,7 @@ CHIADO_LIMIAR_STEM = 0.25
 # cama crua/ganho estourado que traz o chiado junto. Alvo do ganho é
 # -30 dB antes do ducking; stem final acima de -24 dB reprova.
 STEM_MUSICA_TETO_DB = -24.0
-CONFERENCIA_VERSAO = 4   # 4 = subtitulo narrado+brasao+transicao+fecho
+CONFERENCIA_VERSAO = 5   # 5 = vinheta inteira+titulo sangue/azul+segura
 
 
 def _rms_janelas(arquivo, banda=False, inicio=0.0):
@@ -2114,7 +2234,7 @@ def conferir(roteiro, filme, montagem, cap, destino_quadros: Path):
         "filme_com_licenca": bool(filme.get("licenca")),
         "capa_do_video": capa_existe and not cap.get("solida"),
         "vinheta_mundo": bool(montagem.get("vinheta_mundo"))
-        and 3.8 <= vinheta_s <= 5.0,
+        and 5.2 <= vinheta_s <= 6.2,
         "subtitulo_vinheta_narrado": bool(
             montagem.get("subtitulo_narrado")
             and montagem.get("subtitulo_vinheta")),

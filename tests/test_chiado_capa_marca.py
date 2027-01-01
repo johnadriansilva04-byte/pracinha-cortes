@@ -166,7 +166,7 @@ def test_comercial_conferencia_reprova_chiado_e_aprova_limpo(videos):
         narracao=("Você sabe o que aconteceu? Olha isso. Estamos no "
                   "mesmo mundo? Segue aqui e comenta a palavra MUNDO "
                   "que eu te mando o resto no direct."),
-        vinheta_s=4.467)
+        vinheta_s=5.667)
     assert resultado["aprovado"] is True
     assert resultado["itens"]["sem_chiado"] is True
     assert resultado["itens"]["sem_marca_fonte"] is True

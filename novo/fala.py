@@ -61,6 +61,13 @@ ESTRANGEIRAS = {
     "streaming": "transmissão",
     "ford": "Fórde",
     "turing": "Tiúring",
+    # Nomes do subtítulo Mesmo Mundo (dono 01/01/2027): a grafia
+    # inglesa fazia a voz tropeçar. Legenda mantém Epstein/Trump;
+    # só a fala lê Épstin/Trâmp.
+    "epstein": "Épstin",
+    "trump": "Trâmp",
+    "ghislaine": "Jisléin",
+    "maxwell": "Méksuel",
     "meliès": "Meliés",
     "melies": "Meliés",
     "youtube": "iutube",

@@ -40,7 +40,7 @@ PAUSA_FLAG = ".pausar-render"           # em cfg.data_dir: standby entre cenas
 # da pontuação filtrado (whoosh varre até 3,2 kHz bem na pausa
 # medida), deslize sutil contínuo na montagem pra cena/foto parada
 # não congelar — cartão preto de ~1,1s segue legítimo (<2s).
-FORMATO_VERSAO = 7  # 7 = subtitulo narrado+brasao+transicao+fecho
+FORMATO_VERSAO = 8  # 8 = vinheta inteira+titulo sangue/azul+segura
 
 
 def _linha_tempo(tomadas):
@@ -749,7 +749,7 @@ def _conferir(roteiro, montagem, capa_path: Path,
         "audio_estereo_48k": (str(audio.get("sample_rate")) == "48000"
                               and int(audio.get("channels") or 0) == 2),
         "vinheta_mundo": bool(montagem.get("vinheta_mundo"))
-        and 3.8 <= vinheta_s <= 5.0,
+        and 5.2 <= vinheta_s <= 6.2,
         "subtitulo_vinheta_narrado": bool(
             montagem.get("subtitulo_narrado")),
         "brasao_pracinha": bool(montagem.get("brasao_pracinha")),

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from novo import midia
+from novo import fala, midia
 
 pytestmark = pytest.mark.skipif(not shutil.which("ffmpeg"),
                                 reason="sem ffmpeg no ambiente")
@@ -64,17 +64,36 @@ def test_prepend_identidade_completa(tmp_path, monkeypatch):
         subtitulo="Epstein e Trump", modelo=None)
     assert resultado["vinheta_mundo"] is True
     assert resultado["subtitulo_vinheta"] == "Epstein e Trump"
-    assert resultado["subtitulo_inicio_s"] == 1.70
+    assert resultado["subtitulo_inicio_s"] >= midia.VINHETA_S - 0.1
+    assert resultado["subtitulo_clima"] == "ruim"
+    assert resultado["subtitulo_segura_s"] == midia.SUBTITULO_SEGURA_S
     assert resultado["subtitulo_narrado"] is True
     assert resultado["brasao_pracinha"] is True
     assert resultado["transicao_suave"] is True
     assert resultado["vinheta_fecho"] is True
-    esperado = 6 + midia.VINHETA_S + midia.VINHETA_FECHO_S \
-        - 2 * midia.TRANSICAO_S
+    esperado = (6 + midia.VINHETA_S + midia.SUBTITULO_SEGURA_S
+                + midia.VINHETA_FECHO_S
+                - 2 * midia.TRANSICAO_VINHETA_S - midia.TRANSICAO_S)
     assert abs(resultado["duracao_s"] - esperado) < 0.35
     ass = (tmp_path / "subtitulo-vinheta.ass").read_text(encoding="utf-8")
-    assert "Epstein e Trump" in ass and "0:00:01.70" in ass
+    assert "Epstein e Trump" in ass
+    assert (tmp_path / "titulo-vinheta.png").stat().st_size > 1000
     # Brasão próprio mascarado; sem declarar, o canto reprova.
     assert midia._sem_marca_fonte(
         corpo, inicio=resultado["vinheta_s"],
         brasao_caixa=resultado["brasao_caixa"])["aprovado"] is True
+
+
+def test_pronuncia_subtitulo_e_clima_titulo(tmp_path):
+    # Legenda mantém o nome; a fala lê certo (dono 01/01/2027).
+    assert fala.normalizar("Epstein versus Trump.") == \
+        "Épstin versus Trâmp."
+    assert midia.clima_titulo("Epstein versus Trump") == "ruim"
+    assert midia.clima_titulo("Ada Lovelace") == "boa"
+    assert midia.clima_titulo("Ada", clima="ruim") == "ruim"
+    assert midia.clima_titulo("Crime", clima="boa") == "boa"
+    for clima in ("ruim", "boa"):
+        png = midia._titulo_png("Epstein versus Trump", clima,
+                                tmp_path / f"titulo-{clima}.png",
+                                720, 1280)
+        assert png.stat().st_size > 1000

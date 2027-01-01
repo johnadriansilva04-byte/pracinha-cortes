@@ -377,8 +377,10 @@ def test_janela_de_duracao_e_uma_so(monkeypatch, tmp_path):
     """Voz aceitava 30-46s e a montagem exigia 35-50s: voz de 32s morria."""
     assert (midia.CORPO_MIN_S, midia.CORPO_MAX_S) == (30.0, 46.0)
     assert midia.DUR_MIN_S == (30.0 + midia.VINHETA_S
+                               + midia.SUBTITULO_SEGURA_S
                                + midia.VINHETA_FECHO_S
-                               - 2 * midia.TRANSICAO_S)
+                               - 2 * midia.TRANSICAO_VINHETA_S
+                               - midia.TRANSICAO_S)
 
     monkeypatch.setattr(midia, "rodar", lambda cmd, teto, etapa: None)
     monkeypatch.setattr(midia, "duracao", lambda arquivo: 40.8)
