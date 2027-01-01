@@ -165,11 +165,22 @@ def avaliar_tema(roteiro, texto, serie=""):
     fortes_casados = [t for t in casados if t in fortes]
     pontos = 10 * len(fortes_casados) + 2 * (len(casados)
                                              - len(fortes_casados))
-    obrigatorio_casado = any(_casa(t, tokens) for t in obrigatorios)
-    if obrigatorio_casado:
-        # Obrigatorio e declaracao explicita do tema pelo roteiro:
-        # casado, ele mesmo e o termo forte (mesmo sendo generico
-        # solto, tipo brazil/brasil num roteiro so de obrigatorios).
+    obrigatorios_fortes = [
+        t for t in obrigatorios
+        if not all(tok in GENERICOS for tok in _tokens(t))]
+    if any(_casa(t, tokens) for t in obrigatorios_fortes):
+        # Obrigatorio FORTE casado e declaracao explicita do tema
+        # pelo roteiro: ele mesmo e o termo forte. Obrigatorio
+        # generico (science/brazil) NAO fura a regra: era o furo
+        # que aprovava filme fora do tema so com
+        # science/experiment/laboratory casados (01/01/2027).
+        pontos += 10
+        return True, pontos, casados, ""
+    if not fortes and not obrigatorios_fortes and any(
+            _casa(t, tokens) for t in obrigatorios):
+        # Roteiro sem nenhum termo forte declarado: o obrigatorio
+        # generico E o tema (Brasil e o lugar). So nao vale furar
+        # termo forte declarado que nao casou, acima.
         pontos += 10
         return True, pontos, casados, ""
     if fortes and not fortes_casados:
@@ -177,7 +188,9 @@ def avaliar_tema(roteiro, texto, serie=""):
             "so termo generico casou "
             f"({', '.join(casados) or 'nenhum'}); falta termo forte "
             f"do tema ({', '.join(fortes[:4])})")
-    if not fortes and len(casados) < 2:
+    casados_total = set(casados) | {
+        t for t in obrigatorios if _casa(t, tokens)}
+    if not fortes and len(casados_total) < 2:
         return False, pontos, casados, (
             "roteiro sem termo forte e menos de 2 termos casados")
     return True, pontos, casados, ""

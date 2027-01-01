@@ -131,3 +131,37 @@ def test_baixar_reprova_candidato_fora_do_tema(tmp_path):
         fontes.baixar(candidato, tmp_path, _Registro(),
                       roteiro={"termos": ["radio", "microphone"],
                                "serie": "brasil"})
+
+
+def test_obrigatorio_generico_nao_fura_termo_forte():
+    # Regressao 01/01/2027: obrigatorio generico casado aprovava
+    # direto, sem termo forte. Ciencia Coca-Cola/Mentos aprovou
+    # filme so com science/experiment/laboratory casados.
+    roteiro = {"termos": ["coca", "mentos", "geyser", "science",
+                          "experiment", "laboratory"],
+               "termos_obrigatorios": ["science"]}
+    aprovado, _p, casados, motivo = fontes.avaliar_tema(
+        roteiro, "the big bounce science experiment laboratory film",
+        serie="ciencia")
+    assert aprovado is False
+    assert "generico" in motivo
+    assert set(casados) <= {"science", "experiment", "laboratory"}
+    # com o objeto do tema no filme, aprova
+    assert fontes.avaliar_tema(
+        roteiro, "coca cola mentos geyser science experiment",
+        serie="ciencia")[0] is True
+    # obrigatorio forte continua aprovando sozinho
+    assert fontes.avaliar_tema(
+        {"termos": ["science", "laboratory"],
+         "termos_obrigatorios": ["henrietta"]},
+        "henrietta lacks science laboratory")[0] is True
+    # generico solto nao aprova cafe quando o roteiro declara
+    # termo forte (radio) que nao casou
+    assert fontes.avaliar_tema(
+        {"termos": ["radio", "microphone", "brazil"],
+         "termos_obrigatorios": ["brazil"]},
+        "brazil coffee cafe people", serie="brasil")[0] is False
+    # sem termo forte declarado, o lugar obrigatorio e o tema
+    assert fontes.avaliar_tema(
+        {"termos_obrigatorios": ["brazil", "brasil"]},
+        "ford film in brazil 1930", serie="brasil")[0] is True

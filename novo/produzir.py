@@ -348,7 +348,20 @@ class Motor:
         if sem_narracao:
             roteiro = {**roteiro, "sem_narracao": True}
 
-        filme = corte = None
+        # Voz uma vez so, antes dos candidatos: ela nao depende do
+        # filme. O que depende (corte, montagem, conferencia) roda
+        # POR CANDIDATO abaixo.
+        voz = voz_kids = leg = None
+        if sem_narracao:
+            voz_kids = midia.narrar_kids(roteiro, pasta,
+                                         self.cfg.piper_model)
+        else:
+            voz = midia.narrar(roteiro, pasta / "voz.wav",
+                               self.cfg.piper_model)
+            leg = midia.legenda(roteiro, voz, vaga["nome"],
+                                pasta / "legenda.ass")
+
+        filme = corte = montagem = cap = conferencia = None
         banidos = fontes.carregar_banidos(self.cfg, self.registro)
         candidatos = fontes.buscar(roteiro, self.registro, banidos, serie=serie)
         if sem_narracao:
@@ -361,7 +374,13 @@ class Motor:
         # Teto de tentativas e de tempo: loop de candidato sem
         # limite prendia o motor 25min+ num render duplicado
         # (kids 09:00 em 28/12/2026), bloqueando deploy e grade.
+        # Montagem e conferencia DENTRO do loop (01/01/2027): fora
+        # dele, candidato torto reprovado na conferencia matava o
+        # episodio e o retry deterministico baixava o MESMO filme
+        # ate queimar as tentativas e perder a vaga. Reprovou,
+        # pula pro proximo e gera limpo na mesma producao.
         prazo = time.monotonic() + 1200
+        ultimo_erro = ""
         for candidato in candidatos[:5]:
             _pausa_urgente()
             if time.monotonic() > prazo:
@@ -380,42 +399,44 @@ class Motor:
                     segundos=44 if sem_narracao else 52,
                     teto=self.cfg.teto_render, roteiro=roteiro,
                     audio_original=sem_narracao)
+                if sem_narracao:
+                    linha = midia.linha_tempo_kids(
+                        [f["duracao_s"] for f in voz_kids["falas"]],
+                        corte["duracao_s"])
+                    falas_leg = [{**f, **t} for f, t in
+                                 zip(voz_kids["falas"], linha)]
+                    leg_kids = midia.legenda_kids(
+                        roteiro, corte["duracao_s"], vaga["nome"],
+                        pasta / "legenda.ass", falas=falas_leg)
+                    montagem = midia.montar_kids(
+                        corte, leg_kids, pasta / "video.mp4", pasta,
+                        teto=self.cfg.teto_render, voz=voz_kids)
+                else:
+                    # Imagem do motor na palavra: cada cena ilustra a
+                    # frase que fala daquele assunto, intercalada com
+                    # o filme (26/12/2026).
+                    corte = midia.acoplar_imagens(
+                        corte, roteiro, voz, pasta, cfg=self.cfg)
+                    montagem = midia.montar(
+                        corte, voz, leg, pasta / "video.mp4", pasta,
+                        teto=self.cfg.teto_render, serie=serie)
+                montagem = {**montagem,
+                            "imagens": corte.get("imagens") or []}
+                cap = midia.capa(corte, montagem, pasta / "capa.jpg")
+                conferencia = midia.conferir(
+                    roteiro, filme, montagem, cap, pasta / "quadros.jpg")
                 break
+            except erros.Pausado:
+                raise
             except Exception as exc:
-                filme = corte = None
+                ultimo_erro = str(exc)
+                filme = corte = montagem = cap = conferencia = None
                 self.registro.gravar("fontes", "PULOU_CANDIDATO",
                                      f"{candidato['identifier']}: {exc}", chave)
-        if not filme or not corte:
+        if not filme or not conferencia:
             raise RuntimeError(
-                f"{serie}: nenhuma fonte livre do tema com trecho aprovado")
-        _pausa_urgente()
-        if sem_narracao:
-            voz_kids = midia.narrar_kids(roteiro, pasta,
-                                         self.cfg.piper_model)
-            linha = midia.linha_tempo_kids(
-                [f["duracao_s"] for f in voz_kids["falas"]],
-                corte["duracao_s"])
-            falas_leg = [{**f, **t} for f, t in
-                         zip(voz_kids["falas"], linha)]
-            leg = midia.legenda_kids(roteiro, corte["duracao_s"],
-                                     vaga["nome"], pasta / "legenda.ass",
-                                     falas=falas_leg)
-            montagem = midia.montar_kids(corte, leg, pasta / "video.mp4",
-                                         pasta, teto=self.cfg.teto_render,
-                                         voz=voz_kids)
-        else:
-            voz = midia.narrar(roteiro, pasta / "voz.wav", self.cfg.piper_model)
-            # Imagem do motor na palavra: cada cena ilustra a frase que
-            # fala daquele assunto, intercalada com o filme (26/12/2026).
-            corte = midia.acoplar_imagens(corte, roteiro, voz, pasta,
-                                          cfg=self.cfg)
-            leg = midia.legenda(roteiro, voz, vaga["nome"], pasta / "legenda.ass")
-            montagem = midia.montar(corte, voz, leg, pasta / "video.mp4", pasta,
-                                    teto=self.cfg.teto_render, serie=serie)
-        montagem = {**montagem, "imagens": corte.get("imagens") or []}
-        cap = midia.capa(corte, montagem, pasta / "capa.jpg")
-        conferencia = midia.conferir(roteiro, filme, montagem, cap,
-                                     pasta / "quadros.jpg")
+                f"{serie}: nenhuma fonte livre do tema com trecho "
+                f"aprovado ({ultimo_erro or 'sem candidato'})")
         (pasta / "conferencia.json").write_text(
             json.dumps(conferencia, ensure_ascii=False, indent=1),
             encoding="utf-8")

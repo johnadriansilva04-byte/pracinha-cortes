@@ -16,6 +16,7 @@ detalhe}] pra casar cada parte do roteiro com o tipo de imagem.
 Sem trecho aprovado o bastante, reprova alto: filme fora do tema
 não enfileira em silêncio.
 """
+import math
 import subprocess
 
 LARG, ALT = 160, 120
@@ -142,7 +143,10 @@ def analisar(arquivo, duracao_s, roteiro=None, teto=240, janela_s=JANELA_S):
         raise RuntimeError(
             "melhores: trecho do tema curto demais "
             f"(menos de {janela_s:.0f}s aproveitáveis)")
-    por_janela = max(2, round(janela_s / PASSO_S))
+    # Teto, nao round: janela medida menor que o trecho pedido
+    # esticava o corte pra fora do medido e caia em cartao/creditos
+    # na borda (cena de 8,8s medida em 8s, 01/01/2027).
+    por_janela = max(2, math.ceil(janela_s / PASSO_S))
     janelas = []
     for medidas in medidas_blocos:
         for i in range(0, max(len(medidas) - por_janela + 1, 0)):
@@ -195,16 +199,18 @@ def selecionar(arquivo, duracao_s, segundos, roteiro=None, teto=240):
     for i in range(n):
         visual = (cenas[i].get("visual") if i < len(cenas) else None) or "acao"
         livres = [j for j in janelas
-                  if all(j["fim_s"] <= u[0] or j["inicio_s"] >= u[1]
-                         for u in usados)]
+                  if j["inicio_s"] + por_cena <= duracao_s + 0.01
+                  and all(j["fim_s"] <= u[0] or j["inicio_s"] >= u[1]
+                          for u in usados)]
         if not livres:
             raise RuntimeError(
                 f"melhores: faltou trecho bom pra cena {i + 1}/{n} "
                 f"({visual}) - filme nao cobre o roteiro")
         melhor = max(livres, key=lambda j: _pontos(j["_media"], visual))
-        # Estica a janela de 6s até a duração da cena, sem sair do filme
-        # nem invadir trecho já usado.
-        ini = min(melhor["inicio_s"], max(duracao_s - por_cena, 0))
+        # Trecho comeca onde a janela foi medida, nunca deslocado
+        # pra tras/fora do medido: deslocar caia em trecho nao
+        # conferido (cartao/creditos) que a analise nao viu.
+        ini = melhor["inicio_s"]
         usados.append((ini, ini + por_cena))
         trechos.append({
             "inicio_s": round(ini, 2), "duracao_s": round(por_cena, 2),

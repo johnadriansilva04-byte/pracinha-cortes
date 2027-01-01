@@ -1214,7 +1214,12 @@ def linha_tempo_kids(duracoes, total):
             raise RuntimeError(
                 f"kids: desenho solo de {gap:.1f}s entre falas, "
                 "mínimo 3,5s")
-    return [{"inicio": round(i, 3), "fim": round(i + d, 3)}
+    # duracao_s faz parte do contrato: montar_kids monta as janelas
+    # de corte do audio original com ela. Sem o campo, todo Kids
+    # com trinca falada morria em KeyError 'duracao_s' (01/01/2027)
+    # e nenhum teste executava montar_kids com voz pra pegar.
+    return [{"inicio": round(i, 3), "fim": round(i + d, 3),
+             "duracao_s": round(d, 3)}
             for i, d in zip(inicios, duracoes)]
 
 
@@ -1792,7 +1797,11 @@ def conferir(roteiro, filme, montagem, cap, destino_quadros: Path):
         # tema_aprovado fixo aprovou golfinho/cafe/entrevista
         # fora do tema (29/12). Sem texto de prova, reprova.
         "filme_do_tema": tema_filme[0],
-        "sem_cartao_texto": fracao_cartao <= 0.2,
+        # Zero quadro cartao/creditos amostrado: o teto antigo de
+        # 20% deixava ~8s de creditos num curto de 44s aprovar
+        # (01/01/2027). Falso positivo nao mata a vaga: quem
+        # reprova aqui faz o produzir pular pro proximo candidato.
+        "sem_cartao_texto": fracao_cartao == 0.0,
         "abertura_filme_movimento": abertura["aprovada"],
         "filme_movimento_real": movimento["aprovado"],
         # Kids: stem é o áudio original do desenho, não cama de

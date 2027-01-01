@@ -82,3 +82,43 @@ def test_legenda_kids_fecho_pergunta_e_cta(tmp_path):
     assert "Você sabe o nome desse desenho de 1930?" in texto
     assert "Qual cena ficou na tua cabeça?" in texto
     assert "Comenta a palavra KIDS" in texto
+
+
+def test_montar_kids_com_trinca_falada_executa(tmp_path):
+    # Regressao 01/01/2027: montar_kids lia t["duracao_s"] da linha
+    # do tempo, que so devolvia inicio/fim -> KeyError 'duracao_s'
+    # em TODO Kids com narracao intercalada. Os testes antigos so
+    # inspecionavam o fonte; este executa a montagem de verdade.
+    import subprocess
+    corte_arq = tmp_path / "corte.mp4"
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error",
+         "-f", "lavfi", "-i", "testsrc2=size=360x640:rate=15:duration=36",
+         "-f", "lavfi", "-i", "sine=frequency=440:duration=36",
+         "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+         "-c:a", "aac", "-shortest", str(corte_arq)],
+        check=True, timeout=120)
+    falas = []
+    for i in range(3):
+        arq = tmp_path / f"voz-{i}.wav"
+        subprocess.run(
+            ["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+             "-i", "sine=frequency=220:duration=4",
+             "-ar", "48000", "-ac", "1", str(arq)],
+            check=True, timeout=60)
+        falas.append({"texto": f"fala {i}", "arquivo": str(arq),
+                      "duracao_s": 4.0})
+    linha = midia.linha_tempo_kids([4.0, 4.0, 4.0], 36.0)
+    assert [t["duracao_s"] for t in linha] == [4.0, 4.0, 4.0]
+    leg = midia.legenda_kids(
+        {"tema": "desenho", "cta": "KIDS"}, 36.0, "HORARIO KIDS",
+        tmp_path / "legenda.ass",
+        falas=[{**f, **t} for f, t in zip(falas, linha)])
+    montagem = midia.montar_kids(
+        {"arquivo": str(corte_arq), "duracao_s": 36.0,
+         "trechos": [{"inicio_s": 0}], "aprovado": True},
+        leg, tmp_path / "video.mp4", tmp_path,
+        voz={"falas": falas, "aprovado": True})
+    assert montagem["aprovado"] and montagem["narracao_intercalada"]
+    assert 30 <= montagem["duracao_s"] <= 46
+    assert [t["duracao_s"] for t in montagem["falas_kids"]] == [4.0] * 3
