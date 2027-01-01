@@ -534,10 +534,35 @@ def brasao_para():
     return _asset_mundo("brasao-pracinha.png")
 
 
+def _variacao_vinheta(semente):
+    """Variacao deterministica por episodio: cor da vinheta de
+    abertura e volume do whoosh de entrada mudam a cada chave —
+    mesmo episodio repete a mesma cara (pedido do dono 01/01/2027)."""
+    h = hashlib.sha256(str(semente or "mundo").encode()).digest()
+    rng = random.Random(int.from_bytes(h[:8], "big"))
+    return {
+        "eq": (f"eq=brightness={rng.uniform(-0.04, 0.04):+.3f}"
+               f":contrast={rng.uniform(0.94, 1.10):.3f}"
+               f":saturation={rng.uniform(0.88, 1.18):.3f}"
+               f":gamma={rng.uniform(0.94, 1.06):.3f}"),
+        "hue": f"hue=h={rng.uniform(-8, 8):+.1f}",
+        "cor": (f"colorbalance=rs={rng.uniform(-0.05, 0.05):+.3f}"
+                f":gs={rng.uniform(-0.04, 0.04):+.3f}"
+                f":bs={rng.uniform(-0.05, 0.05):+.3f}"),
+        "whoosh": round(rng.uniform(0.22, 0.45), 2),
+    }
+
+
 def vinheta_para(semente=""):
-    """Uma das duas vinhetas do dono, rodízio determinístico."""
-    indice = hashlib.sha256(str(semente or "mundo").encode()).digest()[0] % 2
-    return _asset_mundo(VINHETAS[indice])
+    """Uma das vinhetas do dono, rodízio determinístico sobre todas
+    as bases: assets do repo + mp4s da pasta montada VINHETAS_DIR
+    (o dono joga vinheta nova na pasta sem rebuild)."""
+    bases = [_asset_mundo(n) for n in VINHETAS]
+    extra = Path(os.environ.get("VINHETAS_DIR") or "/vinhetas")
+    if extra.is_dir():
+        bases += sorted(extra.glob("*.mp4"))
+    h = hashlib.sha256(str(semente or "mundo").encode()).digest()
+    return bases[h[0] % len(bases)]
 
 
 
@@ -679,6 +704,16 @@ def prepend_vinheta(origem, destino: Path, pasta: Path, teto=300,
     corpo_s = duracao(origem)
     vinheta_s = duracao(vinheta)
     temporario = pasta / f".com-vinheta-{destino.name}"
+    var = _variacao_vinheta(f"{semente or origem.parent.name}:{vinheta.name}")
+    # Whoosh de entrada: WAV mono com o ataque do efeito; o adelay
+    # poe o pico no meio da transicao vinheta->filme.
+    whoosh_wav = pasta / f".whoosh-{destino.name}.wav"
+    sfx.faixa([{"tipo": "whoosh",
+                "em": sfx.ATAQUE["whoosh"] + 0.15,
+                "ganho": var["whoosh"]}], 0.9, whoosh_wav)
+    # Pico do whoosh no meio do xfade vinheta->segura (~3,76s de audio).
+    atraso_ms = max(0, int((vinheta_s - TRANSICAO_VINHETA_S / 2
+                            - sfx.ATAQUE["whoosh"] - 0.15) * 1000))
     lado = max(64, int(min(largura, altura) * BRASAO_LADO / 720))
     margem = max(10, int(min(largura, altura) * BRASAO_MARGEM / 720))
     if largura >= altura:
@@ -689,12 +724,15 @@ def prepend_vinheta(origem, destino: Path, pasta: Path, teto=300,
             f"crop={largura}:{altura},gblur=sigma=24,"
             "eq=brightness=-0.08[vinb];"
             f"[vinfg]scale=-2:{altura}[vinf];"
-            "[vinb][vinf]overlay=(W-w)/2:0,setsar=1,format=yuv420p")
+            "[vinb][vinf]overlay=(W-w)/2:0,setsar=1,"
+            + var["eq"] + "," + var["hue"] + "," + var["cor"]
+            + ",format=yuv420p")
     else:
         base_vinheta = (
             f"[0:v]fps=30,scale={largura}:{altura}:"
             "force_original_aspect_ratio=increase,"
-            f"crop={largura}:{altura},setsar=1,format=yuv420p")
+            f"crop={largura}:{altura},setsar=1,{var['eq']},"
+            f"{var['hue']},{var['cor']},format=yuv420p")
     # Linha do tempo: vinheta inteira -> segura título -> corpo ->
     # fecho. Cada junção perde TRANSICAO_VINHETA_S no xfade.
     offset1 = max(0.1, vinheta_s - TRANSICAO_VINHETA_S)
@@ -732,14 +770,21 @@ def prepend_vinheta(origem, destino: Path, pasta: Path, teto=300,
         f"[vbase][brasao]overlay=W-w-{margem}:H-h-{margem}:format=auto,"
         "format=yuv420p[vout];"
         # Vinheta com o som dela inteiro; na segura, só o subtítulo
-        # falado (mesma voz), sem falar a vinheta.
-        "[0:a]aresample=48000,aformat=channel_layouts=stereo[avin];"
+        # falado (mesma voz), sem falar a vinheta. Whoosh de entrada
+        # mixado na cama da vinheta, pico no xfade.
+        "[0:a]aresample=48000,aformat=channel_layouts=stereo[avin0];"
+        f"[6:a]aresample=48000,aformat=channel_layouts=stereo,"
+        f"adelay={atraso_ms}|{atraso_ms},volume={var['whoosh']}[aw];"
+        "[avin0][aw]amix=inputs=2:duration=first:normalize=0[avin];"
         "[2:a]aresample=48000,aformat=channel_layouts=stereo,"
         "adelay=250|250,"
         f"apad=whole_dur={SUBTITULO_SEGURA_S},"
         f"atrim=0:{SUBTITULO_SEGURA_S}[asub];"
         "[1:a]aresample=48000,aformat=channel_layouts=stereo[a1];"
-        f"[0:a]atrim=0:{VINHETA_FECHO_S},asetpts=PTS-STARTPTS,"
+        # a2 vem de input proprio (5): reusar [0:a] aqui colapsava o
+        # acrossfade final (~0.4s de audio num video de 13s — bug do
+        # ffmpeg com o mesmo stream alimentando dois ramos).
+        f"[5:a]atrim=0:{VINHETA_FECHO_S},asetpts=PTS-STARTPTS,"
         "aresample=48000,aformat=channel_layouts=stereo,volume=0.7,"
         f"afade=t=out:st={VINHETA_FECHO_S - 0.5:.2f}:d=0.5[a2];"
         f"[avin][asub]acrossfade=d={TRANSICAO_VINHETA_S}[ax0];"
@@ -748,6 +793,7 @@ def prepend_vinheta(origem, destino: Path, pasta: Path, teto=300,
     rodar(["ffmpeg", "-y", "-v", "error", "-i", str(vinheta),
            "-i", str(origem), "-i", str(voz_sub), "-i", str(brasao),
            "-loop", "1", "-i", str(titulo_png),
+           "-i", str(vinheta), "-i", str(whoosh_wav),
            "-filter_complex", filtro,
            "-map", "[vout]", "-map", "[aout]",
            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
@@ -755,6 +801,7 @@ def prepend_vinheta(origem, destino: Path, pasta: Path, teto=300,
            "-movflags", "+faststart", "-c:a", "aac", "-b:a", "160k",
            "-ar", "48000", "-ac", "2", str(temporario)],
           teto, "vinheta-mundo")
+    whoosh_wav.unlink(missing_ok=True)
     temporario.replace(destino)
     return {"vinheta_mundo": True, "vinheta": vinheta.name,
             "vinheta_s": round(inicio_corpo, 3),
