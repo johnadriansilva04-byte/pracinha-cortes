@@ -496,8 +496,14 @@ def aplicar_fecho(texto, semente=""):
 
 
 def _subtitulo_vinheta(tema=""):
-    """Tema curto da vinheta, cortado em palavra inteira."""
+    """Tema curto da vinheta, cortado em palavra inteira.
+
+    Título é "Epstein e Trump", nunca "versus" (dono 01/01/2027):
+    roteiro que vier com versus/vs sai com "e" no escrito e no falado.
+    """
     texto = re.sub(r"\s+", " ", str(tema or "")).strip(" .")
+    texto = re.sub(r"\b(?:versus|vs\.?)\b", "e", texto,
+                   flags=re.IGNORECASE)
     if len(texto) > 42:
         texto = texto[:42].rsplit(" ", 1)[0].strip(" ,;:-")
     return texto or "Pracinha"

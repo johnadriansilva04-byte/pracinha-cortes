@@ -38,6 +38,8 @@ def test_assets_identidade_no_repo():
     assert (pasta / "brasao-pracinha.png.b64").stat().st_size > 50_000
     assert midia.brasao_para().exists()
     assert midia._subtitulo_vinheta("Epstein e Trump") == "Epstein e Trump"
+    assert midia._subtitulo_vinheta("Epstein versus Trump") == \
+        "Epstein e Trump"
     longo = midia._subtitulo_vinheta("Uma história muito longa sobre o "
                                      "arquivo secreto que ninguém abriu")
     assert len(longo) <= 42 and not longo.endswith((" ", ",", "-"))
@@ -86,14 +88,14 @@ def test_prepend_identidade_completa(tmp_path, monkeypatch):
 
 def test_pronuncia_subtitulo_e_clima_titulo(tmp_path):
     # Legenda mantém o nome; a fala lê certo (dono 01/01/2027).
-    assert fala.normalizar("Epstein versus Trump.") == \
-        "Épstin versus Trâmp."
-    assert midia.clima_titulo("Epstein versus Trump") == "ruim"
+    assert fala.normalizar("Epstein e Trump.") == \
+        "Épstin e Trâmp."
+    assert midia.clima_titulo("Epstein e Trump") == "ruim"
     assert midia.clima_titulo("Ada Lovelace") == "boa"
     assert midia.clima_titulo("Ada", clima="ruim") == "ruim"
     assert midia.clima_titulo("Crime", clima="boa") == "boa"
     for clima in ("ruim", "boa"):
-        png = midia._titulo_png("Epstein versus Trump", clima,
+        png = midia._titulo_png("Epstein e Trump", clima,
                                 tmp_path / f"titulo-{clima}.png",
                                 720, 1280)
         assert png.stat().st_size > 1000
