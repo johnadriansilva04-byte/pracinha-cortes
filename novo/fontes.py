@@ -25,7 +25,13 @@ from . import disco
 # verdade e o id no registro material-banido.json do cofre, que
 # sobrevive a reset e e lido em carregar_banidos().
 BANIDOS = ("aranhas", "orchidas", "orquideas", "victoria-regia",
-           "vitoria-regia", "kamayura", "flores-do-campo")
+           "vitoria-regia", "kamayura", "flores-do-campo",
+           # Compilacao de cartoes/creditos disfarçada de filme
+           # industrial: passou na conferencia (medir nao ve credito
+           # esparso) e so o literal barrou (01/01/2027). Fica aqui
+           # tambem porque o cofre pode voltar pro principal com a
+           # lista velha quando a cota voltar.
+           "0066_typesetting_linotype_02_25_45_00")
 COLECOES_PD = {"prelinger", "prelingerhomemovies", "usgovfilms", "FedFlix"}
 UA = {"User-Agent": "PracinhaNovo/1.0"}
 
@@ -202,24 +208,20 @@ def _tema_confere(roteiro, texto, serie=""):
 
 def carregar_banidos(cfg, registro):
     """Ids banidos do cofre (material-banido.json). Fail-closed:
-    cofre ligado e registro ilegivel = erro alto, nao libera."""
+    cofre ligado e registro ilegivel = erro alto, nao libera.
+
+    Vai por cofre.ler (nao urllib cru): e ele quem sabe desviar pra
+    reserva semeada e pro espelho local quando o principal esta em
+    402 — o urllib direto morria no 402 e o motor parava de produzir
+    inteiro por causa de uma lista de banidos (01/01/2027)."""
     if not cfg.cofre_ligado:
         return []
-    url = (f"{cfg.supabase_url}/storage/v1/object/docs/"
-           "material-banido.json")
-    req = urllib.request.Request(url, headers={
-        "apikey": cfg.supabase_key,
-        "Authorization": f"Bearer {cfg.supabase_key}"})
-    try:
-        with urllib.request.urlopen(req, timeout=15) as r:
-            dados = json.loads(r.read().decode("utf-8"))
-    except Exception as exc:
-        raise RuntimeError(
-            f"fontes: registro de banidos ilegivel, nao produzo "
-            f"as cegas: {exc}")
-    ids = [str(i).lower() for i in dados.get("ids") or [] if i]
+    import cofre
+    dados = cofre.ler("docs", "material-banido.json", dict,
+                      estrito=True)
+    ids = dados.get("ids") or []
     registro.gravar("fontes", "BANIDOS", f"{len(ids)} ids do cofre")
-    return ids
+    return [str(i).lower() for i in ids if i]
 
 
 # Ordem do dono em 25/12/2026: filme em movimento ATUAL, nao foto
