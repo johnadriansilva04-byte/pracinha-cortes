@@ -329,9 +329,11 @@ class Motor:
         serie = vaga["serie"]
         # Reel de teste: o motor só produz e devolve a marca; quem
         # publica trial (ou barra se a Meta não confirmar) é o bot.
-        trial_reel = vaga.get("trial_reel") is True
+        # Padrão do dono (02/01/2027): Instagram nasce trial
+        # SS_PERFORMANCE; só trial_reel=false explícito sai normal.
+        trial_reel = vaga.get("trial_reel") is not False
         estrategia = str(vaga.get("trial_graduation_strategy")
-                         or "MANUAL").strip().upper()
+                         or "SS_PERFORMANCE").strip().upper()
         if estrategia not in ("MANUAL", "SS_PERFORMANCE"):
             raise ValueError(
                 "trial_graduation_strategy precisa ser MANUAL ou "
