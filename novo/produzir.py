@@ -327,6 +327,15 @@ class Motor:
 
     def produzir(self, vaga, chave, roteiro):
         serie = vaga["serie"]
+        # Reel de teste: o motor só produz e devolve a marca; quem
+        # publica trial (ou barra se a Meta não confirmar) é o bot.
+        trial_reel = vaga.get("trial_reel") is True
+        estrategia = str(vaga.get("trial_graduation_strategy")
+                         or "MANUAL").strip().upper()
+        if estrategia not in ("MANUAL", "SS_PERFORMANCE"):
+            raise ValueError(
+                "trial_graduation_strategy precisa ser MANUAL ou "
+                f"SS_PERFORMANCE, veio {estrategia!r}")
         def _pausa_urgente():
             bandeira = Path(self.cfg.data_dir) / ".pausar-render"
             if vaga.get("urgente"):
@@ -432,4 +441,6 @@ class Motor:
             "licenca_filme": filme["licenca"],
             "conferencia": conferencia,
             "imagens": corte.get("imagens") or [],
+            "trial_reel": trial_reel,
+            "trial_graduation_strategy": estrategia,
         }
